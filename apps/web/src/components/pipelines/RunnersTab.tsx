@@ -747,7 +747,20 @@ function RunnerRow({
   });
   const toggle = useMutation({
     mutationFn: () => api.runners.update(teamId, runner.id, { enabled: !runner.enabled }),
-    onSuccess: () => void refresh(),
+    // Show the answer at once: with only a refetch, the card kept saying Off for a moment, a
+    // second press looked needed, and it switched the runner straight back off.
+    onSuccess: ({ runner: saved }) => {
+      setError(null);
+      queryClient.setQueryData<{ runners: RunnerSummary[] } | undefined>(
+        ["runners", teamId],
+        (data) =>
+          data && {
+            ...data,
+            runners: data.runners.map((one) => (one.id === saved.id ? { ...one, ...saved } : one)),
+          },
+      );
+      void refresh();
+    },
     onError: (caught) => setError(vaultErrorMessage(caught)),
   });
   const remove = useMutation({
@@ -865,7 +878,13 @@ function RunnerRow({
               >
                 {t("Edit")}
               </Button>
-              <Button size="sm" variant="ghost" onClick={() => toggle.mutate()}>
+              <Button
+                size="sm"
+                variant="ghost"
+                disabled={toggle.isPending}
+                onClick={() => toggle.mutate()}
+              >
+                {toggle.isPending ? <Spinner /> : null}
                 {runner.enabled ? t("Turn off") : t("Turn on")}
               </Button>
               <IconButton
