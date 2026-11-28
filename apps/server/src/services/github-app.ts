@@ -737,6 +737,33 @@ export class GitHubAppService {
     }
   }
 
+  /**
+   * A read of one repository's GitHub API, made here with the team's connection, for
+   * the agents (`connected-services.ts`). `path` is below `/repos/{owner}/{name}` and
+   * only ever a GET; the token never leaves this class. `reach: false` when the team's
+   * GitHub does not reach the repository; otherwise GitHub's status and body.
+   */
+  async readRepository(
+    teamId: string,
+    repo: { owner: string; name: string },
+    path: string,
+  ): Promise<{ reach: false } | { reach: true; status: number; body: unknown }> {
+    if (!/^[A-Za-z0-9_.-]+$/.test(repo.owner) || !/^[A-Za-z0-9_.-]+$/.test(repo.name)) {
+      return { reach: false };
+    }
+    if (path && !/^\/[A-Za-z0-9_./?=&%-]*$/.test(path)) {
+      throw new ZelyqError("bad_request", "Not a GitHub path Zelyq reads.");
+    }
+    const token = await this.tokenFor(teamId, `https://github.com/${repo.owner}/${repo.name}`);
+    if (!token) return { reach: false };
+    const response = await this.fetch(
+      `${this.api}/repos/${encodeURIComponent(repo.owner)}/${encodeURIComponent(repo.name)}${path}`,
+      { headers: this.headers(token) },
+    );
+    const body = await response.json().catch(() => null);
+    return { reach: true, status: response.status, body };
+  }
+
   // -------------------------------------------------------------------- webhooks
 
   /** The app's webhook, checked against its own secret. */

@@ -2,6 +2,7 @@ import { z } from "zod";
 import { browsePageTool } from "./browse-page.js";
 import { BROWSER_QA_TOOLS } from "./browser-qa.js";
 import { captureReferenceTool } from "./capture-reference.js";
+import { CONNECTION_TOOLS } from "./connections.js";
 import { drivePreviewTool } from "./drive-preview.js";
 import {
   deleteFileTool,
@@ -43,6 +44,7 @@ import { walkPreviewTool } from "./walk-preview.js";
 
 export { browserSandboxed, configureBrowserSandbox, openBrowser } from "./browser-sandbox.js";
 export { CaptureBlockedError, guardedFetch } from "./capture-fetch-guard.js";
+export { CONNECTION_TOOL_NAMES, describeConnections } from "./connections.js";
 export { type FlowOutcome, type FlowStep, type FlowTelemetry, runFlow } from "./drive-preview.js";
 export { IMAGE_TOOL_NAMES } from "./images.js";
 export { PLAN_FILE } from "./plan.js";
@@ -102,6 +104,7 @@ export const ALL_TOOLS: ZelyqTool[] = [
   fetchReferenceImageTool,
   listProjectVariablesTool,
   ...PLATFORM_TOOLS,
+  ...CONNECTION_TOOLS,
   browsePageTool,
   captureReferenceTool,
   addMotionTool,

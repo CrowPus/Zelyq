@@ -1,0 +1,112 @@
+import { ZelyqError } from "@zelyq/core";
+import type { Store } from "@zelyq/db";
+import type { FastifyInstance, FastifyRequest } from "fastify";
+import { z } from "zod";
+import type { AccessControl } from "../services/access.js";
+import { type ConnectedServices, GITHUB_READS } from "../services/connected-services.js";
+
+/**
+ * The build agent's way to the services its team connected (GitHub, Supabase,
+ * Figma), for the app it is building. The same grant as the pipeline tools
+ * (`x-zelyq-preview-bridge`): one project, one person, whose role is checked
+ * now, on every call. Looking needs viewer; anything that changes the app or
+ * the repository needs editor. No call returns a token.
+ */
+export function registerAgentConnectionRoutes(
+  app: FastifyInstance,
+  deps: {
+    connected: ConnectedServices;
+    access: AccessControl;
+    store: Store;
+    previewGrants: { resolve(token: string): { projectId: string; userId: string } | null };
+  },
+): void {
+  const who = async (request: FastifyRequest, need: "viewer" | "editor") => {
+    const raw = request.headers["x-zelyq-preview-bridge"];
+    const grant = typeof raw === "string" ? deps.previewGrants.resolve(raw) : null;
+    if (!grant) throw new ZelyqError("unauthorized", "Invalid capability");
+    const user = await deps.store.users.findById(grant.userId);
+    if (!user) throw new ZelyqError("unauthorized", "That user no longer exists");
+    const { project } = await deps.access.requireProject(user, grant.projectId, need);
+    return { user, project };
+  };
+
+  app.get("/api/internal/connections/overview", async (request) => {
+    const { user, project } = await who(request, "viewer");
+    return deps.connected.overview({ teamId: project.teamId, userId: user.id, project });
+  });
+
+  app.post("/api/internal/connections/github/read", async (request) => {
+    const { project } = await who(request, "viewer");
+    const input = z
+      .object({
+        repo: z.string().max(200).optional(),
+        what: z.enum(GITHUB_READS),
+        number: z.number().int().positive().optional(),
+        state: z.enum(["open", "closed", "all"]).optional(),
+        branch: z.string().max(200).optional(),
+      })
+      .parse(request.body);
+    const repo = input.repo || (await deps.connected.appRepository(project.id));
+    if (!repo) {
+      throw ZelyqError.badRequest("This app has no GitHub repository, so name one as owner/name.");
+    }
+    return deps.connected.githubRead(project.teamId, { ...input, repo });
+  });
+
+  app.get("/api/internal/connections/git/status", async (request) => {
+    const { project } = await who(request, "viewer");
+    return deps.connected.gitStatus(project);
+  });
+
+  app.post("/api/internal/connections/git/push", async (request) => {
+    const { user, project } = await who(request, "editor");
+    const input = z
+      .object({ newBranch: z.string().min(1).max(200).optional() })
+      .parse(request.body ?? {});
+    return deps.connected.push(user, project, input);
+  });
+
+  app.post("/api/internal/connections/git/pull-request", async (request) => {
+    const { user, project } = await who(request, "editor");
+    const input = z
+      .object({
+        title: z.string().min(1).max(250),
+        body: z.string().max(20_000).optional(),
+        branch: z.string().max(200).optional(),
+        base: z.string().max(200).optional(),
+      })
+      .parse(request.body);
+    return { pullRequest: await deps.connected.openPullRequest(user, project, input) };
+  });
+
+  app.post("/api/internal/connections/git/connect", async (request) => {
+    const { user, project } = await who(request, "editor");
+    const input = z
+      .union([
+        z.object({ existing: z.string().min(3).max(200) }).strict(),
+        z
+          .object({
+            create: z
+              .object({
+                name: z.string().min(1).max(100),
+                private: z.boolean().default(true),
+                account: z.string().max(100).optional(),
+                description: z.string().max(350).optional(),
+              })
+              .strict(),
+          })
+          .strict(),
+      ])
+      .parse(request.body);
+    return deps.connected.connectRepository(user, project, input);
+  });
+
+  app.post("/api/internal/connections/figma/design", async (request) => {
+    const { user, project } = await who(request, "editor");
+    const input = z
+      .object({ link: z.string().min(10).max(2000), wholePage: z.boolean().optional() })
+      .parse(request.body);
+    return deps.connected.figmaDesign(user, project, input);
+  });
+}

@@ -286,9 +286,14 @@ export function registerProjectRoutes(
     const { project } = await access.requireProject(user, request.params.id, "editor");
     const { gitTokenVault, ...input } = createPullRequestRequestSchema.parse(request.body);
     const token = await gitToken(user, project, { gitToken: input.gitToken, gitTokenVault });
+    if (!token) {
+      throw ZelyqError.badRequest(
+        "Opening a pull request needs a token: paste one, choose one from Vault, or connect the team's GitHub in Team settings → Integrations.",
+      );
+    }
     const result = await deps.projects.git.createPullRequest(request.params.id, {
       ...input,
-      gitToken: token ?? "",
+      gitToken: token,
     });
     await access.recordChange(user, {
       teamId: project.teamId,

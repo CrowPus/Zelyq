@@ -1,5 +1,6 @@
 import type { OpsAction } from "./actions.js";
 import { CHECK_ACTIONS } from "./catalogue/checks.js";
+import { CONNECTION_ACTIONS } from "./catalogue/connections.js";
 import { ENVIRONMENT_ACTIONS } from "./catalogue/environments.js";
 import { MEMORY_ACTIONS } from "./catalogue/memory.js";
 import { MESSAGE_ACTIONS } from "./catalogue/messages.js";
@@ -17,6 +18,7 @@ export const OPS_ACTIONS: OpsAction[] = [
   ...PIPELINE_ACTIONS,
   ...OPERATION_ACTIONS,
   ...CHECK_ACTIONS,
+  ...CONNECTION_ACTIONS,
   ...MEMORY_ACTIONS,
   ...MESSAGE_ACTIONS,
 ];

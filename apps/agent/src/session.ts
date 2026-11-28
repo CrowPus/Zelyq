@@ -13,6 +13,7 @@ import {
 import { type RuntimeDriver, readRuntimeManifest } from "@zelyq/runtime";
 import {
   ALL_TOOLS,
+  CONNECTION_TOOL_NAMES,
   cinematicPassTool,
   designPassTool,
   dispatchTaskTool,
@@ -1684,6 +1685,10 @@ export class AgentSession {
       .filter(
         (t) => !PLATFORM_TOOL_NAMES.includes(t.name as never) || Boolean(options.previewBridge),
       )
+      // …and so are the GitHub, Supabase and Figma the team connected.
+      .filter(
+        (t) => !CONNECTION_TOOL_NAMES.includes(t.name as never) || Boolean(options.previewBridge),
+      )
       // One plan, one owner. Architect Mode's plan is `build-plan.md`;
       // `update_plan` (which writes `PLAN.md`) belongs to default and Engineer
       // Mode only, so the two never compete.
@@ -1722,6 +1727,9 @@ export class AgentSession {
             ...(options.plan ? { plan: options.plan } : {}),
             // Only when the session can actually reach Zelyq's pipelines.
             ...(liveTools.some((tool) => tool.name === "zelyq_platform") ? { platform: true } : {}),
+            ...(liveTools.some((tool) => tool.name === "connected_services")
+              ? { connected: true }
+              : {}),
             ...(options.agentMd ? { agentMd: options.agentMd } : {}),
             ...(options.designRefCatalogText
               ? { designRefCatalogText: options.designRefCatalogText }

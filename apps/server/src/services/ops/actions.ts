@@ -3,6 +3,7 @@ import type { OpsRisk, OpsTrust, User } from "@zelyq/core";
 import type { Store } from "@zelyq/db";
 import type { RuntimeDriver } from "@zelyq/runtime";
 import type { z } from "zod";
+import type { ConnectedServices } from "../connected-services.js";
 import type { DeployService } from "../deploy.js";
 import type { MailService } from "../mail.js";
 import type { RunnerService } from "../pipelines/runners.js";
@@ -49,6 +50,8 @@ export interface OpsServices {
   channels: ChannelService;
   /** Email (Settings → Email), for a message a person asked for there. */
   mail: MailService;
+  /** The GitHub and Supabase the team connected with a click (never a token). */
+  connected: ConnectedServices;
 }
 
 export interface ActionContext {

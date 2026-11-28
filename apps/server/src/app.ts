@@ -17,6 +17,7 @@ import { ZodError } from "zod";
 import type { ServerConfig } from "./config.js";
 import { registerAccountRoutes } from "./routes/accounts.js";
 import { registerAdminApi } from "./routes/admin-api.js";
+import { registerAgentConnectionRoutes } from "./routes/agent-connections.js";
 import { registerAgentOAuthRoutes } from "./routes/agent-oauth.js";
 import { registerAgentPlatformRoutes } from "./routes/agent-platform.js";
 import { registerAgentRoutes } from "./routes/agents.js";
@@ -65,6 +66,7 @@ import { AgentService } from "./services/agents.js";
 import { AttachmentService } from "./services/attachments.js";
 import { AuthService } from "./services/auth.js";
 import { CommunityStars, ZELYQ_REPOSITORY } from "./services/community.js";
+import { ConnectedServices } from "./services/connected-services.js";
 import { DeployService } from "./services/deploy.js";
 import { EmailLinkService } from "./services/email-links.js";
 import { EventsOut } from "./services/events-out.js";
@@ -420,8 +422,13 @@ export async function buildServer(config: ServerConfig): Promise<ZelyqServer> {
     activity.record("member.joined", { userId, teamId, detail: { role } });
     eventsOut.emit("team.member_added", { teamId, accountId: userId, role, via: "invitation" });
   };
+  // The services a team connected with a click (GitHub, Supabase, Figma), for
+  // the agents: the build agent's bridge and Ops's catalogue. Supabase and
+  // Figma are attached below, where they are made.
+  const connected = new ConnectedServices({ access, projects, github });
   // Ops, the team's DevOps engineer: one list of actions, one gate in front of it.
   const ops = new OpsService(store, access, new ActionList(OPS_ACTIONS), {
+    connected,
     deploys,
     pipelines,
     triggers: pipelineTriggers,
@@ -524,6 +531,12 @@ export async function buildServer(config: ServerConfig): Promise<ZelyqServer> {
     oauth: config.figmaOAuth,
   });
   const figmaExtract = new FigmaExtractService(figmaConnections, runtime, store);
+  connected.supabase = supabaseConnections;
+  connected.figma = {
+    connections: figmaConnections,
+    extract: figmaExtract,
+    enabled: config.figmaEnabled && Boolean(config.figmaOAuth),
+  };
   const imageAssets = new ImageAssetStore(
     config.imageAssetsDir ?? path.join(path.dirname(config.attachmentsDir), "images"),
   );
@@ -1017,6 +1030,8 @@ export async function buildServer(config: ServerConfig): Promise<ZelyqServer> {
     platform: new AgentPlatform(store, access, pipelines, runners, deploys),
     previewGrants: projectBackend,
   });
+  // …and of the GitHub, Supabase and Figma the team connected.
+  registerAgentConnectionRoutes(app, { connected, access, store, previewGrants: projectBackend });
   // With the others, after the error handler — registered before it, these
   // answered in Fastify's own error shape, and the Backend panel showed
   // "Request failed with 400" in place of the reason.

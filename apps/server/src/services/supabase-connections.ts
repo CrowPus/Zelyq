@@ -561,6 +561,50 @@ export class SupabaseConnectionService {
   }
 
   /**
+   * How the Zelyq project's linked Supabase project is doing, as Supabase
+   * says (`ACTIVE_HEALTHY`, `INACTIVE` when paused, `COMING_UP`, …). Public
+   * fields only, for the agents. Null when nothing is linked.
+   */
+  async linkedStatus(zelyqProjectId: string): Promise<{
+    projectRef: string;
+    name: string;
+    environment: string;
+    region: string | null;
+    status: string | null;
+    error: string | null;
+  } | null> {
+    const link = await this.store.providerConnections.getLinkForProject(zelyqProjectId);
+    if (!link) return null;
+    const resource = rowToResourceSummary(link.resource);
+    const base = {
+      projectRef: resource.projectRef,
+      name: resource.displayName,
+      environment: resource.environment,
+      region: resource.region,
+    };
+    if (link.connectionStatus === "revoked") {
+      return { ...base, status: null, error: "The Supabase connection was removed." };
+    }
+    try {
+      const project = await this.management<{ status?: string }>(
+        link.connectionId,
+        "GET",
+        `/v1/projects/${encodeURIComponent(resource.projectRef)}`,
+      );
+      return { ...base, status: project?.status ?? null, error: null };
+    } catch (error) {
+      return {
+        ...base,
+        status: null,
+        error:
+          error instanceof ConnectionExpiredError
+            ? "The Supabase connection has expired: a team admin reconnects it in Team settings → Integrations."
+            : (error as Error).message,
+      };
+    }
+  }
+
+  /**
    * Makes the linked development resource's Edge Function secrets match a
    * project's variables: sets every value given, and removes names this sync
    * set before that are no longer variables. Names someone set in Supabase by
