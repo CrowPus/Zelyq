@@ -44,6 +44,16 @@ const SECTIONS: { kind: OpsAccessKind; title: string; hint: string; empty: strin
     empty: t("No apps in this team yet."),
   },
   {
+    kind: "service",
+    title: t("Connected services"),
+    hint: t(
+      "Linear, Jira, Sentry, Cloudflare… that the team connected. Looking: issues, errors, DNS. Managing: Ops may also change them (open an issue, set a DNS record) as a step in a plan.",
+    ),
+    empty: t(
+      "No services connected yet. A team admin connects them in Team settings → Integrations.",
+    ),
+  },
+  {
     kind: "vault",
     title: t("Secrets"),
     hint: t("Ops only ever sees secret names, to tell you which are missing. Never their values."),

@@ -23,6 +23,7 @@ import { registerAgentPlatformRoutes } from "./routes/agent-platform.js";
 import { registerAgentRoutes } from "./routes/agents.js";
 import { registerAttachmentRoutes } from "./routes/attachments.js";
 import { registerAuthRoutes, SESSION_COOKIE } from "./routes/auth.js";
+import { registerConnectorRoutes } from "./routes/connectors.js";
 import { registerDeployRoutes } from "./routes/deploy.js";
 import { registerFigmaRoutes } from "./routes/figma.js";
 import { registerFileRoutes } from "./routes/files.js";
@@ -67,6 +68,7 @@ import { AttachmentService } from "./services/attachments.js";
 import { AuthService } from "./services/auth.js";
 import { CommunityStars, ZELYQ_REPOSITORY } from "./services/community.js";
 import { ConnectedServices } from "./services/connected-services.js";
+import { CONNECTORS, ConnectorService } from "./services/connectors/index.js";
 import { DeployService } from "./services/deploy.js";
 import { EmailLinkService } from "./services/email-links.js";
 import { EventsOut } from "./services/events-out.js";
@@ -425,7 +427,11 @@ export async function buildServer(config: ServerConfig): Promise<ZelyqServer> {
   // The services a team connected with a click (GitHub, Supabase, Figma), for
   // the agents: the build agent's bridge and Ops's catalogue. Supabase and
   // Figma are attached below, where they are made.
-  const connected = new ConnectedServices({ access, projects, github });
+  // Linear, Jira, Sentry, Cloudflare, …: one framework, one card each in Team settings.
+  const connectors = new ConnectorService(store, secrets, CONNECTORS, {
+    publicUrl: config.publicUrl ?? null,
+  });
+  const connected = new ConnectedServices({ access, projects, github, connectors });
   // Ops, the team's DevOps engineer: one list of actions, one gate in front of it.
   const ops = new OpsService(store, access, new ActionList(OPS_ACTIONS), {
     connected,
@@ -1032,6 +1038,7 @@ export async function buildServer(config: ServerConfig): Promise<ZelyqServer> {
   });
   // …and of the GitHub, Supabase and Figma the team connected.
   registerAgentConnectionRoutes(app, { connected, access, store, previewGrants: projectBackend });
+  registerConnectorRoutes(app, { connectors, access });
   // With the others, after the error handler — registered before it, these
   // answered in Fastify's own error shape, and the Backend panel showed
   // "Request failed with 400" in place of the reason.

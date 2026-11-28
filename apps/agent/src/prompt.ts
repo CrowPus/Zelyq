@@ -1309,6 +1309,10 @@ supabase_verify_backend work on that project. Linking or creating one is the per
 Backend panel).
 - Figma: when the person gives a figma.com link to build from, call figma_design with it, then \
 build from the brief it returns.
+- Other services the team connected (Linear, Jira, Sentry, Cloudflare, …): connected_services lists \
+each with its actions; use_service runs one. Read an issue the person names before building it, \
+look at Sentry's errors when they say something is broken, and when they ask, report back on the \
+issue (a comment with what changed, then move it along). Changes at a service only when asked.
 </connected_services>
 `;
 

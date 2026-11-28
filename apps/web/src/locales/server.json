@@ -207,6 +207,7 @@
   "No {0} {1} made for this agent.",
   "Node app",
   "None (only on a private network)",
+  "Not a GitHub path Zelyq reads.",
   "Not in the team's Vault: {0}.",
   "Off",
   "Off keeps every app on this server's disk. A bucket or a folder lets apps nobody has opened for a while sleep there; they wake by themselves when someone opens them. Use Test storage after saving.",
@@ -554,6 +555,7 @@
   "{0} video API key",
   "{0} video model",
   "{0} was removed while this run waited.",
+  "{0} {1} changes something: it needs an editor.",
   "{0}@{1} is already installed with other content. A version never changes: give the new package a higher version.",
   "{0}@{1} is used by {2}. Change those pipelines first."
 ]

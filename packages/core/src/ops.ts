@@ -14,7 +14,15 @@ export const OPS_TRUST_LEVELS = ["advise", "ask", "trusted", "oncall"] as const;
  * What can be given to Ops (076). Nothing given, nothing reachable: Ops does
  * not see, list, watch or touch anything a team admin has not assigned.
  */
-export const OPS_ACCESS_KINDS = ["environment", "machine", "pipeline", "project", "vault"] as const;
+export const OPS_ACCESS_KINDS = [
+  "environment",
+  "machine",
+  "pipeline",
+  "project",
+  "vault",
+  /** A service the team connected (Linear, Sentry, Cloudflare…), by its id. */
+  "service",
+] as const;
 export type OpsAccessKind = (typeof OPS_ACCESS_KINDS)[number];
 /** "see": look, report, advise. "manage": change it too, within its trust level and the gate. */
 export const OPS_ACCESS_LEVELS = ["see", "manage"] as const;

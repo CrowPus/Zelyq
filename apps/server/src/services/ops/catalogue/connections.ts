@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { GITHUB_READS } from "../../connected-services.js";
+import { CONNECTORS } from "../../connectors/index.js";
 import type { ActionContext, OpsAction } from "../actions.js";
 import { nameField } from "./shared.js";
 
@@ -11,6 +12,24 @@ import { nameField } from "./shared.js";
  * the build agent and people. Figma is not here: it is each person's own design login, for
  * building, not for running apps.
  */
+
+/** Whether a service action reads or writes, from the definitions themselves (never from the model). */
+function connectorsLevel(service: string, action: string, input: unknown): "read" | "write" {
+  const found = CONNECTORS.find((c) => c.id === service.trim().toLowerCase())?.actions.find(
+    (a) => a.name === action,
+  );
+  // Unknown: treated as a change, so it is never run without a person.
+  void input;
+  return found?.level ?? "write";
+}
+
+function describeService(service: string, action: string, input: unknown): string | null {
+  const definition = CONNECTORS.find((c) => c.id === service.trim().toLowerCase());
+  const found = definition?.actions.find((a) => a.name === action);
+  if (!definition || !found) return null;
+  const parsed = found.input.safeParse(input ?? {});
+  return parsed.success ? `${definition.name}: ${found.words(parsed.data as never)}` : null;
+}
 
 async function appByName(ctx: ActionContext, name: string) {
   // The scoped store lists only the apps given to Ops.
@@ -50,7 +69,19 @@ const connectedServices: OpsAction<z.infer<typeof overviewInput>> = {
           ? `; ${inputs.app}'s Supabase is ${overview.supabase.thisApp.status ?? "unknown"}`
           : ""
       }.`,
-      data: { github: overview.github, supabase: overview.supabase, notes: overview.notes },
+      data: {
+        github: overview.github,
+        supabase: overview.supabase,
+        // Only the services given to Ops (Ops → Access), with the actions Ops may use.
+        services: overview.services
+          .filter((s) => ctx.scope.can("service", s.id))
+          .map((s) => ({
+            ...s,
+            mayChange: ctx.scope.can("service", s.id, "manage"),
+            actions: s.actions.filter((a) => a.ops),
+          })),
+        notes: overview.notes,
+      },
     };
   },
 };
@@ -105,8 +136,53 @@ const supabaseStatus: OpsAction<z.infer<typeof supabaseInput>> = {
   },
 };
 
+const serviceInput = z
+  .object({
+    service: z.string().trim().min(1).max(40),
+    action: z.string().trim().min(1).max(60),
+    input: z.record(z.string(), z.unknown()).default({}),
+  })
+  .strict();
+const useService: OpsAction<z.infer<typeof serviceInput>> = {
+  name: "use_service",
+  description:
+    "Use a service the team connected and gave to Ops (Sentry's errors, Cloudflare's DNS and cache, Linear or Jira issues…). connected_services lists each one's actions and their inputs. Actions that change something are steps in a plan.",
+  input: serviceInput,
+  // A look is a read; anything that changes the service is a change, put to a person.
+  risk: (inputs) =>
+    connectorsLevel(inputs.service, inputs.action, inputs.input) === "read" ? "read" : "change",
+  touches: async (_ctx, inputs) => [
+    {
+      kind: "service",
+      name: inputs.service,
+      need:
+        connectorsLevel(inputs.service, inputs.action, inputs.input) === "read" ? "see" : "manage",
+    },
+  ],
+  // Changes at a service touch no environment: they still need an approved plan (not free to use).
+  words: (inputs) =>
+    describeService(inputs.service, inputs.action, inputs.input) ??
+    `${inputs.service} ${inputs.action}`,
+  async run(ctx, inputs) {
+    const connectors = ctx.services.connected.connectors;
+    if (!connectors) return { ok: false, summary: "No services can be connected on this server." };
+    const result = await connectors.run(
+      ctx.teamId,
+      inputs.service.toLowerCase(),
+      inputs.action,
+      inputs.input,
+      {
+        allowWrite: true,
+        opsOnly: true,
+      },
+    );
+    return { ok: true, summary: `${result.words}: done.`, data: result.data };
+  },
+};
+
 export const CONNECTION_ACTIONS = [
   connectedServices,
   githubRead,
   supabaseStatus,
+  useService,
 ] as unknown as OpsAction[];

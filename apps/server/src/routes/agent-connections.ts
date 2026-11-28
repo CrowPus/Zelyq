@@ -27,8 +27,8 @@ export function registerAgentConnectionRoutes(
     if (!grant) throw new ZelyqError("unauthorized", "Invalid capability");
     const user = await deps.store.users.findById(grant.userId);
     if (!user) throw new ZelyqError("unauthorized", "That user no longer exists");
-    const { project } = await deps.access.requireProject(user, grant.projectId, need);
-    return { user, project };
+    const { project, role } = await deps.access.requireProject(user, grant.projectId, need);
+    return { user, project, role };
   };
 
   app.get("/api/internal/connections/overview", async (request) => {
@@ -110,5 +110,35 @@ export function registerAgentConnectionRoutes(
       .object({ link: z.string().min(10).max(2000), wholePage: z.boolean().optional() })
       .parse(request.body);
     return deps.connected.figmaDesign(user, project, input);
+  });
+
+  /**
+   * One action of a service the team connected (Linear, Jira, Sentry,
+   * Cloudflare, …). Looking needs viewer; an action that changes something at
+   * the service needs editor, and is recorded under the person.
+   */
+  app.post("/api/internal/connections/services/run", async (request) => {
+    const { user, project, role } = await who(request, "viewer");
+    const input = z
+      .object({
+        service: z.string().regex(/^[a-z][a-z0-9-]{1,30}$/),
+        action: z.string().regex(/^[a-z][a-z0-9_]{1,60}$/),
+        input: z.record(z.string(), z.unknown()).default({}),
+      })
+      .parse(request.body);
+    const connectors = deps.connected.connectors;
+    if (!connectors) throw ZelyqError.badRequest("No services can be connected on this server.");
+    const result = await connectors.run(project.teamId, input.service, input.action, input.input, {
+      allowWrite: role === "editor" || role === "admin" || role === "owner",
+    });
+    if (result.level === "write") {
+      await deps.access.recordChange(user, {
+        teamId: project.teamId,
+        projectId: project.id,
+        action: "service.action_run",
+        detail: { service: input.service, action: input.action, words: result.words, via: "agent" },
+      });
+    }
+    return { result: result.data };
   });
 }

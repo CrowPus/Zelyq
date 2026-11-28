@@ -2,6 +2,7 @@ import { Puzzle } from "lucide-react";
 import { t } from "../lib/i18n";
 import { FigmaIntegration } from "./FigmaIntegration";
 import { GitHubIntegration } from "./GitHubIntegration";
+import { ServiceIntegrations } from "./ServiceIntegrations";
 import { SupabaseIntegration } from "./SupabaseIntegration";
 
 /**
@@ -29,6 +30,7 @@ export function TeamIntegrations({ teamId, canManage }: { teamId: string; canMan
           {t("Supabase: a team admin connects the team’s own Supabase account here.")}
         </p>
       )}
+      <ServiceIntegrations teamId={teamId} canManage={canManage} />
     </section>
   );
 }

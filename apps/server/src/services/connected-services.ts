@@ -1,6 +1,7 @@
 import type { Project, User } from "@zelyq/core";
 import { ZelyqError } from "@zelyq/core";
 import type { AccessControl } from "./access.js";
+import type { ConnectedService, ConnectorService } from "./connectors/index.js";
 import type { FigmaConnectionService } from "./figma-connections.js";
 import type { FigmaExtractService } from "./figma-extract.js";
 import { parseFigmaLink } from "./figma-link.js";
@@ -69,6 +70,8 @@ export interface ConnectedOverview {
     /** This person connected their Figma. */
     connected: boolean;
   };
+  /** The other services the team connected, with what can be done with each (use_service). */
+  services: ConnectedService[];
   /** What to do about what is missing, in words for the agent to pass on. */
   notes: string[];
 }
@@ -111,8 +114,14 @@ export class ConnectedServices {
       access: AccessControl;
       projects: ProjectService;
       github: GitHubAppService | null;
+      connectors?: ConnectorService | null;
     },
   ) {}
+
+  /** Linear, Jira, Sentry, Cloudflare, … (the connector framework). */
+  get connectors(): ConnectorService | null {
+    return this.deps.connectors ?? null;
+  }
 
   // ------------------------------------------------------------------ overview
 
@@ -196,6 +205,9 @@ export class ConnectedServices {
           : null,
       },
       figma: { available: figmaAvailable, connected: figmaConnected },
+      services: this.deps.connectors
+        ? await this.deps.connectors.connected(input.teamId).catch(() => [])
+        : [],
       notes,
     };
   }

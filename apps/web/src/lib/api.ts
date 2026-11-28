@@ -1301,6 +1301,34 @@ export const api = {
   disconnectFigma: () =>
     request<{ ok: true }>("/integrations/figma/connection", { method: "DELETE" }),
 
+  // — Connected services (Linear, Jira, Sentry, Cloudflare, …) —
+
+  teamServices: (teamId: string) =>
+    request<{ services: ServiceCard[] }>(`/teams/${encodeURIComponent(teamId)}/services`),
+
+  connectService: (teamId: string, service: string) =>
+    request<{ url: string }>(
+      `/teams/${encodeURIComponent(teamId)}/services/${encodeURIComponent(service)}/connect`,
+      { method: "POST" },
+    ),
+
+  connectServiceKey: (
+    teamId: string,
+    service: string,
+    key: string,
+    fields: Record<string, string>,
+  ) =>
+    request<{ services: ServiceCard[] }>(
+      `/teams/${encodeURIComponent(teamId)}/services/${encodeURIComponent(service)}/key`,
+      { method: "POST", body: JSON.stringify({ key, fields }) },
+    ),
+
+  disconnectService: (teamId: string, service: string) =>
+    request<{ services: ServiceCard[] }>(
+      `/teams/${encodeURIComponent(teamId)}/services/${encodeURIComponent(service)}`,
+      { method: "DELETE" },
+    ),
+
   // — Supabase integration —
 
   supabaseConfig: () => request<{ oauthConfigured: boolean }>("/integrations/supabase/config"),
@@ -1669,4 +1697,23 @@ export interface GitHubRepository {
   cloneUrl: string;
   htmlUrl: string;
   connectionId: string;
+}
+
+/** One service card in Team settings → Integrations (the connector framework). */
+export interface ServiceCard {
+  id: string;
+  name: string;
+  blurb: string;
+  oauth: boolean;
+  key: { label: string; fields: { name: string; label: string; placeholder?: string }[] };
+  connection: {
+    id: string;
+    account: string;
+    how: "oauth" | "key";
+    status: string;
+    createdAt: string;
+    lastUsedAt: string | null;
+  } | null;
+  manageUrl: string | null;
+  actions: { name: string; level: "read" | "write"; ops: boolean; description: string }[];
 }
