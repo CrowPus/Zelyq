@@ -897,6 +897,19 @@ export class GitService {
    * carries it across on its own; this only exists so the safety checks in
    * `switchBranch` are not applied where they would be wrong.
    */
+  /** A new branch from where the app is, uncommitted work carried along (the agent's push). */
+  async newBranchCarryingWork(projectId: string, name: string): Promise<void> {
+    assertBranchName(name);
+    await this.ensureRepo(projectId);
+    const exists = await this.runtime.exec(projectId, {
+      command: `git rev-parse --verify -q ${sq(`refs/heads/${name}`)}`,
+    });
+    if (exists.exitCode === 0) {
+      throw ZelyqError.badRequest(`A branch called "${name}" already exists. Pick another name.`);
+    }
+    await this.switchBranchCarryingWork(projectId, name);
+  }
+
   private async switchBranchCarryingWork(projectId: string, name: string): Promise<void> {
     assertBranchName(name);
     const exists = await this.runtime.exec(projectId, {

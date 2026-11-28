@@ -751,7 +751,7 @@ export class GitHubAppService {
     if (!/^[A-Za-z0-9_.-]+$/.test(repo.owner) || !/^[A-Za-z0-9_.-]+$/.test(repo.name)) {
       return { reach: false };
     }
-    if (path && !/^\/[A-Za-z0-9_./?=&%-]*$/.test(path)) {
+    if (path && (!/^\/[A-Za-z0-9_./?=&%-]*$/.test(path) || /\.\.|%2e/i.test(path))) {
       throw new ZelyqError("bad_request", "Not a GitHub path Zelyq reads.");
     }
     const token = await this.tokenFor(teamId, `https://github.com/${repo.owner}/${repo.name}`);

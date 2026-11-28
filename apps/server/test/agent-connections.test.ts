@@ -349,14 +349,16 @@ test("github_read: issues (pull requests left out, text marked as other people's
   ).json();
   assert.equal(repo.defaultBranch, "main");
 
-  // Another repository the team's GitHub does not reach: a plain refusal, no call made with a token for it.
-  const other = await agent("viewer", shopId, "POST", "github/read", {
-    what: "issues",
-    repo: "acme/readonly",
-  });
+  // Only this app's own repository: naming another one is ignored, and an app whose
+  // repository the team's GitHub does not reach is refused, with no call made for it.
+  const named = (
+    await agent("viewer", shopId, "POST", "github/read", { what: "issues", repo: "acme/readonly" })
+  ).json();
+  assert.equal(named.repo, "acme/shop");
+  const other = await agent("viewer", notesId, "POST", "github/read", { what: "issues" });
   assert.equal(other.statusCode, 400);
   assert.match(other.json().error.message, /does not reach acme\/readonly/);
-  assert.ok(!githubCalls.includes("GET /repos/acme/readonly/issues?state=open&per_page=20"));
+  assert.ok(!githubCalls.some((c) => c.startsWith("GET /repos/acme/readonly/issues")));
 });
 
 test("who may do what: a viewer looks, only an editor changes, an outsider gets nothing", async () => {
@@ -432,7 +434,7 @@ test("the Git panel's pull request no longer insists on a pasted token; it refus
   assert.match(refused.json().error.message, /connect the team's GitHub/);
 });
 
-test("Ops reads an app's GitHub and asks before pushing; an app not given to it is out of reach", async () => {
+test("Ops reads an app's GitHub, never pushes it; an app not given to it is out of reach", async () => {
   const setUp = await call(users.owner.cookie, "POST", `/api/teams/${teamId}/ops`);
   assert.ok(setUp.statusCode < 300, setUp.body);
   const job = await server.ops.startJob(
@@ -462,26 +464,8 @@ test("Ops reads an app's GitHub and asks before pushing; an app not given to it 
     "failure",
   );
 
-  // Seeing an app is not enough to plan a push of it…
-  const step = { action: "push_app", inputs: { app: "Shop" } };
-  const seeOnly = await server.ops.proposePlan(job.id, { steps: [step] });
-  assert.equal(seeOnly.ok, false);
-  assert.match(seeOnly.issues[0]?.reason ?? "", /look at, not to change/);
-  // …and with the app to manage, the plan stands but waits for a person.
-  const now = new Date().toISOString();
-  await server.store.ops.access.put({
-    id: "opx_project_shop_manage",
-    teamId,
-    kind: "project",
-    resourceId: shopId,
-    level: "manage",
-    grantedBy: null,
-    createdAt: now,
-    updatedAt: now,
-  });
-  const plan = await server.ops.proposePlan(job.id, { steps: [step] });
-  assert.equal(plan.ok, true, JSON.stringify(plan.issues));
-  const unapproved = await server.ops.perform(job.id, "push_app", { app: "Shop" });
-  assert.notEqual(unapproved.verdict.verdict, "run", JSON.stringify(unapproved.verdict));
-  assert.ok(!githubCalls.some((c) => c.includes("git-receive-pack")));
+  // Ops only looks at apps: it has no way to push their code.
+  const push = await server.ops.perform(job.id, "push_app", { app: "Shop" });
+  assert.equal(push.verdict.verdict, "refuse");
+  assert.match((push.verdict as { reason: string }).reason, /no action called push_app/);
 });

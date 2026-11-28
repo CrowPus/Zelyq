@@ -6,9 +6,9 @@ import { nameField } from "./shared.js";
 /**
  * The GitHub and Supabase the team connected with a click, for Ops. Only
  * through apps Ops was given (076): a repository is reached as an app's
- * remote, a Supabase project as an app's linked backend. Looking is a read;
- * pushing and opening a pull request are changes, so the gate puts them to a
- * person first. Figma is not here: it is each person's own design login, for
+ * remote, a Supabase project as an app's linked backend. Only looking: Ops
+ * never changes an app's code (076), so pushing and pull requests stay with
+ * the build agent and people. Figma is not here: it is each person's own design login, for
  * building, not for running apps.
  */
 
@@ -105,90 +105,8 @@ const supabaseStatus: OpsAction<z.infer<typeof supabaseInput>> = {
   },
 };
 
-const pushInput = z
-  .object({ app: nameField("app"), new_branch: z.string().trim().min(1).max(200).optional() })
-  .strict();
-const pushApp: OpsAction<z.infer<typeof pushInput>> = {
-  name: "push_app",
-  description:
-    "Push an app's work to its GitHub repository with the team's connection (uncommitted changes are committed first). Optionally on a new branch.",
-  input: pushInput,
-  risk: "change",
-  touches: async (_ctx, inputs) => [{ kind: "project", name: inputs.app, need: "manage" }],
-  words: (inputs) =>
-    `Push ${inputs.app} to GitHub${inputs.new_branch ? ` on a new branch ${inputs.new_branch}` : ""}`,
-  undo: () =>
-    "A push stays on GitHub; a person reverts the commit there if it should not be there.",
-  async run(ctx, inputs) {
-    const project = await appByName(ctx, inputs.app);
-    const result = await ctx.services.connected.push(ctx.user, project, {
-      ...(inputs.new_branch ? { newBranch: inputs.new_branch } : {}),
-    });
-    return {
-      ok: true,
-      summary: `Pushed ${inputs.app} to ${result.branch} (${result.commits} commits).`,
-      data: result,
-    };
-  },
-  async prove(ctx, inputs) {
-    const project = await appByName(ctx, inputs.app);
-    const status = await ctx.services.connected.gitStatus(project);
-    return {
-      kind: "git_pushed",
-      target: `${inputs.app} ${status.branch ?? ""}`.trim(),
-      ok: Boolean(status.upstream) && status.ahead === 0,
-      detail: status.upstream
-        ? `${status.ahead} commits not on ${status.upstream}.`
-        : "The branch has no upstream.",
-    };
-  },
-};
-
-const pullRequestInput = z
-  .object({
-    app: nameField("app"),
-    title: z.string().trim().min(1).max(250),
-    body: z.string().max(20_000).optional(),
-    branch: z.string().trim().max(200).optional(),
-    base: z.string().trim().max(200).optional(),
-  })
-  .strict();
-const openPullRequest: OpsAction<z.infer<typeof pullRequestInput>> = {
-  name: "open_pull_request",
-  description:
-    "Push an app's work to a branch and open a pull request on its GitHub repository, with the team's connection.",
-  input: pullRequestInput,
-  risk: "change",
-  touches: async (_ctx, inputs) => [{ kind: "project", name: inputs.app, need: "manage" }],
-  words: (inputs) => `Open a pull request on ${inputs.app}'s repository: "${inputs.title}"`,
-  undo: () => "A person closes the pull request on GitHub.",
-  async run(ctx, inputs) {
-    const project = await appByName(ctx, inputs.app);
-    const { app: _app, ...input } = inputs;
-    const result = await ctx.services.connected.openPullRequest(ctx.user, project, input);
-    return {
-      ok: Boolean(result.url),
-      summary: result.url
-        ? `Opened ${result.url} (${result.branch} → ${result.base}).`
-        : `Pushed ${result.branch}; GitHub did not open the pull request.`,
-      data: result,
-    };
-  },
-  async prove(_ctx, inputs, outcome) {
-    const url = (outcome.data as { url?: string | null } | undefined)?.url ?? null;
-    return {
-      kind: "pull_request_opened",
-      target: url ?? inputs.app,
-      ok: Boolean(url),
-      detail: url ? "GitHub gave its address." : "No pull request address came back.",
-    };
-  },
-};
-
 export const CONNECTION_ACTIONS = [
   connectedServices,
   githubRead,
   supabaseStatus,
-  pushApp,
-  openPullRequest,
 ] as unknown as OpsAction[];

@@ -86,7 +86,7 @@ Once the team's GitHub is connected, the build agent and Ops use it without a to
   request, or gives an app with no repository an existing one or a new one. It never pushes on its
   own. Viewers' chats can look; pushing needs an editor.
 - **Ops** reads the GitHub of the apps it was given (Ops → Access), for example to see why CI is red,
-  and puts a push or a pull request in its plan, which a person approves first.
+  and whether its Supabase database is up. Ops never pushes code: it only looks at apps.
 
 The same goes for Supabase (the agent works on the project linked to the app; Ops sees whether it
 is up or paused) and for Figma (paste a figma.com link in the chat and the agent reads the frame

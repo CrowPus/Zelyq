@@ -40,16 +40,18 @@ export function registerAgentConnectionRoutes(
     const { project } = await who(request, "viewer");
     const input = z
       .object({
-        repo: z.string().max(200).optional(),
         what: z.enum(GITHUB_READS),
         number: z.number().int().positive().optional(),
         state: z.enum(["open", "closed", "all"]).optional(),
         branch: z.string().max(200).optional(),
       })
       .parse(request.body);
-    const repo = input.repo || (await deps.connected.appRepository(project.id));
+    // Only this app's own repository: a chat about one app reads nothing else.
+    const repo = await deps.connected.appRepository(project.id);
     if (!repo) {
-      throw ZelyqError.badRequest("This app has no GitHub repository, so name one as owner/name.");
+      throw ZelyqError.badRequest(
+        "This app has no GitHub repository yet (git_connect_repository gives it one).",
+      );
     }
     return deps.connected.githubRead(project.teamId, { ...input, repo });
   });

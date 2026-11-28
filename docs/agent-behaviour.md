@@ -326,8 +326,7 @@ with `Error: no match`. The first tells the model what to do next.
   the project. Looking needs viewer; pushing, opening a pull request, giving the app a repository and
   pulling a Figma frame need editor, and each is recorded under the person with `via: "agent"`. The
   `<connected_services>` block appears only when these tools do. Ops has the same through its gate
-  (`connected_services`, `github_read`, `supabase_status`, `push_app`, `open_pull_request`), only for
-  apps given to it.
+  (`connected_services`, `github_read`, `supabase_status`), read-only and only for apps given to it.
 
 ## Caching
 
