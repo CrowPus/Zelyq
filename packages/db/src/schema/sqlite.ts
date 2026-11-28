@@ -1,4 +1,38 @@
-import { index, integer, sqliteTable, text, uniqueIndex } from "drizzle-orm/sqlite-core";
+import {
+  customType,
+  index,
+  integer,
+  sqliteTable,
+  text,
+  uniqueIndex,
+} from "drizzle-orm/sqlite-core";
+
+/**
+ * A yes/no column. The repositories are written once against this schema and
+ * also run on PostgreSQL (see client.ts), so it must hand each driver a real
+ * boolean: Drizzle's own `integer({ mode: "boolean" })` sends 1 and 0, and
+ * PostgreSQL stores a 1 sent to a boolean column as **false** — on production
+ * every "on" (a runner, a trigger, a protected environment…) was saved as off.
+ * libsql turns the boolean into 1/0 itself; reading takes either form.
+ */
+const flag = customType<{ data: boolean; driverData: boolean | number | bigint | string }>({
+  dataType() {
+    return "integer";
+  },
+  toDriver(value) {
+    return Boolean(value);
+  },
+  fromDriver(value) {
+    return (
+      value === true ||
+      value === 1 ||
+      value === 1n ||
+      value === "1" ||
+      value === "t" ||
+      value === "true"
+    );
+  },
+});
 
 /**
  * The canonical schema. `pg.ts` mirrors it column for column, and a test
@@ -191,15 +225,11 @@ export const projects = sqliteTable(
     template: text("template").notNull().default("vite-react"),
     /** Whether this project's agent may generate images. Off until a person
      * turns it on: generating spends real money against the instance's key. */
-    imageGenerationEnabled: integer("image_generation_enabled", { mode: "boolean" })
-      .notNull()
-      .default(false),
+    imageGenerationEnabled: flag("image_generation_enabled").notNull().default(false),
     /** Whether this project's agent may generate video. Separate from the
      * image permission on purpose: an image costs cents, a clip costs
      * dollars, so one does not imply the other. */
-    videoGenerationEnabled: integer("video_generation_enabled", { mode: "boolean" })
-      .notNull()
-      .default(false),
+    videoGenerationEnabled: flag("video_generation_enabled").notNull().default(false),
     /** The model this app's chat uses, picked in the chat and kept for
      * everyone on every device. Null means the team default. */
     modelProvider: text("model_provider"),
@@ -322,7 +352,7 @@ export const vaultEntries = sqliteTable(
     value: text("value").notNull(),
     description: text("description"),
     /** Only admins and owners may reveal, change or point anything at it. */
-    protected: integer("protected", { mode: "boolean" }).notNull().default(false),
+    protected: flag("protected").notNull().default(false),
     version: integer("version").notNull().default(1),
     createdBy: text("created_by").references(() => users.id, { onDelete: "set null" }),
     updatedBy: text("updated_by").references(() => users.id, { onDelete: "set null" }),
@@ -477,7 +507,7 @@ export const runners = sqliteTable(
     username: text("username").notNull(),
     labels: text("labels").notNull().default("[]"),
     description: text("description"),
-    enabled: integer("enabled", { mode: "boolean" }).notNull().default(true),
+    enabled: flag("enabled").notNull().default(true),
     /** Runs at the same time; 0 is automatic, from its processors and memory. */
     maxConcurrent: integer("max_concurrent").notNull().default(1),
     /** What the machine's last test found. */
@@ -490,7 +520,7 @@ export const runners = sqliteTable(
     hostKey: text("host_key"),
     hostKeyFingerprint: text("host_key_fingerprint"),
     lastTestAt: text("last_test_at"),
-    lastTestOk: integer("last_test_ok", { mode: "boolean" }),
+    lastTestOk: flag("last_test_ok"),
     lastLatencyMs: integer("last_latency_ms"),
     lastTestMessage: text("last_test_message"),
     acceptedKeyFingerprint: text("accepted_key_fingerprint"),
@@ -652,8 +682,8 @@ export const deployEnvironments = sqliteTable(
     /** Where the proxy listens on the machine. */
     httpPort: integer("http_port").notNull().default(80),
     httpsPort: integer("https_port").notNull().default(443),
-    protected: integer("protected", { mode: "boolean" }).notNull().default(false),
-    frozen: integer("frozen", { mode: "boolean" }).notNull().default(false),
+    protected: flag("protected").notNull().default(false),
+    frozen: flag("frozen").notNull().default(false),
     frozenReason: text("frozen_reason"),
     /** How much Ops may do here alone: advise, ask, trusted, oncall. */
     opsTrust: text("ops_trust").notNull().default("ask"),
@@ -699,7 +729,7 @@ export const deployments = sqliteTable(
     /** JSON: kept folders, other processes, database update, memory, database (DeployOptions). */
     options: text("options").notNull().default("{}"),
     /** This version ran a database update: rolling back past it may not be safe. */
-    changedDatabase: integer("changed_database", { mode: "boolean" }).notNull().default(false),
+    changedDatabase: flag("changed_database").notNull().default(false),
     error: text("error"),
     /** What happened, one JSON line per log line ({"s": stream, "t": text}). */
     log: text("log").notNull().default(""),
@@ -729,7 +759,7 @@ export const deployApps = sqliteTable(
     /** The app's own database, encrypted: {"kind":"postgres","password":…}; null when it has none. */
     database: text("database"),
     /** www.<domain> sends people to <domain>. */
-    www: integer("www", { mode: "boolean" }).notNull().default(false),
+    www: flag("www").notNull().default(false),
     updatedBy: text("updated_by").references(() => users.id, { onDelete: "set null" }),
     updatedAt: text("updated_at").notNull(),
   },
@@ -752,7 +782,7 @@ export const pipelineApprovals = sqliteTable(
     message: text("message").notNull(),
     /** admins or editors */
     approvers: text("approvers").notNull(),
-    allowSelf: integer("allow_self", { mode: "boolean" }).notNull(),
+    allowSelf: flag("allow_self").notNull(),
     deadline: text("deadline").notNull(),
     /** null while waiting; approved or rejected */
     decision: text("decision"),
@@ -776,7 +806,7 @@ export const pipelineTriggers = sqliteTable(
     config: text("config").notNull(),
     /** Push only: the webhook secret, `SecretBox` ciphertext (needed to check signatures). */
     secret: text("secret"),
-    enabled: integer("enabled", { mode: "boolean" }).notNull().default(true),
+    enabled: flag("enabled").notNull().default(true),
     lastFiredAt: text("last_fired_at"),
     /** Push only, JSON (`PipelineTriggerSkip`): the last push or pull request that started no run, and why. */
     lastSkip: text("last_skip"),
@@ -1322,7 +1352,7 @@ export const opsEngineers = sqliteTable(
     serviceUserId: text("service_user_id")
       .notNull()
       .references(() => users.id, { onDelete: "cascade" }),
-    paused: integer("paused", { mode: "boolean" }).notNull().default(false),
+    paused: flag("paused").notNull().default(false),
     pausedBy: text("paused_by"),
     pausedAt: text("paused_at"),
     /** Tokens a month; null: no cap. */
@@ -1411,7 +1441,7 @@ export const opsProofs = sqliteTable(
     stepId: text("step_id").references(() => opsPlanSteps.id, { onDelete: "cascade" }),
     kind: text("kind").notNull(),
     target: text("target").notNull(),
-    ok: integer("ok", { mode: "boolean" }).notNull(),
+    ok: flag("ok").notNull(),
     detail: text("detail"),
     createdAt: text("created_at").notNull(),
   },
@@ -1430,7 +1460,7 @@ export const opsAttempts = sqliteTable(
       .references(() => opsJobs.id, { onDelete: "cascade" }),
     action: text("action").notNull(),
     inputsHash: text("inputs_hash").notNull(),
-    ok: integer("ok", { mode: "boolean" }),
+    ok: flag("ok"),
     /** How many times this attempt failed: a retry reuses the row, the count keeps going. */
     failures: integer("failures").notNull().default(0),
     detail: text("detail"),
@@ -1527,7 +1557,7 @@ export const opsPreferences = sqliteTable(
     source: text("source").notNull(),
     jobId: text("job_id"),
     createdBy: text("created_by").references(() => users.id, { onDelete: "set null" }),
-    active: integer("active", { mode: "boolean" }).notNull().default(true),
+    active: flag("active").notNull().default(true),
     createdAt: text("created_at").notNull(),
     updatedAt: text("updated_at").notNull(),
   },
@@ -1581,7 +1611,7 @@ export const opsGuards = sqliteTable(
     /** JSON, checked against the kind. */
     params: text("params").notNull().default("{}"),
     scope: text("scope").notNull().default("team"),
-    active: integer("active", { mode: "boolean" }).notNull().default(true),
+    active: flag("active").notNull().default(true),
     createdBy: text("created_by").notNull(),
     switchedOffBy: text("switched_off_by"),
     createdAt: text("created_at").notNull(),
@@ -1612,7 +1642,7 @@ export const opsChecks = sqliteTable(
     /** JSON: the facts the probe needs (address, machine id, environment id, app). */
     params: text("params").notNull().default("{}"),
     everySeconds: integer("every_seconds").notNull(),
-    enabled: integer("enabled", { mode: "boolean" }).notNull().default(true),
+    enabled: flag("enabled").notNull().default(true),
     origin: text("origin").notNull().default("records"),
     /** ok, failing, unknown */
     state: text("state").notNull().default("unknown"),

@@ -93,3 +93,46 @@ for (const name of TABLES) {
     }
   });
 }
+
+/**
+ * Found on production (PostgreSQL): a yes/no column handed the driver 1/0,
+ * and PostgreSQL stored the 1 as false, so every "on" was saved as off. Each
+ * yes/no column must hand the driver a real boolean, and read either form.
+ */
+test("yes/no columns hand the driver a real boolean, for PostgreSQL as well as SQLite", () => {
+  let checked = 0;
+  for (const name of Object.keys(sqlite.schema)) {
+    const table = (sqlite.schema as Record<string, unknown>)[name];
+    let columns: Record<
+      string,
+      {
+        columnType?: string;
+        dataType?: string;
+        mapToDriverValue(v: unknown): unknown;
+        mapFromDriverValue(v: unknown): unknown;
+      }
+    >;
+    try {
+      columns = getTableColumns(table as never) as never;
+    } catch {
+      continue;
+    }
+    for (const [key, column] of Object.entries(columns)) {
+      const pgColumn = (
+        getTableColumns((pg.schema as Record<string, never>)[name]) as Record<
+          string,
+          { columnType?: string }
+        >
+      )[key];
+      if (pgColumn?.columnType !== "PgBoolean") continue;
+      checked++;
+      assert.equal(column.mapToDriverValue(true), true, `${name}.${key} must send true, not 1`);
+      assert.equal(column.mapToDriverValue(false), false, `${name}.${key} must send false, not 0`);
+      for (const yes of [true, 1, "1", "t"])
+        assert.equal(column.mapFromDriverValue(yes), true, `${name}.${key} reads ${String(yes)}`);
+      for (const no of [false, 0, "0", "f"])
+        assert.equal(column.mapFromDriverValue(no), false, `${name}.${key} reads ${String(no)}`);
+    }
+  }
+  assert.ok(checked >= 17, `checked ${checked} yes/no columns`);
+});
