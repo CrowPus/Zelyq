@@ -75,6 +75,7 @@ import { EventsOut } from "./services/events-out.js";
 import { FigmaConnectionService } from "./services/figma-connections.js";
 import { FigmaExtractService } from "./services/figma-extract.js";
 import { FunctionSecretSync } from "./services/function-secrets.js";
+import { GitHosts } from "./services/git-hosts.js";
 import { GitHubAppService } from "./services/github-app.js";
 import { ImageAssetStore } from "./services/image-assets.js";
 import { ImageBridge } from "./services/image-bridge.js";
@@ -351,6 +352,12 @@ export async function buildServer(config: ServerConfig): Promise<ZelyqServer> {
   const vault = new VaultService(store, secrets, access);
   // GitHub, connected instead of a pasted token (one GitHub App per server).
   const github = new GitHubAppService(store, secrets, { publicUrl: config.publicUrl ?? null });
+  // GitLab, Bitbucket, Stripe, Sentry, …: one framework, one card each in Team settings.
+  const connectors = new ConnectorService(store, secrets, CONNECTORS, {
+    publicUrl: config.publicUrl ?? null,
+  });
+  // Which connection reaches a repository: GitHub, GitLab or Bitbucket.
+  const gitHosts = new GitHosts(github, connectors);
   const variables = new ProjectVariableService(store, secrets, access, vault, runtime);
   vault.listeners.teamEntryChanged = (teamId, name) => variables.vaultEntryChanged(teamId, name);
   const vaultKeys = new VaultKeyService(store, access, vault);
@@ -392,12 +399,12 @@ export async function buildServer(config: ServerConfig): Promise<ZelyqServer> {
     plugins: pipelinePlugins,
     ...(config.sandbox ? { sandbox: config.sandbox } : {}),
     // A run uses its token for a while: ask for one with most of its hour left.
-    repoToken: (teamId, repo) => github.tokenFor(teamId, repo, { minLifeMs: 50 * 60_000 }),
+    repoToken: (teamId, repo) => gitHosts.tokenFor(teamId, repo, { minLifeMs: 50 * 60_000 }),
   });
   const pipelines = new PipelineService(store, access, vault, pipelineEngine);
   pipelines.teamStatus = teamStatus;
   pipelines.plugins = pipelinePlugins;
-  pipelines.githubToken = (teamId, repo) => github.tokenFor(teamId, repo);
+  pipelines.githubToken = (teamId, repo) => gitHosts.tokenFor(teamId, repo);
   const pipelineTriggers = new PipelineTriggerService(
     store,
     access,
@@ -427,11 +434,7 @@ export async function buildServer(config: ServerConfig): Promise<ZelyqServer> {
   // The services a team connected with a click (GitHub, Supabase, Figma), for
   // the agents: the build agent's bridge and Ops's catalogue. Supabase and
   // Figma are attached below, where they are made.
-  // Linear, Jira, Sentry, Cloudflare, …: one framework, one card each in Team settings.
-  const connectors = new ConnectorService(store, secrets, CONNECTORS, {
-    publicUrl: config.publicUrl ?? null,
-  });
-  const connected = new ConnectedServices({ access, projects, github, connectors });
+  const connected = new ConnectedServices({ access, projects, github, connectors, gitHosts });
   // Ops, the team's DevOps engineer: one list of actions, one gate in front of it.
   const ops = new OpsService(store, access, new ActionList(OPS_ACTIONS), {
     connected,
@@ -886,7 +889,8 @@ export async function buildServer(config: ServerConfig): Promise<ZelyqServer> {
     runtime,
     vault,
     thumbnails,
-    github,
+    // GitHub, GitLab or Bitbucket: whichever the repository is on.
+    github: gitHosts,
   });
   registerGitHubRoutes(app, {
     github,
@@ -948,7 +952,7 @@ export async function buildServer(config: ServerConfig): Promise<ZelyqServer> {
     images,
     agentReferences,
   );
-  agents.githubToken = (teamId, repo) => github.tokenFor(teamId, repo);
+  agents.githubToken = (teamId, repo) => gitHosts.tokenFor(teamId, repo);
   // An outside agent's images and video are paid with its own key from the
   // team's Vault — read at the moment the provider is called, never stored.
   const agentKey = async (ref: { teamId: string; name: string }) =>
@@ -1037,7 +1041,13 @@ export async function buildServer(config: ServerConfig): Promise<ZelyqServer> {
     previewGrants: projectBackend,
   });
   // …and of the GitHub, Supabase and Figma the team connected.
-  registerAgentConnectionRoutes(app, { connected, access, store, previewGrants: projectBackend });
+  registerAgentConnectionRoutes(app, {
+    connected,
+    access,
+    store,
+    variables,
+    previewGrants: projectBackend,
+  });
   registerConnectorRoutes(app, { connectors, access });
   // With the others, after the error handler — registered before it, these
   // answered in Fastify's own error shape, and the Backend panel showed

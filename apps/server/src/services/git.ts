@@ -1023,9 +1023,7 @@ export class GitService {
    * gave a credential for, and the operation would succeed as somebody else.
    */
   private network(projectId: string, args: string, token?: string, timeoutMs?: number) {
-    const helper = token
-      ? `-c credential.helper= -c credential.helper='!f() { echo username=x-access-token; echo "password=$ZELYQ_GIT_TOKEN"; }; f' `
-      : "-c credential.helper= ";
+    const helper = token ? GIT_TOKEN_HELPER : "-c credential.helper= ";
     return this.runtime.exec(projectId, {
       // Hooks off: a hook in the project must not run with the credential in its environment.
       command: `git -c core.hooksPath=/dev/null ${helper}${args}`,
@@ -1076,6 +1074,33 @@ export class GitService {
  * Matched on the shell's own wording rather than exit 127, because a git
  * subcommand can exit 127 for its own reasons.
  */
+/**
+ * The username a git host wants with a token: GitLab takes "oauth2", Bitbucket
+ * "x-token-auth", GitHub (and most others) anything, so "x-access-token".
+ */
+export function gitUserFor(host: string): string {
+  const h = host.toLowerCase();
+  if (h === "gitlab.com" || h.startsWith("gitlab.")) return "oauth2";
+  if (h === "bitbucket.org") return "x-token-auth";
+  return "x-access-token";
+}
+
+/** The same choice from a repository's address. */
+export function gitUserForUrl(url: string): string {
+  try {
+    return gitUserFor(new URL(url).hostname);
+  } catch {
+    return "x-access-token";
+  }
+}
+
+/**
+ * The one-shot credential helper: it hands git the token from
+ * $ZELYQ_GIT_TOKEN, with the username the host git asks about wants (read
+ * from git's own request on stdin).
+ */
+export const GIT_TOKEN_HELPER = `-c credential.helper= -c credential.helper='!f() { u=x-access-token; while read -r l; do [ -z "$l" ] && break; case "$l" in host=gitlab.com|host=gitlab.*) u=oauth2;; host=bitbucket.org) u=x-token-auth;; esac; done; echo username=$u; echo "password=$ZELYQ_GIT_TOKEN"; }; f' `;
+
 export function gitIsMissing(output: string): boolean {
   return /\bgit: command not found|command not found: git|executable file not found.*\bgit\b/i.test(
     output,

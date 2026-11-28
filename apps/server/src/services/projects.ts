@@ -12,7 +12,7 @@ import type { Store } from "@zelyq/db";
 import type { RuntimeDriver } from "@zelyq/runtime";
 import { readRuntimeManifest } from "@zelyq/runtime";
 import type { ServerConfig } from "../config.js";
-import { GIT_MISSING_MESSAGE, GitService, gitIsMissing } from "./git.js";
+import { GIT_MISSING_MESSAGE, GIT_TOKEN_HELPER, GitService, gitIsMissing } from "./git.js";
 import { loadTemplate, templateManifest } from "./templates.js";
 
 /**
@@ -258,9 +258,7 @@ export class ProjectService {
     // ignored, because the machine's helper answers first. The second one looks
     // like "repository not found", because the server's identity genuinely
     // cannot see somebody else's private repository.
-    const helper = token
-      ? `-c credential.helper= -c credential.helper='!f() { echo username=x-access-token; echo "password=$ZELYQ_GIT_TOKEN"; }; f' `
-      : "-c credential.helper= ";
+    const helper = token ? GIT_TOKEN_HELPER : "-c credential.helper= ";
 
     const safeUrl = `'${gitUrl.replaceAll("'", "'\\''")}'`;
     const env = {

@@ -104,6 +104,7 @@ const actions: ConnectorAction[] = [
         .optional()
         .describe("Through Cloudflare (orange cloud); A/AAAA/CNAME only"),
       ttl: z.number().int().min(1).max(86400).optional().describe("Seconds; 1 = automatic"),
+      priority: z.number().int().min(0).max(65535).optional().describe("MX only; default 10"),
     }),
     level: "write",
     ops: true,
@@ -120,6 +121,8 @@ const actions: ConnectorAction[] = [
         content: input.content,
         ttl: input.ttl ?? 1,
         ...(["A", "AAAA", "CNAME"].includes(input.type) ? { proxied: input.proxied ?? false } : {}),
+        // Cloudflare requires a priority on an MX record.
+        ...(input.type === "MX" ? { priority: input.priority ?? 10 } : {}),
       };
       // TXT and MX may hold several records with one name: those are added, not replaced.
       const replace = ["A", "AAAA", "CNAME"].includes(input.type)

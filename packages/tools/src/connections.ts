@@ -256,11 +256,18 @@ export const gitOpenPullRequestTool = defineTool({
 export const gitConnectRepositoryTool = defineTool({
   name: "git_connect_repository",
   description:
-    "Give this app a GitHub repository when it has none: existing (owner/name of one the team's " +
+    "Give this app a repository on GitHub, GitLab or Bitbucket when it has none: existing (owner/name of one the team's " +
     "GitHub reaches) or create (a new, empty repository on a connected account; private unless the " +
     "person said public). Only when the person asked. Nothing is pushed: git_push does that.",
   schema: z.object({
-    existing: z.string().optional().describe("owner/name of an existing repository"),
+    host: z
+      .enum(["github", "gitlab", "bitbucket"])
+      .optional()
+      .describe("Where the repository is; default GitHub (or the host in an https address)"),
+    existing: z
+      .string()
+      .optional()
+      .describe("owner/name (or its https address) of an existing repository"),
     create: z
       .object({
         name: z.string().min(1).max(100),
@@ -268,7 +275,9 @@ export const gitConnectRepositoryTool = defineTool({
         account: z
           .string()
           .optional()
-          .describe("Which connected account; default: the first that can"),
+          .describe(
+            "Which connected account (Bitbucket: the workspace); default: the first that can",
+          ),
         description: z.string().max(350).optional(),
       })
       .optional(),
@@ -281,7 +290,10 @@ export const gitConnectRepositoryTool = defineTool({
       const result = await call<{ repository: string; url: string; created: boolean }>(
         context,
         "git/connect",
-        input.existing ? { existing: input.existing } : { create: input.create },
+        {
+          ...(input.existing ? { existing: input.existing } : { create: input.create }),
+          ...(input.host ? { host: input.host } : {}),
+        },
       );
       return {
         output: `${result.created ? "Created" : "Connected"} ${result.repository} (${result.url}) as this app's repository. Nothing is pushed yet.`,

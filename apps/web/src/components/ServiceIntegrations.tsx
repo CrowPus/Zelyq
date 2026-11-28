@@ -14,6 +14,58 @@ import { Badge, Button, Input, PasswordInput, Spinner } from "./ui";
  */
 /** The cards' words, here so they are translated; the server's English is the fallback. */
 const WORDS: Record<string, { blurb: string; key: string }> = {
+  gitlab: {
+    blurb: t(
+      "A git host like GitHub: Zelyq pushes and opens merge requests; the agents read CI pipelines and issues.",
+    ),
+    key: t(
+      "A personal access token with api and write_repository (GitLab → Preferences → Access tokens), glpat-…",
+    ),
+  },
+  bitbucket: {
+    blurb: t(
+      "A git host like GitHub: Zelyq pushes and opens pull requests; the agents read Pipelines and build statuses.",
+    ),
+    key: t(
+      "A workspace or repository access token (Bitbucket → workspace or repository settings → Access tokens)",
+    ),
+  },
+  vercel: {
+    blurb: t(
+      "For apps that deploy on Vercel: the agents see deployments and build logs, and redeploy.",
+    ),
+    key: t(
+      "An access token (Vercel → Account Settings → Tokens), and the team’s id if it is a team’s",
+    ),
+  },
+  netlify: {
+    blurb: t(
+      "For apps that deploy on Netlify: the agents see deploys and why one failed, and rebuild.",
+    ),
+    key: t(
+      "A personal access token (Netlify → User settings → Applications → Personal access tokens)",
+    ),
+  },
+  stripe: {
+    blurb: t(
+      "The build agent sets up products, prices, payment links and webhooks; Ops sees how payments are going.",
+    ),
+    key: t(
+      "A restricted key (Stripe → Developers → API keys → Create restricted key), test mode to start with",
+    ),
+  },
+  resend: {
+    blurb: t(
+      "The app sends email: the agents set up its domain and its own sending key; Ops sees what was delivered.",
+    ),
+    key: t("A full-access API key (Resend → API Keys → Create API key, Full access)"),
+  },
+  slack: {
+    blurb: t(
+      "The agents post in the team’s channels when asked: a deploy went out, an error is back.",
+    ),
+    key: t("A bot token (api.slack.com/apps → your app → OAuth & Permissions), xoxb-…"),
+  },
   linear: {
     blurb: t("The agents read issues, open new ones, comment and move them along."),
     key: t("A personal API key (Linear → Settings → Security & access → Personal API keys)"),
@@ -46,6 +98,7 @@ const FIELDS: Record<string, string> = {
   site: t("Jira site"),
   email: t("Your Atlassian email"),
   org: t("Organization slug"),
+  team: t("Team id (team_…), for a team’s projects"),
 };
 
 export function ServiceIntegrations({ teamId, canManage }: { teamId: string; canManage: boolean }) {
@@ -60,7 +113,7 @@ export function ServiceIntegrations({ teamId, canManage }: { teamId: string; can
   if (services.isLoading) return null;
   return (
     <>
-      {back && outcome && (
+      {back && outcome && outcome !== "confirm" && (
         <p
           className={`mt-6 rounded-md border px-2.5 py-2 text-xs ${outcome === "connected" ? "border-border-default bg-surface-subtle text-fg-secondary" : "border-danger/40 text-danger"}`}
           role="status"
@@ -111,6 +164,11 @@ function ServiceRow({
     onSuccess: done,
     onError: (caught) => setError((caught as Error).message),
   });
+  const answer = useMutation({
+    mutationFn: (accept: boolean) => api.confirmService(teamId, card.id, accept),
+    onSuccess: done,
+    onError: (caught) => setError((caught as Error).message),
+  });
   const disconnect = useMutation({
     mutationFn: () => api.disconnectService(teamId, card.id),
     onSuccess: done,
@@ -127,7 +185,33 @@ function ServiceRow({
       </h3>
       <p className="mt-0.5 text-xs text-fg-secondary">{WORDS[card.id]?.blurb ?? card.blurb}</p>
 
-      {connection ? (
+      {card.waitingToConfirm && canManage ? (
+        <div className="mt-3 grid gap-2 rounded-md border border-border-default bg-surface-subtle p-2.5">
+          <p className="text-xs text-fg-secondary">
+            {t(
+              "{name} reached {account}. Is this the team’s account? Only say yes if you just connected it.",
+              {
+                name: card.name,
+                account: <strong className="font-medium text-fg">{card.waitingToConfirm}</strong>,
+              },
+            )}
+          </p>
+          <div className="flex gap-2">
+            <Button size="sm" onClick={() => answer.mutate(true)} disabled={answer.isPending}>
+              {answer.isPending ? <Spinner /> : null}
+              {t("Yes, connect it")}
+            </Button>
+            <Button
+              size="sm"
+              variant="ghost"
+              onClick={() => answer.mutate(false)}
+              disabled={answer.isPending}
+            >
+              {t("No")}
+            </Button>
+          </div>
+        </div>
+      ) : connection ? (
         <div className="mt-3 flex flex-wrap items-center gap-3">
           <Badge tone="success">{t("Connected")}</Badge>
           <span className="min-w-0 truncate text-2xs text-fg-muted">{connection.account}</span>

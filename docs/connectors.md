@@ -1,6 +1,10 @@
 # Connected services
 
-Linear, Jira, Sentry and Cloudflare are connected once per team and then used by the agents:
+GitLab, Bitbucket, Stripe, Resend, Sentry, Cloudflare, Slack, Vercel, Netlify, Linear and Jira are
+connected once per team and then used by the agents. GitLab and Bitbucket are git hosts like GitHub
+([github.md](./github.md)): the Git panel, the agents and pipeline checkouts push and pull an app's
+gitlab.com or bitbucket.org repository with the team's connection (no token), and a pull request
+there is opened as a merge request (GitLab) or pull request (Bitbucket).
 
 - **The build agent** (in an app's chat) reads the issue you name before building it, looks at
   Sentry's errors when something is broken, and — when you ask — opens or comments on an issue,
@@ -19,6 +23,13 @@ itself, and withdraws it at the service when you disconnect.
 
 | Service | The key to paste |
 | --- | --- |
+| GitLab | A personal access token with api and write_repository, `glpat-…` |
+| Bitbucket | A workspace or repository access token (with repository write and pull requests) |
+| Stripe | A restricted key (Developers → API keys → Create restricted key), `rk_test_…` to start; a live key changes nothing unless the person says so |
+| Resend | A full-access API key (API Keys → Create API key) |
+| Slack | A bot token (api.slack.com/apps → your app → OAuth & Permissions), `xoxb-…` |
+| Vercel | An access token (Account Settings → Tokens), and the team's id for a team's projects |
+| Netlify | A personal access token (User settings → Applications) |
 | Linear | A personal API key (Settings → Security & access → Personal API keys), `lin_api_…` |
 | Jira | An Atlassian API token (id.atlassian.com → Security → API tokens), your site (`acme.atlassian.net`) and email |
 | Sentry | An organization auth token (Settings → Auth Tokens) and the organization's slug |
@@ -34,6 +45,13 @@ Register an app with each service and set its keys. The callback address is alwa
 
 | Service | Register at | Variables | Notes |
 | --- | --- | --- | --- |
+| GitLab | gitlab.com → Preferences → Applications (or a group's) | `ZELYQ_GITLAB_CLIENT_ID`, `ZELYQ_GITLAB_CLIENT_SECRET` | Confidential, scopes api, read_user, write_repository. gitlab.com only for now. |
+| Bitbucket | Bitbucket → workspace settings → OAuth consumers → Add consumer | `ZELYQ_BITBUCKET_CLIENT_ID` (the key), `ZELYQ_BITBUCKET_CLIENT_SECRET` | Callback URL = the callback; permissions: Account read, Repositories write, Pull requests write, Pipelines read. Scopes are set here, not in the request. |
+| Stripe | Stripe Dashboard → Apps → create a Stripe App with OAuth install | `ZELYQ_STRIPE_CLIENT_ID` (the app's `ca_…`), `ZELYQ_STRIPE_CLIENT_SECRET` (the secret key of the account that owns the app) | Permissions are set in the app's manifest (products, prices, payment links, webhook endpoints, payment intents, account read). Public install links work once Stripe publishes the app; links are per mode (test or live). |
+| Resend | Resend → Settings → Integrations (OAuth app) | `ZELYQ_RESEND_CLIENT_ID`, `ZELYQ_RESEND_CLIENT_SECRET` | Scope full_access. Resend's metadata: api.resend.com/.well-known/oauth-authorization-server. |
+| Slack | api.slack.com/apps → Create New App | `ZELYQ_SLACK_CLIENT_ID`, `ZELYQ_SLACK_CLIENT_SECRET` | Bot scopes chat:write, chat:write.public, channels:read, groups:read; Redirect URL = the callback; turn on public distribution for other workspaces. |
+| Vercel | vercel.com → Integrations Console → Create | `ZELYQ_VERCEL_CLIENT_ID`, `ZELYQ_VERCEL_CLIENT_SECRET`, `ZELYQ_VERCEL_SLUG` | Redirect URL = the callback; permissions: projects, deployments, environment variables (read), deployments (write). An admin confirms the account after installing. |
+| Netlify | app.netlify.com → User settings → Applications → OAuth applications | `ZELYQ_NETLIFY_CLIENT_ID`, `ZELYQ_NETLIFY_CLIENT_SECRET` | |
 | Linear | linear.app → Settings → API → OAuth applications | `ZELYQ_LINEAR_CLIENT_ID`, `ZELYQ_LINEAR_CLIENT_SECRET` | Scopes read, write. |
 | Jira | developer.atlassian.com → Developer console → Create → OAuth 2.0 integration | `ZELYQ_JIRA_CLIENT_ID`, `ZELYQ_JIRA_CLIENT_SECRET` | Permissions: Jira API with read:jira-work, write:jira-work, read:jira-user. Turn on **Distribution → Sharing** so other organizations can connect. |
 | Sentry | Sentry → Settings → Developer Settings → New Public Integration | `ZELYQ_SENTRY_CLIENT_ID`, `ZELYQ_SENTRY_CLIENT_SECRET`, `ZELYQ_SENTRY_SLUG` | Redirect URL = the callback above. Permissions: Project read/write, Issue & Event read/write, Organization read, Team read. Until Sentry approves it, only your own organization can install it. |
@@ -45,9 +63,16 @@ Any service also takes `ZELYQ_<SERVICE>_REDIRECT_URL` (a different callback) and
 ## How it is kept safe
 
 - One connection per service per team, connected and disconnected only by team admins; the return
-  from the service must carry the one-time state Zelyq made for that person (Sentry's install page
-  sends none, so the pending connect is tied to the person who started it), and the person must
-  still be a team admin when they come back.
+  from the service must carry the one-time state Zelyq made for that person, and the person must
+  still be a team admin when they come back. Sentry's and Vercel's install pages send no state
+  back: there the admin is shown the account it reached and says yes before it is kept, so a link
+  someone else made cannot connect the team to their account.
+- Keys a service makes for the app itself (a Stripe webhook secret, a Resend sending key) go into
+  the app's variables; the agent only hears their names. Stripe works in test mode unless the
+  person says to change the live account.
+- A connection belongs to the team: it stays when the person who connected it leaves. Disconnecting
+  a service, or reconnecting it to another account, takes it away from Ops until an admin gives it
+  again.
 - Each action has a fixed shape, checked before it runs, and is marked as looking or changing.
   Changing needs an editor in the build agent and "Manage" plus an approved plan in Ops.
 - Several services rotate refresh tokens; Zelyq refreshes each connection one call at a time so a

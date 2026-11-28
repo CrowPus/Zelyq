@@ -5,6 +5,7 @@ import type { ConnectedService, ConnectorService } from "./connectors/index.js";
 import type { FigmaConnectionService } from "./figma-connections.js";
 import type { FigmaExtractService } from "./figma-extract.js";
 import { parseFigmaLink } from "./figma-link.js";
+import { type GitHosts, gitHostOf, repoPathOf } from "./git-hosts.js";
 import { type GitHubAppService, githubRepoOf } from "./github-app.js";
 import type { ProjectService } from "./projects.js";
 import type { SupabaseConnectionService } from "./supabase-connections.js";
@@ -115,8 +116,16 @@ export class ConnectedServices {
       projects: ProjectService;
       github: GitHubAppService | null;
       connectors?: ConnectorService | null;
+      /** GitHub, GitLab or Bitbucket: whichever reaches a repository. */
+      gitHosts?: GitHosts | null;
     },
   ) {}
+
+  /** The token that reaches a repository on any connected git host. */
+  private tokenFor(teamId: string, url: string | null | undefined): Promise<string | null> {
+    if (this.deps.gitHosts) return this.deps.gitHosts.tokenFor(teamId, url).catch(() => null);
+    return this.deps.github?.tokenFor(teamId, url).catch(() => null) ?? Promise.resolve(null);
+  }
 
   /** Linear, Jira, Sentry, Cloudflare, … (the connector framework). */
   get connectors(): ConnectorService | null {
@@ -144,17 +153,20 @@ export class ConnectedServices {
     let thisApp: ConnectedOverview["github"]["thisApp"] = null;
     if (input.project) {
       const remote = await this.deps.projects.git.remoteUrl(input.project.id).catch(() => null);
-      const covered =
-        Boolean(remote && githubRepoOf(remote)) &&
-        Boolean(github && (await github.tokenFor(input.teamId, remote).catch(() => null)));
+      const covered = Boolean(
+        remote && gitHostOf(remote) && (await this.tokenFor(input.teamId, remote)),
+      );
       thisApp = { remote: remote ? remote.replace(/\/\/[^@/]*@/, "//") : null, covered };
       if (!remote && accounts.length > 0) {
         notes.push(
           "This app has no GitHub repository yet: git_connect_repository connects an existing one or creates a new one, when the person asks.",
         );
-      } else if (remote && !covered && githubRepoOf(remote)) {
+      } else if (remote && !covered && gitHostOf(remote)) {
+        const name = { github: "GitHub", gitlab: "GitLab", bitbucket: "Bitbucket" }[
+          gitHostOf(remote) as "github"
+        ];
         notes.push(
-          "The team's GitHub does not reach this app's repository: someone with push access to it connects their GitHub in Team settings → Integrations → GitHub.",
+          `The team's ${name} does not reach this app's repository: someone with push access to it connects their ${name} in Team settings → Integrations.`,
         );
       }
     }
@@ -370,10 +382,10 @@ export class ConnectedServices {
         "This app has no repository yet. git_connect_repository connects or creates one.",
       );
     }
-    const token = await this.deps.github?.tokenFor(project.teamId, remote).catch(() => null);
+    const token = await this.tokenFor(project.teamId, remote);
     if (!token) {
       throw ZelyqError.badRequest(
-        "The team's GitHub does not reach this app's repository, so Zelyq cannot push to it. Someone with push access connects their GitHub in Team settings → Integrations → GitHub, or the person pushes from the Git panel with a token.",
+        "The team's GitHub, GitLab or Bitbucket does not reach this app's repository, so Zelyq cannot push to it. Someone with push access connects theirs in Team settings → Integrations, or the person pushes from the Git panel with a token.",
       );
     }
     return token;
@@ -382,10 +394,8 @@ export class ConnectedServices {
   async gitStatus(project: Project) {
     const status = await this.deps.projects.git.status(project.id);
     const remote = await this.deps.projects.git.remoteUrl(project.id).catch(() => null);
-    const covered = remote
-      ? Boolean(await this.deps.github?.tokenFor(project.teamId, remote).catch(() => null))
-      : false;
-    return { ...status, githubConnected: covered };
+    const covered = remote ? Boolean(await this.tokenFor(project.teamId, remote)) : false;
+    return { ...status, githubConnected: covered, host: gitHostOf(remote) };
   }
 
   async push(user: User, project: Project, input: { newBranch?: string }) {
@@ -426,10 +436,22 @@ export class ConnectedServices {
     input: { title: string; body?: string; branch?: string; base?: string },
   ) {
     const token = await this.appToken(project);
-    const result = await this.deps.projects.git.createPullRequest(project.id, {
+    let result = await this.deps.projects.git.createPullRequest(project.id, {
       ...input,
       gitToken: token,
     });
+    // GitLab and Bitbucket: the branch is pushed; their merge or pull request is opened here.
+    const remote = await this.deps.projects.git.remoteUrl(project.id).catch(() => null);
+    if (result.url === null && remote && this.deps.gitHosts) {
+      const opened = await this.deps.gitHosts.openRequest(project.teamId, remote, {
+        branch: result.branch,
+        base: result.base,
+        title: input.title,
+        ...(input.body ? { body: input.body } : {}),
+      });
+      if (opened)
+        result = { ...result, url: opened.url, existing: opened.existing, compareUrl: null };
+    }
     await this.deps.access.recordChange(user, {
       teamId: project.teamId,
       projectId: project.id,
@@ -453,17 +475,23 @@ export class ConnectedServices {
     user: User,
     project: Project,
     input:
-      | { existing: string }
-      | { create: { name: string; private: boolean; account?: string; description?: string } },
+      | { existing: string; host?: "github" | "gitlab" | "bitbucket" }
+      | {
+          create: { name: string; private: boolean; account?: string; description?: string };
+          host?: "github" | "gitlab" | "bitbucket";
+        },
   ) {
-    const github = this.deps.github;
-    if (!github) throw ZelyqError.badRequest("GitHub is not set up on this server.");
     const current = await this.deps.projects.git.remoteUrl(project.id).catch(() => null);
     if (current) {
       throw ZelyqError.badRequest(
         `This app already pushes to ${current.replace(/\/\/[^@/]*@/, "//")}. A person changes that in the Git panel.`,
       );
     }
+    const host =
+      input.host ?? ("existing" in input ? (gitHostOf(input.existing) ?? "github") : "github");
+    if (host !== "github") return this.connectOtherHost(user, project, host, input);
+    const github = this.deps.github;
+    if (!github) throw ZelyqError.badRequest("GitHub is not set up on this server.");
     let repository: { fullName: string; cloneUrl: string; htmlUrl: string; created: boolean };
     if ("existing" in input) {
       const wanted = parseRepo(input.existing);
@@ -525,6 +553,93 @@ export class ConnectedServices {
     return {
       repository: repository.fullName,
       url: repository.htmlUrl,
+      created: repository.created,
+      next: "Nothing is pushed yet. git_push sends the app when the person wants it there.",
+    };
+  }
+
+  /** connectRepository for GitLab and Bitbucket, through their connectors. */
+  private async connectOtherHost(
+    user: User,
+    project: Project,
+    host: "gitlab" | "bitbucket",
+    input: { existing: string } | { create: { name: string; private: boolean; account?: string } },
+  ) {
+    const connectors = this.deps.connectors;
+    const name = host === "gitlab" ? "GitLab" : "Bitbucket";
+    if (!connectors || !(await connectors.isConnected(project.teamId, host))) {
+      throw ZelyqError.badRequest(
+        `${name} is not connected for this team: a team admin connects it in Team settings → Integrations.`,
+      );
+    }
+    let repository: { repo: string; cloneUrl: string; url: string; created: boolean };
+    if ("existing" in input) {
+      const wanted = (
+        input.existing.startsWith("https://") ? (repoPathOf(input.existing) ?? "") : input.existing
+      )
+        .trim()
+        .replace(/\.git$/i, "")
+        .toLowerCase();
+      const listed = await connectors.run(
+        project.teamId,
+        host,
+        "list_repositories",
+        host === "gitlab" ? { search: wanted.split("/").at(-1) } : {},
+        { allowWrite: false },
+      );
+      const found = (
+        (listed.data as { repositories?: { repo: string; cloneUrl: string; url: string }[] })
+          .repositories ?? []
+      ).find((r) => r.repo.toLowerCase() === wanted);
+      if (!found?.cloneUrl) {
+        throw ZelyqError.badRequest(
+          `The team's ${name} does not reach ${input.existing}. Check the name, or connect the account that owns it.`,
+        );
+      }
+      repository = { ...found, created: false };
+    } else {
+      if (host === "bitbucket" && !input.create.account) {
+        throw ZelyqError.badRequest(
+          "Say which Bitbucket workspace the repository goes in (account).",
+        );
+      }
+      const made = await connectors.run(
+        project.teamId,
+        host,
+        "create_repository",
+        host === "gitlab"
+          ? { name: input.create.name, private: input.create.private }
+          : {
+              workspace: input.create.account,
+              name: input.create.name.toLowerCase(),
+              private: input.create.private,
+            },
+        { allowWrite: true },
+      );
+      const data = made.data as { repo: string; cloneUrl: string; url: string };
+      await this.deps.access.recordChange(user, {
+        teamId: project.teamId,
+        projectId: project.id,
+        action: "service.action_run",
+        detail: {
+          service: host,
+          action: "create_repository",
+          words: `Made ${data.repo}`,
+          via: "agent",
+        },
+      });
+      repository = { ...data, created: true };
+    }
+    await this.deps.projects.git.setRemote(project.id, repository.cloneUrl, false);
+    await this.deps.access.recordChange(user, {
+      teamId: project.teamId,
+      projectId: project.id,
+      action: "project.git_remote_set",
+      detail: { previous: null, replaced: false, via: "agent" },
+    });
+    return {
+      repository: repository.repo,
+      url: repository.url,
       created: repository.created,
       next: "Nothing is pushed yet. git_push sends the app when the person wants it there.",
     };

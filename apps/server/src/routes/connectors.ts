@@ -19,7 +19,7 @@ export function registerConnectorRoutes(
   app.get<{ Params: { teamId: string } }>("/api/teams/:teamId/services", async (request) => {
     const user = access.requireUser(request);
     await access.requireTeamRole(user, request.params.teamId, "viewer");
-    return { services: await connectors.cards(request.params.teamId) };
+    return { services: await connectors.cards(request.params.teamId, user) };
   });
 
   app.post<{ Params: { teamId: string; service: string } }>(
@@ -55,7 +55,7 @@ export function registerConnectorRoutes(
         action: "team.service_connected",
         detail: { service: id, how: "key", account },
       });
-      return { services: await connectors.cards(teamId) };
+      return { services: await connectors.cards(teamId, user) };
     },
   );
 
@@ -72,7 +72,28 @@ export function registerConnectorRoutes(
         action: "team.service_disconnected",
         detail: { service: id },
       });
-      return { services: await connectors.cards(teamId) };
+      return { services: await connectors.cards(teamId, user) };
+    },
+  );
+
+  /** Yes or no to a held connect (the account it reached is on the card). */
+  app.post<{ Params: { teamId: string; service: string } }>(
+    "/api/teams/:teamId/services/:service/confirm",
+    async (request) => {
+      const user = access.requireUser(request);
+      const { teamId } = request.params;
+      await access.requireTeamRole(user, teamId, "admin");
+      const id = service.parse(request.params.service);
+      const { accept } = z.object({ accept: z.boolean() }).parse(request.body);
+      const done = await connectors.confirm(user, teamId, id, accept);
+      if (done) {
+        await access.recordChange(user, {
+          teamId,
+          action: "team.service_connected",
+          detail: { service: id, how: "oauth", account: done.account },
+        });
+      }
+      return { services: await connectors.cards(teamId, user) };
     },
   );
 
@@ -96,7 +117,9 @@ export function registerConnectorRoutes(
       if (!id.success || query.error || !query.code) return back(startedFrom, "error");
       try {
         if (startedFrom) await access.requireTeamRole(user, startedFrom, "admin");
-        const { teamId, account } = await connectors.completeOAuth(user, id.data, query);
+        const { teamId, account, confirm } = await connectors.completeOAuth(user, id.data, query);
+        // Not tied to the person by a state: kept only once they say it is their account.
+        if (confirm) return back(teamId, "confirm");
         await access.recordChange(user, {
           teamId,
           action: "team.service_connected",

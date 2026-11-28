@@ -41,7 +41,10 @@ export interface ConnectorCard {
   blurb: string;
   /** This server has the service's OAuth app: a Connect button. */
   oauth: boolean;
-  key: { label: string; fields: { name: string; label: string; placeholder?: string }[] };
+  key: {
+    label: string;
+    fields: { name: string; label: string; placeholder?: string; optional?: boolean }[];
+  };
   connection: {
     id: string;
     account: string;
@@ -51,6 +54,8 @@ export interface ConnectorCard {
     lastUsedAt: string | null;
   } | null;
   manageUrl: string | null;
+  /** A connect this viewer started that reached this account and waits for their yes. */
+  waitingToConfirm: string | null;
   actions: { name: string; level: "read" | "write"; ops: boolean; description: string }[];
 }
 
@@ -65,6 +70,16 @@ export interface ConnectedService {
     description: string;
     input: unknown;
   }[];
+}
+
+/** The token endpoint said no. `final`: the grant itself was refused (it will not work again). */
+class TokenRefused extends ZelyqError {
+  constructor(
+    message: string,
+    readonly final: boolean,
+  ) {
+    super("bad_request", message);
+  }
 }
 
 function base64url(buf: Buffer): string {
@@ -96,6 +111,16 @@ export class ConnectorService {
     { userId: string; teamId: string; service: string; verifier: string; at: number }
   >();
   private readonly refreshing = new Map<string, Promise<ConnectorCredential>>();
+  private readonly held = new Map<
+    string,
+    {
+      teamId: string;
+      credential: ConnectorCredential;
+      expiresAt: string | null;
+      account: string;
+      at: number;
+    }
+  >();
 
   constructor(
     private readonly store: Store,
@@ -143,7 +168,7 @@ export class ConnectorService {
 
   // ------------------------------------------------------------------ cards
 
-  async cards(teamId: string): Promise<ConnectorCard[]> {
+  async cards(teamId: string, viewer?: User): Promise<ConnectorCard[]> {
     const cards: ConnectorCard[] = [];
     for (const definition of this.byId.values()) {
       const row = await this.activeRow(teamId, definition.id);
@@ -165,6 +190,7 @@ export class ConnectorService {
             }
           : null,
         manageUrl: definition.oauth?.manageUrl ?? null,
+        waitingToConfirm: viewer ? this.heldFor(viewer, teamId, definition.id) : null,
         actions: definition.actions.map((a) => ({
           name: a.name,
           level: a.level,
@@ -252,18 +278,61 @@ export class ConnectorService {
 
   /** The team a pending connect started from, for the redirect back. */
   pendingTeam(actor: User, service: string, state: string | undefined): string | null {
-    return (
-      (state ? this.states.get(state)?.teamId : undefined) ??
-      this.states.get(`person:${actor.id}:${service}`)?.teamId ??
-      null
+    const definition = this.byId.get(service);
+    if (!definition) return null;
+    // The same key completeOAuth reads, so the admin check is on the team it will write to.
+    const key = definition.oauth?.stateless ? `person:${actor.id}:${service}` : state;
+    const pending = key ? this.states.get(key) : undefined;
+    return pending && pending.userId === actor.id ? pending.teamId : null;
+  }
+
+  /**
+   * A connect whose return could not be tied to the person by a state
+   * (Sentry's and Vercel's install pages): held until a team admin confirms
+   * the account it reached, so a link someone else made cannot connect the
+   * team to their account.
+   */
+  async confirm(
+    actor: User,
+    teamId: string,
+    service: string,
+    accept: boolean,
+  ): Promise<{ account: string } | null> {
+    const definition = this.definition(service);
+    const key = `confirm:${actor.id}:${service}`;
+    const held = this.held.get(key);
+    this.held.delete(key);
+    if (!held || held.teamId !== teamId || this.now() - held.at > STATE_TTL_MS) {
+      throw ZelyqError.badRequest(
+        `There is no ${definition.name} connection waiting here. Start it again.`,
+      );
+    }
+    if (!accept) return null;
+    await this.save(
+      actor,
+      teamId,
+      definition,
+      "oauth",
+      held.credential,
+      held.expiresAt,
+      held.account,
     );
+    return { account: held.account };
+  }
+
+  /** The account a held connect reached, for the card's question. */
+  heldFor(actor: User, teamId: string, service: string): string | null {
+    const held = this.held.get(`confirm:${actor.id}:${service}`);
+    return held && held.teamId === teamId && this.now() - held.at <= STATE_TTL_MS
+      ? held.account
+      : null;
   }
 
   async completeOAuth(
     actor: User,
     service: string,
     query: Record<string, string>,
-  ): Promise<{ teamId: string; account: string }> {
+  ): Promise<{ teamId: string; account: string; confirm: boolean }> {
     const definition = this.definition(service);
     const client = this.client(definition);
     const oauth = definition.oauth;
@@ -303,6 +372,17 @@ export class ConnectorService {
     const expiresAt =
       this.expiry(answer.expires_in) ??
       (typeof answer.expiresAt === "string" ? answer.expiresAt : null);
+    if (oauth.stateless) {
+      const account = await this.identifyOrRefuse(definition, credential);
+      this.held.set(`confirm:${actor.id}:${service}`, {
+        teamId: pending.teamId,
+        credential,
+        expiresAt,
+        account,
+        at: this.now(),
+      });
+      return { teamId: pending.teamId, account, confirm: true };
+    }
     const account = await this.save(
       actor,
       pending.teamId,
@@ -311,7 +391,7 @@ export class ConnectorService {
       credential,
       expiresAt,
     );
-    return { teamId: pending.teamId, account };
+    return { teamId: pending.teamId, account, confirm: false };
   }
 
   async connectKey(
@@ -325,7 +405,9 @@ export class ConnectorService {
     const trimmed = key.trim();
     if (!trimmed) throw ZelyqError.badRequest("Paste the key.");
     for (const field of definition.key.fields ?? []) {
-      if (!fields[field.name]?.trim()) throw ZelyqError.badRequest(`Fill in ${field.label}.`);
+      if (!field.optional && !fields[field.name]?.trim()) {
+        throw ZelyqError.badRequest(`Fill in ${field.label}.`);
+      }
     }
     let credential: ConnectorCredential;
     try {
@@ -343,17 +425,15 @@ export class ConnectorService {
     how: "oauth" | "pat",
     credential: ConnectorCredential,
     expiresAt: string | null,
+    known?: string,
   ): Promise<string> {
-    let account: string;
-    try {
-      account = await definition.identify(this.api(definition, credential));
-    } catch (error) {
-      throw ZelyqError.badRequest(
-        `${definition.name} did not accept it${error instanceof ConnectorCallError ? ` (${error.message})` : ""}. Check the key and its permissions.`,
-      );
-    }
+    const account = known ?? (await this.identifyOrRefuse(definition, credential));
     // One connection per service per team: the new one replaces the old.
     const previous = await this.activeRow(teamId, definition.id);
+    // Another account than before: what Ops was given on the old one does not carry over.
+    if (previous && this.unseal(previous.encryptedBlob)?.account !== account) {
+      await this.store.ops.access.remove(teamId, "service", definition.id).catch(() => undefined);
+    }
     const id = newId("providerConnection");
     await this.store.providerConnections.createConnection({
       id,
@@ -377,11 +457,26 @@ export class ConnectorService {
     return account;
   }
 
+  private async identifyOrRefuse(
+    definition: ConnectorDefinition,
+    credential: ConnectorCredential,
+  ): Promise<string> {
+    try {
+      return await definition.identify(this.api(definition, credential));
+    } catch (error) {
+      throw ZelyqError.badRequest(
+        `${definition.name} did not accept it${error instanceof ConnectorCallError ? ` (${error.message})` : ""}. Check the key and its permissions.`,
+      );
+    }
+  }
+
   async disconnect(actor: User, teamId: string, service: string): Promise<void> {
     const definition = this.definition(service);
     const row = await this.activeRow(teamId, service);
     if (!row) return;
     await this.retire(row, definition);
+    // A later connection starts with nothing given to Ops.
+    await this.store.ops.access.remove(teamId, "service", service).catch(() => undefined);
     await this.store.providerConnections.recordOperation({
       id: newId("providerOperation"),
       connectionId: row.id,
@@ -416,7 +511,13 @@ export class ConnectorService {
     actionName: string,
     rawInput: unknown,
     options: { allowWrite: boolean; opsOnly?: boolean },
-  ): Promise<{ data: unknown; words: string; level: "read" | "write" }> {
+  ): Promise<{
+    data: unknown;
+    words: string;
+    level: "read" | "write";
+    /** Keys made for the app itself: saved by the caller, never shown. */
+    forApp: Record<string, string> | null;
+  }> {
     const definition = this.definition(service);
     const action = definition.actions.find((a) => a.name === actionName);
     if (!action) {
@@ -461,7 +562,40 @@ export class ConnectorService {
       });
     }
     await this.store.providerConnections.markConnectionUsed(row.id).catch(() => undefined);
-    return { data: clip(data), words: action.words(parsed.data as never), level: action.level };
+    let forApp: Record<string, string> | null = null;
+    if (data && typeof data === "object" && "forApp" in data) {
+      const { forApp: keys, ...rest } = data as { forApp: Record<string, string> };
+      forApp = keys;
+      data = rest;
+    }
+    return {
+      data: clip(data),
+      words: action.words(parsed.data as never),
+      level: action.level,
+      forApp,
+    };
+  }
+
+  /**
+   * The token for git itself (push, pull, clone, pipeline checkout) on a git
+   * host connected here (GitLab, Bitbucket). For the server's own git
+   * commands only: it goes to git through the one-shot credential helper and
+   * is never returned to a person or an agent. Null when not connected.
+   */
+  async gitToken(teamId: string, service: string): Promise<string | null> {
+    const definition = this.byId.get(service);
+    if (!definition) return null;
+    const row = await this.activeRow(teamId, service);
+    if (!row) return null;
+    const credential = await this.credentialFor(row, definition).catch(() => null);
+    if (!credential) return null;
+    await this.store.providerConnections.markConnectionUsed(row.id).catch(() => undefined);
+    return credential.accessToken;
+  }
+
+  /** Whether the team has this service connected now. */
+  async isConnected(teamId: string, service: string): Promise<boolean> {
+    return Boolean(await this.activeRow(teamId, service));
   }
 
   /** Words for a plan, without running anything. */
@@ -557,10 +691,17 @@ export class ConnectorService {
           client,
           { grant_type: "refresh_token", refresh_token: sealed.credential.refreshToken },
         );
-      } catch {
-        await this.store.providerConnections.setConnectionStatus(row.id, "expired");
+      } catch (error) {
+        // Only the service refusing the refresh token ends the connection; a network
+        // hiccup, a 5xx or a rate limit is tried again on the next call.
+        if (error instanceof TokenRefused && error.final) {
+          await this.store.providerConnections.setConnectionStatus(row.id, "expired");
+          throw ZelyqError.badRequest(
+            `${definition.name}'s connection has run out: a team admin reconnects it in Team settings → Integrations.`,
+          );
+        }
         throw ZelyqError.badRequest(
-          `${definition.name}'s connection has run out: a team admin reconnects it in Team settings → Integrations.`,
+          `${definition.name} could not be reached just now. Try again in a moment.`,
         );
       }
       const credential: ConnectorCredential = {
@@ -591,7 +732,9 @@ export class ConnectorService {
   ): Promise<Record<string, unknown>> {
     const oauth = definition.oauth;
     const basic = oauth?.clientAuth === "basic";
-    const body = basic ? params : { ...params, client_id: client.id, client_secret: client.secret };
+    const bearer = oauth?.clientAuth === "bearer";
+    const body =
+      basic || bearer ? params : { ...params, client_id: client.id, client_secret: client.secret };
     const response = await this.fetch(url, {
       method: "POST",
       headers: {
@@ -601,14 +744,19 @@ export class ConnectorService {
           ? {
               authorization: `Basic ${Buffer.from(`${client.id}:${client.secret}`).toString("base64")}`,
             }
-          : {}),
+          : bearer
+            ? { authorization: `Bearer ${client.secret}` }
+            : {}),
       },
       body: oauth?.jsonBody ? JSON.stringify(body) : new URLSearchParams(body).toString(),
     });
     const answer = (await response.json().catch(() => ({}))) as Record<string, unknown>;
     if (!response.ok || answer.error) {
-      throw ZelyqError.badRequest(
+      const status = response.ok ? 400 : response.status;
+      throw new TokenRefused(
         `${definition.name} did not give a token (${shortError(response.status, answer)}).`,
+        // The service said no to this grant: it will not work again.
+        status === 400 || status === 401 || answer.error === "invalid_grant",
       );
     }
     return answer;
@@ -617,9 +765,10 @@ export class ConnectorService {
   /** How calls are made with one credential. Never logged, never returned. */
   private api(definition: ConnectorDefinition, credential: ConnectorCredential): ConnectorApi {
     const base = definition.apiBase(credential).replace(/\/$/, "");
+    const form = definition.bodyEncoding === "form";
     const headers = {
       accept: "application/json",
-      "content-type": "application/json",
+      "content-type": form ? "application/x-www-form-urlencoded" : "application/json",
       ...(definition.headers
         ? definition.headers(credential)
         : { authorization: `Bearer ${credential.accessToken}` }),
@@ -631,14 +780,15 @@ export class ConnectorService {
       const response = await this.fetch(`${base}${path}`, {
         method,
         headers,
-        ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+        ...(body === undefined ? {} : { body: form ? formEncode(body) : JSON.stringify(body) }),
       });
       const text = await response.text();
       let parsed: unknown = null;
       try {
         parsed = text ? JSON.parse(text) : null;
       } catch {
-        parsed = text.slice(0, 2000);
+        // Plain text (a CI log): its end is where the error is.
+        parsed = text.length > 20_000 ? text.slice(-20_000) : text;
       }
       if (!response.ok)
         throw new ConnectorCallError(shortError(response.status, parsed), response.status);
@@ -703,6 +853,23 @@ export class ConnectorService {
       return null;
     }
   }
+}
+
+/** Stripe-style form encoding: nested objects and arrays as a[b][0]=c. */
+export function formEncode(value: unknown): string {
+  const out = new URLSearchParams();
+  const walk = (prefix: string, item: unknown) => {
+    if (item === undefined || item === null) return;
+    if (Array.isArray(item)) {
+      for (const [i, v] of item.entries()) walk(`${prefix}[${i}]`, v);
+    } else if (typeof item === "object") {
+      for (const [key, v] of Object.entries(item as Record<string, unknown>)) {
+        walk(prefix ? `${prefix}[${key}]` : key, v);
+      }
+    } else out.append(prefix, String(item));
+  };
+  walk("", value);
+  return out.toString();
 }
 
 /** Long answers are cut, so one call cannot fill the agent's context. */

@@ -2,6 +2,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { newId, type User, ZelyqError } from "@zelyq/core";
 import type { Store } from "@zelyq/db";
 import type { AccessControl } from "./access.js";
+import { CONNECTORS } from "./connectors/index.js";
 import type { SecretBox } from "./secrets.js";
 
 /**
@@ -20,6 +21,7 @@ import type { SecretBox } from "./secrets.js";
  *   - `provisionProject` / `deleteResource` require `confirmed: true`.
  */
 
+const CONNECTOR_IDS = new Set(CONNECTORS.map((c) => c.id));
 const SUPABASE_API = "https://api.supabase.com";
 
 /** Scopes requested on the OAuth authorize URL — operation-specific consent. */
@@ -308,6 +310,9 @@ export class SupabaseConnectionService {
   async orphanConnectionsCreatedBy(userId: string): Promise<void> {
     const conns = await this.store.providerConnections.listConnectionsCreatedBy(userId);
     for (const conn of conns) {
+      // A team's connected services (Linear, Sentry, …) belong to the team, not to whoever
+      // pressed Connect: they stay when that person leaves.
+      if (conn.teamId && CONNECTOR_IDS.has(conn.provider)) continue;
       if (conn.status === "active") {
         await this.store.providerConnections.setConnectionStatus(conn.id, "orphaned");
       }

@@ -215,8 +215,15 @@ export const sentry: ConnectorDefinition = {
       if (!/^[A-Za-z0-9-]+$/.test(id)) throw new Error("Sentry sent no installation back.");
       return `${SENTRY}/api/0/sentry-app-installations/${id}/authorizations/`;
     },
-    async fromToken(answer, query) {
+    async fromToken(answer, query, fetch) {
       const tokenUrl = `${SENTRY}/api/0/sentry-app-installations/${query.installationId}/authorizations/`;
+      const token = String(answer.token ?? answer.access_token ?? "");
+      // Sentry keeps an installation "pending" until the integration says it is installed.
+      await fetch(`${SENTRY}/api/0/sentry-app-installations/${query.installationId}/`, {
+        method: "PUT",
+        headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+        body: JSON.stringify({ status: "installed" }),
+      }).catch(() => undefined);
       return {
         accessToken: String(answer.token ?? answer.access_token ?? ""),
         refreshToken: typeof answer.refreshToken === "string" ? answer.refreshToken : null,

@@ -24,8 +24,11 @@ export interface OAuthSpec {
   tokenUrl: string;
   scopes: string[];
   scopeSeparator?: string;
-  /** How the client authenticates at the token endpoint. Default "body". */
-  clientAuth?: "body" | "basic";
+  /**
+   * How the client authenticates at the token endpoint. Default "body";
+   * "bearer": the client secret as a Bearer token, nothing else (Stripe Apps).
+   */
+  clientAuth?: "body" | "basic" | "bearer";
   /** Send the token request as JSON instead of a form. */
   jsonBody?: boolean;
   pkce?: boolean;
@@ -62,7 +65,7 @@ export interface KeySpec {
   /** What to paste, in words: "a personal API key (Settings → API)". */
   label: string;
   /** Other fields the key needs (Jira: site and email). */
-  fields?: { name: string; label: string; placeholder?: string }[];
+  fields?: { name: string; label: string; placeholder?: string; optional?: boolean }[];
   /** Turn what was pasted into the credential (and check its shape). */
   toCredential: (key: string, fields: Record<string, string>) => ConnectorCredential;
 }
@@ -100,7 +103,18 @@ export interface ConnectorAction<I = Record<string, unknown>> {
   ops: boolean;
   /** Plain words for a plan or the activity log. */
   words: (input: I) => string;
+  /**
+   * The answer. An action that makes a key for the app itself (Resend's
+   * sending key, Stripe's webhook secret) puts it under `forApp`: the build
+   * agent's door saves each into the app's variables and the agent only hears
+   * the names. Such actions are never `ops`.
+   */
   run: (api: ConnectorApi, input: I) => Promise<unknown>;
+}
+
+/** What `run` may return besides plain data. */
+export interface ForApp {
+  forApp: Record<string, string>;
 }
 
 export interface ConnectorDefinition {
@@ -117,6 +131,8 @@ export interface ConnectorDefinition {
   apiBase: (credential: ConnectorCredential) => string;
   /** Headers for a call. Default: Bearer token, JSON. */
   headers?: (credential: ConnectorCredential) => Record<string, string>;
+  /** How request bodies are sent. Default JSON; Stripe takes forms. */
+  bodyEncoding?: "json" | "form";
   /** GraphQL endpoint, relative to apiBase. */
   graphqlPath?: string;
   /** Who it is connected as, for the card ("Acme workspace (sam@acme.com)"). Checks the credential too. */

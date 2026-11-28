@@ -1323,6 +1323,12 @@ export const api = {
       { method: "POST", body: JSON.stringify({ key, fields }) },
     ),
 
+  confirmService: (teamId: string, service: string, accept: boolean) =>
+    request<{ services: ServiceCard[] }>(
+      `/teams/${encodeURIComponent(teamId)}/services/${encodeURIComponent(service)}/confirm`,
+      { method: "POST", body: JSON.stringify({ accept }) },
+    ),
+
   disconnectService: (teamId: string, service: string) =>
     request<{ services: ServiceCard[] }>(
       `/teams/${encodeURIComponent(teamId)}/services/${encodeURIComponent(service)}`,
@@ -1705,7 +1711,10 @@ export interface ServiceCard {
   name: string;
   blurb: string;
   oauth: boolean;
-  key: { label: string; fields: { name: string; label: string; placeholder?: string }[] };
+  key: {
+    label: string;
+    fields: { name: string; label: string; placeholder?: string; optional?: boolean }[];
+  };
   connection: {
     id: string;
     account: string;
@@ -1715,5 +1724,7 @@ export interface ServiceCard {
     lastUsedAt: string | null;
   } | null;
   manageUrl: string | null;
+  /** A connect this person started that reached this account and waits for their yes. */
+  waitingToConfirm: string | null;
   actions: { name: string; level: "read" | "write"; ops: boolean; description: string }[];
 }

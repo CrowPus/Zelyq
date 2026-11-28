@@ -4,6 +4,7 @@ import type { FastifyInstance, FastifyRequest } from "fastify";
 import { z } from "zod";
 import type { AccessControl } from "../services/access.js";
 import { type ConnectedServices, GITHUB_READS } from "../services/connected-services.js";
+import type { ProjectVariableService } from "../services/project-variables.js";
 
 /**
  * The build agent's way to the services its team connected (GitHub, Supabase,
@@ -12,12 +13,16 @@ import { type ConnectedServices, GITHUB_READS } from "../services/connected-serv
  * now, on every call. Looking needs viewer; anything that changes the app or
  * the repository needs editor. No call returns a token.
  */
+const hostField = z.enum(["github", "gitlab", "bitbucket"]).optional();
+
 export function registerAgentConnectionRoutes(
   app: FastifyInstance,
   deps: {
     connected: ConnectedServices;
     access: AccessControl;
     store: Store;
+    /** The app's variables, where keys a service makes for the app are kept. */
+    variables?: ProjectVariableService;
     previewGrants: { resolve(token: string): { projectId: string; userId: string } | null };
   },
 ): void {
@@ -86,7 +91,7 @@ export function registerAgentConnectionRoutes(
     const { user, project } = await who(request, "editor");
     const input = z
       .union([
-        z.object({ existing: z.string().min(3).max(200) }).strict(),
+        z.object({ existing: z.string().min(3).max(250), host: hostField }).strict(),
         z
           .object({
             create: z
@@ -97,6 +102,7 @@ export function registerAgentConnectionRoutes(
                 description: z.string().max(350).optional(),
               })
               .strict(),
+            host: hostField,
           })
           .strict(),
       ])
@@ -131,6 +137,24 @@ export function registerAgentConnectionRoutes(
     const result = await connectors.run(project.teamId, input.service, input.action, input.input, {
       allowWrite: role === "editor" || role === "admin" || role === "owner",
     });
+    // Keys made for the app itself go into its variables; the agent hears only their names.
+    let savedToApp: string[] = [];
+    if (result.forApp && deps.variables) {
+      const existing = await deps.variables.list(user, project.id);
+      for (const [name, value] of Object.entries(result.forApp)) {
+        const found = existing.find((v) => v.name === name);
+        if (found) await deps.variables.update(user, project.id, found.id, { value });
+        else
+          await deps.variables.create(user, project.id, {
+            name,
+            value,
+            description: `Made by ${input.service} for this app`,
+          });
+        savedToApp.push(name);
+      }
+    } else if (result.forApp) {
+      savedToApp = [];
+    }
     if (result.level === "write") {
       await deps.access.recordChange(user, {
         teamId: project.teamId,
@@ -139,6 +163,14 @@ export function registerAgentConnectionRoutes(
         detail: { service: input.service, action: input.action, words: result.words, via: "agent" },
       });
     }
-    return { result: result.data };
+    return {
+      result: result.data,
+      ...(savedToApp.length
+        ? {
+            savedToApp,
+            note: `Saved in this app's variables (Settings → Variables): ${savedToApp.join(", ")}. The values are not shown.`,
+          }
+        : {}),
+    };
   });
 }

@@ -235,7 +235,19 @@ test("the cards: every service, a Connect button only where this server has the 
     .services;
   assert.deepEqual(
     cards.map((c: { id: string }) => c.id),
-    ["linear", "jira", "sentry", "cloudflare"],
+    [
+      "gitlab",
+      "bitbucket",
+      "stripe",
+      "resend",
+      "sentry",
+      "cloudflare",
+      "slack",
+      "vercel",
+      "netlify",
+      "linear",
+      "jira",
+    ],
   );
   const byId = Object.fromEntries(cards.map((c: { id: string }) => [c.id, c]));
   assert.equal(byId.linear.oauth, true);
