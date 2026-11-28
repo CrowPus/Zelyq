@@ -46,7 +46,10 @@ export function useTeamGitHub(teamId: string | null | undefined) {
      * any github.com repository once someone connected (their sign-in, which GitHub checks).
      */
     covers(url: string | null | undefined): boolean {
-      const host = /^https:\/\/([^/\s]+)\//i.exec(url?.trim() ?? "")?.[1]?.toLowerCase();
+      // The host, without any user@ in front of it.
+      const host = /^https:\/\/(?:[^@/\s]+@)?([^/\s]+)\//i
+        .exec(url?.trim() ?? "")?.[1]
+        ?.toLowerCase();
       if (host && otherHosts.has(host)) return true;
       const owner = githubOwnerOf(url);
       if (!owner) return false;

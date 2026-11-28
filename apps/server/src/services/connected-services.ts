@@ -226,6 +226,11 @@ export class ConnectedServices {
 
   // ------------------------------------------------------------------ GitHub reads
 
+  /** Where an app pushes, as stored (may be on any host); null when it has no remote. */
+  async remoteOf(projectId: string): Promise<string | null> {
+    return this.deps.projects.git.remoteUrl(projectId).catch(() => null);
+  }
+
   /** The repository an app pushes to, as `owner/name`; null when it is not on GitHub. */
   async appRepository(projectId: string): Promise<string | null> {
     const remote = await this.deps.projects.git.remoteUrl(projectId).catch(() => null);

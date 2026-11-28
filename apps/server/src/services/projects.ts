@@ -12,7 +12,13 @@ import type { Store } from "@zelyq/db";
 import type { RuntimeDriver } from "@zelyq/runtime";
 import { readRuntimeManifest } from "@zelyq/runtime";
 import type { ServerConfig } from "../config.js";
-import { GIT_MISSING_MESSAGE, GIT_TOKEN_HELPER, GitService, gitIsMissing } from "./git.js";
+import {
+  GIT_MISSING_MESSAGE,
+  GIT_TOKEN_HELPER,
+  GitService,
+  gitIsMissing,
+  gitWhereOf,
+} from "./git.js";
 import { loadTemplate, templateManifest } from "./templates.js";
 
 /**
@@ -263,7 +269,14 @@ export class ProjectService {
     const safeUrl = `'${gitUrl.replaceAll("'", "'\\''")}'`;
     const env = {
       GIT_TERMINAL_PROMPT: "0",
-      ...(token ? { ZELYQ_GIT_TOKEN: token } : {}),
+      // The token goes only to the host of the address being cloned.
+      ...(token
+        ? {
+            ZELYQ_GIT_TOKEN: token,
+            ZELYQ_GIT_HOST: gitWhereOf(gitUrl)?.host ?? "",
+            ZELYQ_GIT_PROTOCOL: gitWhereOf(gitUrl)?.protocol ?? "https",
+          }
+        : {}),
     };
 
     const clone = (depth: boolean) =>

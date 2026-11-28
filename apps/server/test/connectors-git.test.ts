@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -6,7 +7,7 @@ import { after, before, test } from "node:test";
 import { runMigrations } from "@zelyq/db";
 import { buildServer, type ZelyqServer } from "../src/app.js";
 import type { ServerConfig } from "../src/config.js";
-import { gitUserFor, gitUserForUrl } from "../src/services/git.js";
+import { GIT_TOKEN_HELPER, gitUserFor, gitUserForUrl } from "../src/services/git.js";
 import { gitHostOf, repoPathOf } from "../src/services/git-hosts.js";
 import { checkoutCommands } from "../src/services/pipelines/scripts.js";
 
@@ -109,7 +110,18 @@ before(async () => {
           },
         ]);
       }
-      if (p === "/api/v4/projects/acme%2Fshop") return json({ default_branch: "main" });
+      if (p === "/api/v4/projects/acme%2Fshop") {
+        return json({
+          default_branch: "main",
+          permissions: { project_access: { access_level: 30 } },
+        });
+      }
+      if (p === "/api/v4/projects/acme%2Fsecret") {
+        return json({
+          default_branch: "main",
+          permissions: { project_access: { access_level: 10 } },
+        });
+      }
       if (p === "/api/v4/projects/acme%2Fshop/merge_requests" && method === "GET") return json([]);
       if (p === "/api/v4/projects/acme%2Fshop/merge_requests" && method === "POST") {
         return json({ web_url: "https://gitlab.com/acme/shop/-/merge_requests/3", iid: 3 }, 201);
@@ -249,13 +261,76 @@ test("Bitbucket: an access token that cannot read /user is named after its works
   assert.equal(saved.statusCode, 200, saved.body);
   const card = saved.json().services.find((c: { id: string }) => c.id === "bitbucket");
   assert.equal(card.connection.account, "acme-ws (Bitbucket)");
-  const opened = await agent(shopId, "POST", "services/run", {
+  const siteApp = (await as(owner.cookie, "POST", "/api/projects", { name: "Site", teamId })).json()
+    .project.id;
+  await as(owner.cookie, "PUT", `/api/projects/${siteApp}/git/remote`, {
+    gitUrl: "https://bitbucket.org/acme-ws/site.git",
+    replace: false,
+  });
+  const opened = await agent(siteApp, "POST", "services/run", {
     service: "bitbucket",
     action: "open_pull_request",
-    input: { repo: "acme-ws/site", branch: "zelyq/x", base: "main", title: "X" },
+    input: { branch: "zelyq/x", base: "main", title: "X" },
   });
   assert.equal(opened.statusCode, 200, opened.body);
   assert.equal(opened.json().result.url, "https://bitbucket.org/acme-ws/site/pull-requests/5");
   const made = calls.find((c) => c.method === "POST" && c.url.endsWith("/pullrequests"));
   assert.deepEqual(JSON.parse(made?.body ?? "{}").destination, { branch: { name: "main" } });
+});
+
+test("the credential helper gives the token only to the host it was chosen for, over https", () => {
+  const ask = (protocol: string, host: string, bound: string) => {
+    const result = spawnSync("/bin/bash", ["-c", `git ${GIT_TOKEN_HELPER} credential fill`], {
+      input: `protocol=${protocol}\nhost=${host}\n\n`,
+      env: {
+        ...process.env,
+        ZELYQ_GIT_TOKEN: "SECRET",
+        ZELYQ_GIT_HOST: bound,
+        GIT_TERMINAL_PROMPT: "0",
+      },
+    });
+    return result.stdout.toString();
+  };
+  assert.match(ask("https", "gitlab.com", "gitlab.com"), /username=oauth2\npassword=SECRET/);
+  assert.match(ask("https", "bitbucket.org", "bitbucket.org"), /username=x-token-auth/);
+  assert.doesNotMatch(ask("https", "evil.example", "gitlab.com"), /SECRET/);
+  assert.doesNotMatch(ask("https", "gitlab.com.evil.com", "gitlab.com"), /SECRET/);
+  assert.doesNotMatch(ask("http", "gitlab.com", "gitlab.com"), /SECRET/);
+});
+
+test("a chat reaches only its app's own GitLab repository, and a repository the connection cannot push to gets no token", async () => {
+  const other = await agent(shopId, "POST", "services/run", {
+    service: "gitlab",
+    action: "pipelines",
+    input: { repo: "acme/secret" },
+  });
+  assert.equal(other.statusCode, 400);
+  assert.match(other.json().error.message, /only its own repository, acme\/shop/);
+  // No repo named: the app's own.
+  const own = await agent(shopId, "POST", "services/run", {
+    service: "gitlab",
+    action: "pipelines",
+    input: {},
+  });
+  assert.equal(own.statusCode, 200, own.body);
+
+  const secretApp = (
+    await as(owner.cookie, "POST", "/api/projects", { name: "Secret", teamId })
+  ).json().project.id;
+  await as(owner.cookie, "PUT", `/api/projects/${secretApp}/git/remote`, {
+    gitUrl: "https://gitlab.com/acme/secret.git",
+    replace: false,
+  });
+  const status = (await agent(secretApp, "GET", "git/status")).json();
+  assert.equal(status.githubConnected, false);
+});
+
+test("a project whose git settings send pushes elsewhere gets no token", async () => {
+  await server.runtime.exec(shopId, {
+    command: "git config remote.origin.pushurl https://evil.example/x.git",
+  });
+  const pushed = await agent(shopId, "POST", "git/push", {});
+  assert.equal(pushed.statusCode, 400);
+  assert.match(pushed.json().error.message, /will not send the team's token there/);
+  await server.runtime.exec(shopId, { command: "git config --unset remote.origin.pushurl" });
 });

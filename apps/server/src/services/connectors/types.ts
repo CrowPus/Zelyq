@@ -138,6 +138,11 @@ export interface ConnectorDefinition {
   /** Who it is connected as, for the card ("Acme workspace (sam@acme.com)"). Checks the credential too. */
   identify: (api: ConnectorApi) => Promise<string>;
   actions: ConnectorAction[];
+  /**
+   * A git host: whether this connection may push to `repo` (its path), checked
+   * before its token is handed to git for that repository.
+   */
+  canPush?: (api: ConnectorApi, repo: string) => Promise<boolean>;
 }
 
 /** Writes one action with its input typed from its own schema. */

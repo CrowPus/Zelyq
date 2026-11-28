@@ -2,7 +2,7 @@ import { execFile } from "node:child_process";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { gitUserForUrl } from "../git.js";
+import { gitUserForUrl, httpsOrigin } from "../git.js";
 
 /** The biggest pipeline file read from a repository. */
 const MAX_FILE_BYTES = 256 * 1024;
@@ -107,7 +107,8 @@ export class RepoFiles {
     };
     if (token) {
       env.GIT_CONFIG_COUNT = "1";
-      env.GIT_CONFIG_KEY_0 = "http.extraHeader";
+      // Only for the repository's own host, never a redirect elsewhere.
+      env.GIT_CONFIG_KEY_0 = `http.${httpsOrigin(repo)}/.extraHeader`;
       env.GIT_CONFIG_VALUE_0 = `Authorization: Basic ${Buffer.from(`${gitUserForUrl(repo)}:${token}`).toString("base64")}`;
     }
     return new Promise((resolve) => {

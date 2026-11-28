@@ -1022,17 +1022,44 @@ export class GitService {
    * own git credentials configured would quietly answer for a request nobody
    * gave a credential for, and the operation would succeed as somebody else.
    */
-  private network(projectId: string, args: string, token?: string, timeoutMs?: number) {
+  private async network(projectId: string, args: string, token?: string, timeoutMs?: number) {
     const helper = token ? GIT_TOKEN_HELPER : "-c credential.helper= ";
+    const host = token ? await this.tokenHost(projectId) : null;
     return this.runtime.exec(projectId, {
       // Hooks off: a hook in the project must not run with the credential in its environment.
       command: `git -c core.hooksPath=/dev/null ${helper}${args}`,
       timeoutMs: timeoutMs ?? 2 * 60_000,
       env: {
         GIT_TERMINAL_PROMPT: "0",
-        ...(token ? { ZELYQ_GIT_TOKEN: token } : {}),
+        ...(token && host
+          ? { ZELYQ_GIT_TOKEN: token, ZELYQ_GIT_HOST: host.host, ZELYQ_GIT_PROTOCOL: host.protocol }
+          : {}),
       },
     });
+  }
+
+  /**
+   * The only host a token may go to: the one `origin` names. Refused when the
+   * project's git settings would send the push or fetch somewhere else
+   * (a pushurl, an insteadOf), since the token was chosen for `origin`.
+   */
+  private async tokenHost(projectId: string): Promise<{ host: string; protocol: string }> {
+    const origin = await this.runtime.exec(projectId, { command: "git remote get-url origin" });
+    const host = gitWhereOf(origin.stdout.trim());
+    if (origin.exitCode !== 0 || !host) {
+      throw ZelyqError.badRequest(
+        "This project's remote is not an http(s) address, so no token is sent to it.",
+      );
+    }
+    const elsewhere = await this.runtime.exec(projectId, {
+      command: `git config --get-regexp '^(remote\\.origin\\.pushurl|url\\..*\\.(push)?insteadof)$'`,
+    });
+    if (elsewhere.exitCode === 0 && elsewhere.stdout.trim()) {
+      throw ZelyqError.badRequest(
+        "This project's git settings send pushes or fetches to another address (a pushurl or insteadOf in .git/config). Zelyq will not send the team's token there: remove them first (git config --unset remote.origin.pushurl).",
+      );
+    }
+    return host;
   }
 
   /**
@@ -1095,11 +1122,41 @@ export function gitUserForUrl(url: string): string {
 }
 
 /**
- * The one-shot credential helper: it hands git the token from
- * $ZELYQ_GIT_TOKEN, with the username the host git asks about wants (read
- * from git's own request on stdin).
+ * The one-shot credential helper. It answers only git's "get", and only for
+ * the one host (with its port) and protocol the token belongs to
+ * ($ZELYQ_GIT_HOST, $ZELYQ_GIT_PROTOCOL, set by the caller from the
+ * repository the token was chosen for): a redirect, a pushurl or an insteadOf
+ * pointing elsewhere gets nothing. The username is the one that host wants.
  */
-export const GIT_TOKEN_HELPER = `-c credential.helper= -c credential.helper='!f() { u=x-access-token; while read -r l; do [ -z "$l" ] && break; case "$l" in host=gitlab.com|host=gitlab.*) u=oauth2;; host=bitbucket.org) u=x-token-auth;; esac; done; echo username=$u; echo "password=$ZELYQ_GIT_TOKEN"; }; f' `;
+export const GIT_TOKEN_HELPER = `-c credential.helper= -c credential.helper='!f() { [ "$1" = get ] || exit 0; p=; h=; while read -r l; do [ -z "$l" ] && break; case "$l" in protocol=*) p="\${l#protocol=}";; host=*) h="\${l#host=}";; esac; done; [ -n "$ZELYQ_GIT_HOST" ] && [ "$h" = "$ZELYQ_GIT_HOST" ] && [ "$p" = "\${ZELYQ_GIT_PROTOCOL:-https}" ] || exit 0; case "$h" in gitlab.com) u=oauth2;; bitbucket.org) u=x-token-auth;; *) u=x-access-token;; esac; echo username=$u; echo "password=$ZELYQ_GIT_TOKEN"; }; f' `;
+
+/** `https://host` of an address, for scoping a header to that host alone. */
+export function httpsOrigin(url: string): string {
+  const host = httpsHostOf(url);
+  return host ? `https://${host}` : "https://invalid.invalid";
+}
+
+/** The host of an https address, lower-case; null for anything else. */
+export function httpsHostOf(url: string | null | undefined): string | null {
+  const where = gitWhereOf(url);
+  return where?.protocol === "https" ? (where.host.split(":")[0] ?? null) : null;
+}
+
+/**
+ * Where a token for this address may go, as git's credential request names
+ * it: the host with any port, and the protocol (http or https).
+ */
+export function gitWhereOf(
+  url: string | null | undefined,
+): { host: string; protocol: string } | null {
+  try {
+    const parsed = new URL(url ?? "");
+    if (parsed.protocol !== "https:" && parsed.protocol !== "http:") return null;
+    return { host: parsed.host.toLowerCase(), protocol: parsed.protocol.replace(":", "") };
+  } catch {
+    return null;
+  }
+}
 
 export function gitIsMissing(output: string): boolean {
   return /\bgit: command not found|command not found: git|executable file not found.*\bgit\b/i.test(

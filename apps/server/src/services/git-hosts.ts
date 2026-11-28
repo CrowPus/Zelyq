@@ -53,7 +53,9 @@ export class GitHosts {
   ): Promise<string | null> {
     const host = gitHostOf(url);
     if (host === "github") return (await this.github?.tokenFor(teamId, url, options)) ?? null;
-    if (host && this.connectors) return this.connectors.gitToken(teamId, host);
+    const repo = repoPathOf(url ?? "");
+    if (host && repo && this.connectors)
+      return this.connectors.gitToken(teamId, host, repo, options);
     return null;
   }
 

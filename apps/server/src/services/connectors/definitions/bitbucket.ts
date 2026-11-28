@@ -256,6 +256,15 @@ export const bitbucket: ConnectorDefinition = {
     },
   },
   apiBase: () => "https://api.bitbucket.org/2.0",
+  async canPush(api, repo) {
+    const [ws, slug] = repo.split("/");
+    if (!ws || !slug) return false;
+    // A workspace or repository token only sees what it was made for; reading it is the check.
+    const found = (await api.get(
+      `/repositories/${encodeURIComponent(ws)}/${encodeURIComponent(slug)}`,
+    )) as Json;
+    return Boolean(found?.full_name);
+  },
   async identify(api) {
     // A workspace or repository access token cannot read /user: name what it reaches instead.
     const me = (await api.get("/user").catch(() => null)) as Json;

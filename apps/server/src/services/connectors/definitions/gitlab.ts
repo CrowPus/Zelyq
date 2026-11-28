@@ -310,6 +310,15 @@ export const gitlab: ConnectorDefinition = {
     },
   },
   apiBase: () => "https://gitlab.com/api/v4",
+  async canPush(api, repo) {
+    const project = (await api.get(`/projects/${encodeURIComponent(repo)}`)) as Json;
+    const level = Math.max(
+      Number(project.permissions?.project_access?.access_level ?? 0),
+      Number(project.permissions?.group_access?.access_level ?? 0),
+    );
+    // 30 is Developer: may push.
+    return level >= 30;
+  },
   async identify(api) {
     const me = (await api.get("/user")) as Json;
     return `${me.username} (GitLab)`;

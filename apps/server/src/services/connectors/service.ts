@@ -111,6 +111,8 @@ export class ConnectorService {
     { userId: string; teamId: string; service: string; verifier: string; at: number }
   >();
   private readonly refreshing = new Map<string, Promise<ConnectorCredential>>();
+  /** Whether a connection may push to a repository, for a few minutes. */
+  private readonly pushable = new Map<string, { ok: boolean; at: number }>();
   private readonly held = new Map<
     string,
     {
@@ -582,13 +584,34 @@ export class ConnectorService {
    * commands only: it goes to git through the one-shot credential helper and
    * is never returned to a person or an agent. Null when not connected.
    */
-  async gitToken(teamId: string, service: string): Promise<string | null> {
+  async gitToken(
+    teamId: string,
+    service: string,
+    repo: string,
+    options: { minLifeMs?: number } = {},
+  ): Promise<string | null> {
     const definition = this.byId.get(service);
-    if (!definition) return null;
+    if (!definition?.canPush) return null;
     const row = await this.activeRow(teamId, service);
     if (!row) return null;
-    const credential = await this.credentialFor(row, definition).catch(() => null);
+    let credential = await this.credentialFor(row, definition).catch(() => null);
     if (!credential) return null;
+    // A pipeline holds it for a while: one that runs out sooner is refreshed first.
+    const expires = row.expiresAt ? Date.parse(row.expiresAt) : Number.POSITIVE_INFINITY;
+    if (options.minLifeMs && Number.isFinite(expires) && expires - this.now() < options.minLifeMs) {
+      credential = await this.refresh(row, definition, true).catch(() => credential);
+    }
+    if (!credential) return null;
+    // Only a repository this connection may push to gets its token.
+    const key = `${row.id}:${repo.toLowerCase()}`;
+    const known = this.pushable.get(key);
+    let ok: boolean;
+    if (known && this.now() - known.at < 10 * 60_000) ok = known.ok;
+    else {
+      ok = await definition.canPush(this.api(definition, credential), repo).catch(() => false);
+      this.pushable.set(key, { ok, at: this.now() });
+    }
+    if (!ok) return null;
     await this.store.providerConnections.markConnectionUsed(row.id).catch(() => undefined);
     return credential.accessToken;
   }

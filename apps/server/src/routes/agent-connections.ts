@@ -4,6 +4,7 @@ import type { FastifyInstance, FastifyRequest } from "fastify";
 import { z } from "zod";
 import type { AccessControl } from "../services/access.js";
 import { type ConnectedServices, GITHUB_READS } from "../services/connected-services.js";
+import { gitHostOf, repoPathOf } from "../services/git-hosts.js";
 import type { ProjectVariableService } from "../services/project-variables.js";
 
 /**
@@ -13,6 +14,9 @@ import type { ProjectVariableService } from "../services/project-variables.js";
  * now, on every call. Looking needs viewer; anything that changes the app or
  * the repository needs editor. No call returns a token.
  */
+/** Git-host actions that are not about one repository. */
+const REPO_FREE = new Set(["list_repositories", "create_repository"]);
+
 const hostField = z.enum(["github", "gitlab", "bitbucket"]).optional();
 
 export function registerAgentConnectionRoutes(
@@ -134,26 +138,56 @@ export function registerAgentConnectionRoutes(
       .parse(request.body);
     const connectors = deps.connected.connectors;
     if (!connectors) throw ZelyqError.badRequest("No services can be connected on this server.");
-    const result = await connectors.run(project.teamId, input.service, input.action, input.input, {
+    // A git host's repository actions: this app's own repository only, as with GitHub.
+    let serviceInput = input.input;
+    if (
+      (input.service === "gitlab" || input.service === "bitbucket") &&
+      !REPO_FREE.has(input.action)
+    ) {
+      const remote = await deps.connected.remoteOf(project.id);
+      const own = remote && gitHostOf(remote) === input.service ? repoPathOf(remote) : null;
+      if (!own) {
+        throw ZelyqError.badRequest(
+          `This app's repository is not on ${input.service === "gitlab" ? "GitLab" : "Bitbucket"}, so its ${input.action} is not for this chat.`,
+        );
+      }
+      const asked =
+        typeof serviceInput.repo === "string"
+          ? serviceInput.repo.trim().replace(/\.git$/i, "")
+          : "";
+      if (asked && asked.toLowerCase() !== own.toLowerCase()) {
+        throw ZelyqError.badRequest(
+          `A chat about this app reaches only its own repository, ${own}.`,
+        );
+      }
+      serviceInput = { ...serviceInput, repo: own };
+    }
+    const result = await connectors.run(project.teamId, input.service, input.action, serviceInput, {
       allowWrite: role === "editor" || role === "admin" || role === "owner",
     });
     // Keys made for the app itself go into its variables; the agent hears only their names.
-    let savedToApp: string[] = [];
-    if (result.forApp && deps.variables) {
-      const existing = await deps.variables.list(user, project.id);
+    const savedToApp: string[] = [];
+    const notSaved: string[] = [];
+    if (result.forApp) {
+      const existing = deps.variables
+        ? await deps.variables.list(user, project.id).catch(() => [])
+        : [];
       for (const [name, value] of Object.entries(result.forApp)) {
-        const found = existing.find((v) => v.name === name);
-        if (found) await deps.variables.update(user, project.id, found.id, { value });
-        else
-          await deps.variables.create(user, project.id, {
-            name,
-            value,
-            description: `Made by ${input.service} for this app`,
-          });
-        savedToApp.push(name);
+        try {
+          if (!deps.variables) throw new Error("no variables here");
+          const found = existing.find((v) => v.name === name);
+          if (found) await deps.variables.update(user, project.id, found.id, { value });
+          else
+            await deps.variables.create(user, project.id, {
+              name,
+              value,
+              description: `Made by ${input.service} for this app`,
+            });
+          savedToApp.push(name);
+        } catch {
+          notSaved.push(name);
+        }
       }
-    } else if (result.forApp) {
-      savedToApp = [];
     }
     if (result.level === "write") {
       await deps.access.recordChange(user, {
@@ -165,6 +199,11 @@ export function registerAgentConnectionRoutes(
     }
     return {
       result: result.data,
+      ...(notSaved.length
+        ? {
+            warning: `${input.service} made ${notSaved.join(", ")} but Zelyq could not save it in this app's variables. Tell the person: they make a new one at ${input.service} and add it in Settings → Variables.`,
+          }
+        : {}),
       ...(savedToApp.length
         ? {
             savedToApp,
