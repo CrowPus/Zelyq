@@ -17,8 +17,18 @@ export function parseFigmaLink(
   if (!/^\/figma(\s|$)/i.test(trimmed)) return null;
 
   const after = trimmed.replace(/^\/figma\s*/i, "");
-  const urlMatch = after.match(/https?:\/\/[^\s]*figma\.com\/[^\s]+/i);
-  if (!urlMatch) {
+  // The first word that is a figma.com link (word by word: a pattern over the whole text is
+  // slow on a long run of "http://").
+  let link: string | null = null;
+  for (const word of after.split(/\s/)) {
+    const at = word.search(/https?:\/\//i);
+    const candidate = at === -1 ? "" : word.slice(at);
+    if (/figma\.com\/\S/i.test(candidate)) {
+      link = candidate;
+      break;
+    }
+  }
+  if (!link) {
     return {
       error:
         "/figma needs a Figma frame link — open the frame in Figma, Copy link, and paste it here.",
@@ -27,9 +37,9 @@ export function parseFigmaLink(
 
   let url: URL;
   try {
-    url = new URL(urlMatch[0]);
+    url = new URL(link);
   } catch {
-    return { error: `That doesn't look like a URL: ${urlMatch[0]}` };
+    return { error: `That doesn't look like a URL: ${link}` };
   }
 
   const keyMatch = url.pathname.match(/\/(?:design|file|proto|board)\/([A-Za-z0-9]+)/);
@@ -47,7 +57,7 @@ export function parseFigmaLink(
   const nodeId = decodeURIComponent(rawNode).replace(/-/g, ":");
 
   const rest = (
-    after.slice(0, urlMatch.index) + after.slice((urlMatch.index ?? 0) + urlMatch[0].length)
+    after.slice(0, after.indexOf(link)) + after.slice(after.indexOf(link) + link.length)
   )
     .replace(/\s+/g, " ")
     .trim();

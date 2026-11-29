@@ -1272,11 +1272,14 @@ export function assertBranchName(name: string): void {
 
 /** `zelyq/add-a-contact-form-4f2a91` — readable, and unlikely to collide. */
 export function generatedBranchName(title: string): string {
+  // Words joined by single dashes (split, not a pattern for dashes at the ends, which is slow
+  // on a long run of them).
   const slug =
     title
       .toLowerCase()
-      .replace(/[^a-z0-9]+/g, "-")
-      .replace(/^-+|-+$/g, "")
+      .split(/[^a-z0-9]/)
+      .filter(Boolean)
+      .join("-")
       .slice(0, 40) || "changes";
   const suffix = Math.random().toString(16).slice(2, 8);
   return `zelyq/${slug}-${suffix}`;

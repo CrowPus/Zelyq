@@ -92,9 +92,11 @@ export function parseRepo(value: string): { owner: string; name: string } | null
   const text = value
     .trim()
     .replace(/^https:\/\/github\.com\//i, "")
-    .replace(/\.git$/i, "")
-    .replace(/\/+$/, "");
-  const parts = text.split("/");
+    .replace(/\.git$/i, "");
+  // Trailing slashes, cut by hand: a pattern for them is slow on a long run of "/".
+  let end = text.length;
+  while (end > 0 && text[end - 1] === "/") end -= 1;
+  const parts = text.slice(0, end).split("/");
   if (parts.length !== 2) return null;
   const [owner, name] = parts as [string, string];
   if (!/^[A-Za-z0-9_.-]{1,100}$/.test(owner) || !/^[A-Za-z0-9_.-]{1,100}$/.test(name)) return null;
