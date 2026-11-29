@@ -12,7 +12,7 @@ import {
   Tag,
   X,
 } from "lucide-react";
-import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { type ReactNode, useCallback, useMemo, useRef, useState } from "react";
 import ForceGraph2D, {
   type ForceGraphMethods,
   type LinkObject,
@@ -96,21 +96,23 @@ export function OpsBrain({
   const [labels, setLabels] = useState(true);
   const [frozen, setFrozen] = useState(false);
   const graphRef = useRef<ForceGraphMethods<Node, Edge> | undefined>(undefined);
-  const box = useRef<HTMLDivElement>(null);
   const [size, setSize] = useState({ width: 600, height: 480 });
   const fitted = useRef(false);
   /** Every node drawn so far, by id: its place on the map carries over to the next data. */
   const placed = useRef(new Map<string, Node>());
 
-  useEffect(() => {
-    const element = box.current;
+  // Watches the map's box from the moment it appears (it is not there while loading).
+  const watching = useRef<ResizeObserver | null>(null);
+  const box = useCallback((element: HTMLDivElement | null) => {
+    watching.current?.disconnect();
+    watching.current = null;
     if (!element) return;
     const observer = new ResizeObserver(([entry]) => {
       if (entry) setSize({ width: entry.contentRect.width, height: entry.contentRect.height });
     });
     observer.observe(element);
-    return () => observer.disconnect();
-  }, [brain.isLoading]);
+    watching.current = observer;
+  }, []);
 
   // Neighbours of every node, and the graph as the canvas wants it (kept between refreshes).
   const { byId, neighbours, graphData } = useMemo(() => {

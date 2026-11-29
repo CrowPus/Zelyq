@@ -58,7 +58,14 @@ export interface MemoryParts {
     status: string;
     createdAt: string;
   }[];
-  guards: { id: string; kind: string; words: string; scope: string; lessonId: string | null; active: boolean }[];
+  guards: {
+    id: string;
+    kind: string;
+    words: string;
+    scope: string;
+    lessonId: string | null;
+    active: boolean;
+  }[];
 }
 
 const SUBJECT_KINDS = new Set(["app", "environment", "machine", "pipeline", "service"]);

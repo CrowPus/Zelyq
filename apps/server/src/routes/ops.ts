@@ -3,11 +3,11 @@ import type { FastifyInstance, FastifyRequest } from "fastify";
 import { z } from "zod";
 import type { AccessControl } from "../services/access.js";
 import type { OpsBrain } from "../services/ops/brain.js";
+import { buildBrainMap } from "../services/ops/brain-map.js";
 import { ChannelError, type ChannelService } from "../services/ops/channels.js";
 import type { OpsService } from "../services/ops/service.js";
 import type { CheckService } from "../services/ops/watch/checks.js";
 import { placesFor, type TellDeps } from "../services/tell-person.js";
-import { buildBrainMap } from "../services/ops/brain-map.js";
 
 type Team = { Params: { teamId: string } };
 type Job = { Params: { teamId: string; jobId: string } };

@@ -551,7 +551,10 @@ test("the server's admin sees every service, whether its Connect button is set u
   assert.equal(list.statusCode, 200, list.body);
   const linear = list.json().connectors.find((one: { id: string }) => one.id === "linear");
   assert.equal(linear.configured, true);
-  assert.equal(linear.callbackUrl, "https://zelyq.example.com/api/integrations/connectors/linear/callback");
+  assert.equal(
+    linear.callbackUrl,
+    "https://zelyq.example.com/api/integrations/connectors/linear/callback",
+  );
   assert.deepEqual(linear.variables, ["ZELYQ_LINEAR_CLIENT_ID", "ZELYQ_LINEAR_CLIENT_SECRET"]);
   assert.ok(linear.actions.length > 0);
   const telegram = list.json().connectors.find((one: { id: string }) => one.id === "telegram");

@@ -492,7 +492,10 @@ test("a refresh replaces only Zelyq's own section: words above and below it stay
 test("the Memory tab's map: the team sees it, an outsider does not, and it shows the memory", async () => {
   const map = await as(editorCookie, "GET", `/api/teams/${teamId}/ops/brain`);
   assert.equal(map.statusCode, 200, map.body);
-  const body = map.json() as { nodes: { id: string; kind: string }[]; counts: Record<string, number> };
+  const body = map.json() as {
+    nodes: { id: string; kind: string }[];
+    counts: Record<string, number>;
+  };
   assert.ok(body.nodes.some((node) => node.id === "ops"));
   const memory = (await as(ownerCookie, "GET", `/api/teams/${teamId}/ops/memory`)).json();
   assert.equal(body.counts.wish ?? 0, memory.wishes.length);

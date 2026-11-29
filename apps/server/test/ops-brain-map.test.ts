@@ -37,25 +37,79 @@ test("the map links what Ops knows to what it is about, and leaves secrets out",
   const map = buildBrainMap({
     memory: {
       sheets: [
-        { id: "s1", subject: "app:shop", body: "Runs on port 3000.", version: 2, updatedAt: "2026-11-28T00:00:00.000Z" },
+        {
+          id: "s1",
+          subject: "app:shop",
+          body: "Runs on port 3000.",
+          version: 2,
+          updatedAt: "2026-11-28T00:00:00.000Z",
+        },
       ],
       wishes: [
-        { id: "w1", text: "Never deploy on Fridays", scope: "team", active: true, createdAt: "2026-11-01T00:00:00.000Z" },
-        { id: "w2", text: "Keep it fast", scope: "app:SHOP", active: true, createdAt: "2026-11-01T00:00:00.000Z" },
+        {
+          id: "w1",
+          text: "Never deploy on Fridays",
+          scope: "team",
+          active: true,
+          createdAt: "2026-11-01T00:00:00.000Z",
+        },
+        {
+          id: "w2",
+          text: "Keep it fast",
+          scope: "app:SHOP",
+          active: true,
+          createdAt: "2026-11-01T00:00:00.000Z",
+        },
       ],
       lessons: [
-        { id: "l1", what: "A deploy broke the shop", why: "No migration", rule: "Migrate first", scope: "environment:production", status: "retired", createdAt: "2026-11-02T00:00:00.000Z" },
+        {
+          id: "l1",
+          what: "A deploy broke the shop",
+          why: "No migration",
+          rule: "Migrate first",
+          scope: "environment:production",
+          status: "retired",
+          createdAt: "2026-11-02T00:00:00.000Z",
+        },
       ],
-      guards: [{ id: "g1", kind: "before-deploy", words: "Check migrations", scope: "team", lessonId: "l1", active: true }],
+      guards: [
+        {
+          id: "g1",
+          kind: "before-deploy",
+          words: "Check migrations",
+          scope: "team",
+          lessonId: "l1",
+          active: true,
+        },
+      ],
     },
-    access: [access("project", "shop"), access("environment", "production"), access("vault", "STRIPE_KEY")],
-    status: { apps: [{ app: "shop", environment: "production", url: "https://shop.example", light: "red", uptime30d: null, normalMs: null, checks: [] }] },
+    access: [
+      access("project", "shop"),
+      access("environment", "production"),
+      access("vault", "STRIPE_KEY"),
+    ],
+    status: {
+      apps: [
+        {
+          app: "shop",
+          environment: "production",
+          url: "https://shop.example",
+          light: "red",
+          uptime30d: null,
+          normalMs: null,
+          checks: [],
+        },
+      ],
+    },
     jobs: [job("j1", "Why is the shop down?", "working"), job("j2", "hello")],
   });
   const has = (a: string, b: string) =>
     map.links.some((l) => (l.source === a && l.target === b) || (l.source === b && l.target === a));
 
-  assert.ok(map.nodes.find((n) => n.id === "app:shop"), "an app (a project to the access list)");
+  assert.ok(
+    map.nodes.find((n) => n.id === "app:shop"),
+    "an app (a project to the access list)",
+  );
   assert.equal(map.nodes.find((n) => n.id === "app:shop")?.state, "red");
   assert.ok(has("note:s1", "app:shop"));
   assert.ok(has("wish:w1", "team"));
