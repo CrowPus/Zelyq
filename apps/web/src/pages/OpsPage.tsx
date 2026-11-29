@@ -23,12 +23,13 @@ import {
   Settings,
   XCircle,
 } from "lucide-react";
-import { type FormEvent, useEffect, useMemo, useRef, useState } from "react";
+import { type FormEvent, lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { AppShell } from "../components/AppShell";
 import { Markdown } from "../components/Markdown";
 import { AccessTab } from "../components/ops/AccessTab";
 import { AlertsTab } from "../components/ops/AlertsTab";
 import { StatusTab } from "../components/ops/StatusTab";
+import { TeachOps } from "../components/ops/TeachOps";
 import {
   Badge,
   Button,
@@ -37,11 +38,13 @@ import {
   Input,
   PageBody,
   PageHeader,
+  SegmentedControl,
   Spinner,
   Tabs,
   Textarea,
 } from "../components/ui";
 import { useActiveTeam } from "../hooks/useActiveTeam";
+import { useOpsJob } from "../hooks/useOpsJob";
 import { api } from "../lib/api";
 import { formatNumber } from "../lib/format";
 import { t } from "../lib/i18n";
@@ -152,7 +155,14 @@ export function OpsPage() {
               <StatusTab teamId={teamId} canAnswer={canTalk} isAdmin={isAdmin} />
             )}
             {tab === "alerts" && <AlertsTab teamId={teamId} />}
-            {tab === "memory" && <MemoryTab teamId={teamId} isAdmin={isAdmin} canEdit={canTalk} />}
+            {tab === "memory" && (
+              <MemoryTab
+                teamId={teamId}
+                isAdmin={isAdmin}
+                canEdit={canTalk}
+                onAsked={() => setTab("talk")}
+              />
+            )}
             {tab === "access" && <AccessTab teamId={teamId} isAdmin={isAdmin} />}
             {tab === "settings" && <SettingsTab teamId={teamId} isAdmin={isAdmin} />}
           </>
@@ -164,20 +174,24 @@ export function OpsPage() {
 
 // ------------------------------------------------------------------- talking
 
-function TalkTab({
+/** The Ops conversation, on the Ops page or (compact) in the floating Ops panel. */
+export function TalkTab({
   teamId,
   canTalk,
   paused,
+  compact = false,
 }: {
   teamId: string;
   canTalk: boolean;
   paused: boolean;
+  /** In the floating panel: one column, the list only when no conversation is open. */
+  compact?: boolean;
 }) {
   const queryClient = useQueryClient();
-  // A link from an email opens its job (?job=…); it only shows it: approving is still a button.
-  const [jobId, setJobId] = useState<string | null>(() =>
-    typeof window === "undefined" ? null : new URLSearchParams(window.location.search).get("job"),
-  );
+  // The open conversation is remembered (a refresh, another page and the floating panel show
+  // the same one; Ops works on the server meanwhile). A link from an email opens its job
+  // (?job=…); it only shows it: approving is still a button.
+  const [jobId, setJobId] = useOpsJob(teamId);
   const jobs = useQuery({
     queryKey: ["ops-jobs", teamId],
     queryFn: () => api.ops.jobs(teamId),
@@ -195,6 +209,10 @@ function TalkTab({
     },
   });
   const current = job.data?.job ?? null;
+  // A remembered conversation that is gone (another server, a reset): back to the list.
+  useEffect(() => {
+    if (job.isError) setJobId(null);
+  }, [job.isError, setJobId]);
 
   const [draft, setDraft] = useState("");
   const [error, setError] = useState<string | null>(null);
@@ -246,9 +264,19 @@ function TalkTab({
   };
 
   return (
-    <div className="grid gap-4 lg:grid-cols-[260px_minmax(0,1fr)]">
+    <div
+      className={
+        compact
+          ? "flex h-full min-h-0 flex-col gap-3"
+          : "grid gap-4 lg:grid-cols-[260px_minmax(0,1fr)]"
+      }
+    >
       <aside
-        className={`${jobId ? "hidden lg:flex" : "flex"} flex-col gap-2 lg:h-[calc(100dvh-14rem)] lg:min-h-[420px] lg:overflow-y-auto`}
+        className={
+          compact
+            ? `${jobId ? "hidden" : "flex"} max-h-[40%] shrink-0 flex-col gap-2 overflow-y-auto`
+            : `${jobId ? "hidden lg:flex" : "flex"} flex-col gap-2 lg:h-[calc(100dvh-14rem)] lg:min-h-[420px] lg:overflow-y-auto`
+        }
       >
         <Button icon={<Plus size={13} />} onClick={newConversation} disabled={!canTalk}>
           {t("New conversation")}
@@ -279,9 +307,16 @@ function TalkTab({
         </ul>
       </aside>
 
-      <section className="flex h-[calc(100dvh-14rem)] min-h-[420px] flex-col overflow-hidden rounded-md border border-border-default bg-surface">
+      <section
+        className={`flex ${compact ? "min-h-0 flex-1" : "h-[calc(100dvh-14rem)] min-h-[420px]"} flex-col overflow-hidden rounded-md border border-border-default bg-surface`}
+      >
         {current ? (
-          <Conversation teamId={teamId} job={current} onBack={() => setJobId(null)} />
+          <Conversation
+            teamId={teamId}
+            job={current}
+            onBack={() => setJobId(null)}
+            compact={compact}
+          />
         ) : (
           <div className="flex flex-1 flex-col items-center justify-center gap-2 p-6 text-center text-sm text-fg-secondary">
             <p className="font-medium text-fg">{t("What do you need?")}</p>
@@ -401,11 +436,13 @@ function Conversation({
   teamId,
   job,
   onBack,
+  compact = false,
 }: {
   teamId: string;
   job: OpsJobDetail;
-  /** On a phone, back to the list of conversations. */
+  /** On a phone (or in the floating panel), back to the list of conversations. */
   onBack: () => void;
+  compact?: boolean;
 }) {
   const queryClient = useQueryClient();
   const list = useRef<HTMLDivElement>(null);
@@ -451,7 +488,7 @@ function Conversation({
           type="button"
           onClick={onBack}
           aria-label={t("All conversations")}
-          className="-ml-1 rounded p-1 text-fg-secondary hover:bg-surface-subtle lg:hidden"
+          className={`-ml-1 rounded p-1 text-fg-secondary hover:bg-surface-subtle ${compact ? "" : "lg:hidden"}`}
         >
           <ArrowLeft size={16} />
         </button>
@@ -695,7 +732,49 @@ function PlanCard({
 
 // ------------------------------------------------------------------- memory
 
+/** The map of what Ops knows; loaded only when the Memory tab shows it. */
+const OpsBrain = lazy(async () => ({
+  default: (await import("../components/ops/OpsBrain")).OpsBrain,
+}));
+
 function MemoryTab({
+  teamId,
+  isAdmin,
+  canEdit,
+  onAsked,
+}: {
+  teamId: string;
+  isAdmin: boolean;
+  canEdit: boolean;
+  /** A question asked from the map started a conversation: show it. */
+  onAsked: () => void;
+}) {
+  const [view, setView] = useState<"map" | "list">("map");
+  return (
+    <div className="grid gap-3">
+      <SegmentedControl
+        label={t("How to show Ops’ memory")}
+        value={view}
+        onValueChange={(next) => setView(next === "list" ? "list" : "map")}
+        size="sm"
+        className="w-fit"
+        options={[
+          { value: "map", label: t("Map") },
+          { value: "list", label: t("List") },
+        ]}
+      />
+      {view === "map" ? (
+        <Suspense fallback={<Spinner />}>
+          <OpsBrain teamId={teamId} onAsked={onAsked} canEdit={canEdit} />
+        </Suspense>
+      ) : (
+        <MemoryList teamId={teamId} isAdmin={isAdmin} canEdit={canEdit} />
+      )}
+    </div>
+  );
+}
+
+function MemoryList({
   teamId,
   isAdmin,
   canEdit,
@@ -709,21 +788,12 @@ function MemoryTab({
     queryKey: ["ops-memory", teamId],
     queryFn: () => api.ops.memory(teamId),
   });
-  const [wish, setWish] = useState("");
   const [error, setError] = useState<string | null>(null);
   const done = (data: Awaited<ReturnType<typeof api.ops.memory>>) => {
     queryClient.setQueryData(["ops-memory", teamId], data);
     setError(null);
   };
   const failed = (caught: unknown) => setError(vaultErrorMessage(caught));
-  const addWish = useMutation({
-    mutationFn: () => api.ops.addWish(teamId, { text: wish.trim() }),
-    onSuccess: (data) => {
-      done(data);
-      setWish("");
-    },
-    onError: failed,
-  });
   const change = useMutation({
     mutationFn: (work: () => ReturnType<typeof api.ops.memory>) => work(),
     onSuccess: done,
@@ -742,24 +812,15 @@ function MemoryTab({
           {t("Ops reads these before every job, and a person’s word beats its own conclusions.")}
         </p>
         {canEdit && (
-          <form
-            className="mb-2 flex gap-2"
-            onSubmit={(event) => {
-              event.preventDefault();
-              if (wish.trim()) addWish.mutate();
-            }}
-          >
-            <Input
-              aria-label={t("A wish")}
-              placeholder={t("For example: never deploy on Friday afternoon")}
-              value={wish}
-              onChange={(event) => setWish(event.target.value)}
-              className="flex-1"
+          <div className="mb-2">
+            <TeachOps
+              teamId={teamId}
+              targets={data.sheets
+                .map((sheet) => sheet.subject)
+                .filter((subject) => /^(app|environment|machine):/.test(subject))
+                .map((subject) => ({ scope: subject, label: subject.replace(":", ": ") }))}
             />
-            <Button type="submit" disabled={!wish.trim() || addWish.isPending}>
-              {t("Add")}
-            </Button>
-          </form>
+          </div>
         )}
         <ul className="flex flex-col gap-1">
           {data.wishes.map((row) => (

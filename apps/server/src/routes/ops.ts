@@ -3,6 +3,7 @@ import type { FastifyInstance, FastifyRequest } from "fastify";
 import { z } from "zod";
 import type { AccessControl } from "../services/access.js";
 import type { OpsBrain } from "../services/ops/brain.js";
+import { buildBrainMap } from "../services/ops/brain-map.js";
 import { ChannelError, type ChannelService } from "../services/ops/channels.js";
 import type { OpsService } from "../services/ops/service.js";
 import type { CheckService } from "../services/ops/watch/checks.js";
@@ -325,6 +326,19 @@ export function registerOpsRoutes(
   // ------------------------------------------------- the Memory tab (people)
 
   type Item = { Params: { teamId: string; id: string } };
+  /** The Memory tab's map: what Ops knows, looks after and did, linked (see brain-map.ts). */
+  app.get<Team>("/api/teams/:teamId/ops/brain", async (request) => {
+    const { teamId } = request.params;
+    // A person in the team (as the status view): not Ops' own service user.
+    const user = await person(request, teamId, "viewer");
+    const [memory, items, jobs] = await Promise.all([
+      ops.memory.list(user, teamId),
+      ops.accessList.list(user, teamId),
+      ops.listJobs(user, teamId),
+    ]);
+    const status = await watch.status(teamId).catch(() => null);
+    return buildBrainMap({ memory, access: items, status, jobs: jobs.slice(0, 80) });
+  });
   app.get<Team>("/api/teams/:teamId/ops/memory", async (request) =>
     ops.memory.list(access.requireUser(request), request.params.teamId),
   );

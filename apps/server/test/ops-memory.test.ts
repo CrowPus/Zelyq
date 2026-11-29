@@ -488,3 +488,20 @@ test("a refresh replaces only Zelyq's own section: words above and below it stay
   assert.equal(fixed.match(/From Zelyq's records/g)?.length, 1);
   assert.match(fixed, /## Notes\n\nWe moved this box in May\./);
 });
+
+test("the Memory tab's map: the team sees it, an outsider does not, and it shows the memory", async () => {
+  const map = await as(editorCookie, "GET", `/api/teams/${teamId}/ops/brain`);
+  assert.equal(map.statusCode, 200, map.body);
+  const body = map.json() as {
+    nodes: { id: string; kind: string }[];
+    counts: Record<string, number>;
+  };
+  assert.ok(body.nodes.some((node) => node.id === "ops"));
+  const memory = (await as(ownerCookie, "GET", `/api/teams/${teamId}/ops/memory`)).json();
+  assert.equal(body.counts.wish ?? 0, memory.wishes.length);
+  assert.equal(body.counts.lesson ?? 0, memory.lessons.length);
+
+  const stranger = await register("stranger-brain@example.com", "Stranger");
+  const outside = await as(stranger, "GET", `/api/teams/${teamId}/ops/brain`);
+  assert.notEqual(outside.statusCode, 200);
+});

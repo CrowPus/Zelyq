@@ -36,6 +36,7 @@ import { CliSessionControl } from "../components/CliSessionControl";
 import { FigmaIntegration } from "../components/FigmaIntegration";
 import { GitHubAppSettings } from "../components/GitHubAppSettings";
 import { PlansPanel } from "../components/PlansPanel";
+import { ProvidersOverview } from "../components/ProvidersOverview";
 import { SkillUploadControl } from "../components/SkillUploadControl";
 import { SupabaseIntegration } from "../components/SupabaseIntegration";
 import {
@@ -452,6 +453,7 @@ export function SettingsPage() {
 
             {active === "integrations" && (
               <>
+                {user?.instanceRole === "admin" && <ProvidersOverview />}
                 {user?.instanceRole === "admin" && <GitHubAppSettings />}
                 <FigmaIntegration />
                 {user?.instanceRole === "admin" && <SupabaseIntegration />}

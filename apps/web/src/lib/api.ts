@@ -552,6 +552,8 @@ export const api = {
         body: JSON.stringify(input),
       }),
     memory: (teamId: string) => request<OpsMemoryView>(`/teams/${teamId}/ops/memory`),
+    /** The Memory tab's map: what Ops knows, looks after and did, linked. */
+    brain: (teamId: string) => request<BrainMapView>(`/teams/${teamId}/ops/brain`),
     addWish: (teamId: string, input: { text: string; scope?: string }) =>
       request<OpsMemoryView>(`/teams/${teamId}/ops/memory/wishes`, {
         method: "POST",
@@ -1301,6 +1303,9 @@ export const api = {
 
   // — Connected services (Linear, Jira, Sentry, Cloudflare, …) —
 
+  /** Server admin: every connector and whether its Connect button is set up on this server. */
+  adminConnectors: () => request<{ connectors: ConnectorSetup[] }>("/admin/connectors"),
+
   teamServices: (teamId: string) =>
     request<{ services: ServiceCard[] }>(`/teams/${encodeURIComponent(teamId)}/services`),
 
@@ -1627,6 +1632,35 @@ export interface OpsEnvironmentTrust {
   trust: OpsTrust;
 }
 
+export type BrainNodeKind =
+  | "ops"
+  | "team"
+  | "app"
+  | "environment"
+  | "machine"
+  | "pipeline"
+  | "service"
+  | "note"
+  | "wish"
+  | "lesson"
+  | "guard"
+  | "conversation";
+
+export interface BrainNodeView {
+  id: string;
+  kind: BrainNodeKind;
+  name: string;
+  detail: string | null;
+  at: string | null;
+  state: string | null;
+}
+
+export interface BrainMapView {
+  nodes: BrainNodeView[];
+  links: { source: string; target: string; kind: string }[];
+  counts: Partial<Record<BrainNodeKind, number>>;
+}
+
 export interface OpsMemoryView {
   sheets: {
     id: string;
@@ -1704,6 +1738,18 @@ export interface GitHubRepository {
 }
 
 /** One service card in Team settings → Integrations (the connector framework). */
+/** A connector as the server's admin sees it: set up here or not, and how. Never a secret. */
+export interface ConnectorSetup {
+  id: string;
+  name: string;
+  registerUrl: string;
+  oauth: boolean;
+  configured: boolean;
+  callbackUrl: string | null;
+  variables: string[];
+  actions: { name: string; level: "read" | "write"; ops: boolean; description: string }[];
+}
+
 export interface ServiceCard {
   id: string;
   name: string;

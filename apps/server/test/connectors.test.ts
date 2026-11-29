@@ -545,3 +545,24 @@ test("disconnect withdraws the token at the service, and the agents are told it 
   assert.equal(after.statusCode, 400);
   assert.match(after.json().error.message, /not connected for this team/);
 });
+
+test("the server's admin sees every service, whether its Connect button is set up, and no secret", async () => {
+  const list = await as(users.owner.cookie, "GET", "/api/admin/connectors");
+  assert.equal(list.statusCode, 200, list.body);
+  const linear = list.json().connectors.find((one: { id: string }) => one.id === "linear");
+  assert.equal(linear.configured, true);
+  assert.equal(
+    linear.callbackUrl,
+    "https://zelyq.example.com/api/integrations/connectors/linear/callback",
+  );
+  assert.deepEqual(linear.variables, ["ZELYQ_LINEAR_CLIENT_ID", "ZELYQ_LINEAR_CLIENT_SECRET"]);
+  assert.ok(linear.actions.length > 0);
+  const telegram = list.json().connectors.find((one: { id: string }) => one.id === "telegram");
+  assert.equal(telegram.oauth, false, "a pasted key only: nothing to set up");
+  const jira = list.json().connectors.find((one: { id: string }) => one.id === "jira");
+  assert.equal(jira.configured, false);
+  assert.doesNotMatch(list.body, /lin-secret|lin-client/, "never a client id or secret");
+
+  const member = await as(users.editor.cookie, "GET", "/api/admin/connectors");
+  assert.equal(member.statusCode, 403);
+});

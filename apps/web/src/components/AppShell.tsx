@@ -52,7 +52,7 @@ import { globalPaths, type TeamPaths, teamKey, teamPaths, useTeamPaths } from ".
 import { AnnouncementBanner } from "./AnnouncementBanner";
 import { BackgroundField } from "./BackgroundField";
 import { openCommandPalette, openShortcuts } from "./command-palette-store";
-import { StarButton } from "./GitHubStar";
+import { FeedbackButton, StarButton } from "./GitHubStar";
 import { openHelp } from "./help/help-store";
 import { Inbox } from "./Inbox";
 import { NewTeamDialog } from "./NewTeamDialog";
@@ -691,6 +691,7 @@ function TopBar({
             <Search size={16} strokeWidth={1.75} />
           </button>
         </Tooltip>
+        <FeedbackButton />
         <StarButton />
         <HelpMenu />
         <Inbox />

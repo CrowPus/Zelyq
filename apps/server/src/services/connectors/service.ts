@@ -187,6 +187,49 @@ export class ConnectorService {
     return { id, secret, redirect };
   }
 
+  /**
+   * For the server's admin: each service, whether its Connect button is set up here, the
+   * address to register as its callback, and the variables that set it up. Never a secret.
+   */
+  setup(): Array<{
+    id: string;
+    name: string;
+    registerUrl: string;
+    oauth: boolean;
+    configured: boolean;
+    callbackUrl: string | null;
+    variables: string[];
+    actions: { name: string; level: "read" | "write"; ops: boolean; description: string }[];
+  }> {
+    return [...this.byId.values()].map((definition) => {
+      const prefix = `ZELYQ_${definition.id.toUpperCase()}`;
+      const extra =
+        definition.id === "sentry" || definition.id === "vercel" ? [`${prefix}_SLUG`] : [];
+      return {
+        id: definition.id,
+        name: definition.name,
+        registerUrl: definition.registerUrl,
+        oauth: Boolean(definition.oauth),
+        configured: Boolean(this.client(definition)),
+        callbackUrl: definition.oauth
+          ? (this.env[`${prefix}_REDIRECT_URL`] ??
+            (this.publicUrl
+              ? `${this.publicUrl}/api/integrations/connectors/${definition.id}/callback`
+              : null))
+          : null,
+        variables: definition.oauth
+          ? [`${prefix}_CLIENT_ID`, `${prefix}_CLIENT_SECRET`, ...extra]
+          : [],
+        actions: definition.actions.map((a) => ({
+          name: a.name,
+          level: a.level,
+          ops: a.ops,
+          description: a.description,
+        })),
+      };
+    });
+  }
+
   // ------------------------------------------------------------------ cards
 
   async cards(teamId: string, viewer?: User): Promise<ConnectorCard[]> {
