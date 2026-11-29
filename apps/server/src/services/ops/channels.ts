@@ -83,7 +83,7 @@ const POLL_BACKOFF_MS = 30_000;
 const SLACK_CODES_PER_HOUR = 5;
 const WRONG_TRIES = 5;
 
-interface Secret {
+export interface Secret {
   token?: string;
   webhook?: string;
 }
@@ -100,6 +100,13 @@ export class ChannelService {
   /** When Slack codes were sent, per person: a few an hour. */
   private readonly slackSends = new Map<string, number[]>();
 
+  /**
+   * Where the tokens live: the team's connections (Team settings → Integrations). A row here
+   * then keeps only what Ops needs besides (name, team channel, what it hears, Telegram's
+   * read position); a token saved here before is still read until it is moved.
+   */
+  credentials: ((teamId: string, kind: OpsChannelKind) => Promise<Secret | null>) | null = null;
+
   constructor(
     private readonly store: Store,
     private readonly secrets: SecretBox,
@@ -109,60 +116,34 @@ export class ChannelService {
 
   // ------------------------------------------------------------ connecting
 
-  /** An admin connects (or replaces) a service for the team; it is tried before it is kept. */
+  /**
+   * A service connected for the team (in Integrations: `keepSecret` false, the token stays
+   * there); it is tried before it is kept. Slack keeps the team channel it had.
+   */
   async connect(
     teamId: string,
     kind: OpsChannelKind,
     input: { token?: string; webhook?: string; teamChat?: string | null },
     userId: string,
     now = new Date(),
+    keepSecret = true,
+    /** What `check` already found (Integrations checks before it saves): not asked again. */
+    known?: { name: string; account: string; secret: Secret },
   ): Promise<OpsChannelRow> {
-    let name: string;
-    let account: string;
-    let teamChat: string | null = null;
-    const secret: Secret = {};
-    if (kind === "telegram") {
-      const token = telegramToken(input.token ?? "");
-      if (!token)
-        throw new ChannelError(
-          "That does not look like a Telegram bot token (it reads 123456:ABC…).",
-        );
-      const me = await this.telegram(token, "getMe", {});
-      name = `@${String(me.username)}`;
-      account = `telegram:${String(me.id)}`;
-      // One bot reads its messages for one team: two readers would steal each other's codes.
-      const others = (await this.store.ops.channels.findByAccount(account)).filter(
-        (row) => row.teamId !== teamId,
-      );
-      if (others.length > 0)
-        throw new ChannelError(
-          `${name} is already connected to another team. Make a new bot with @BotFather for this team.`,
-        );
-      secret.token = token;
-    } else if (kind === "slack") {
-      const token = (input.token ?? "").match(/(?<![\w-])xoxb-[A-Za-z0-9-]{10,200}(?![\w-])/)?.[0];
-      if (!token)
-        throw new ChannelError("That does not look like a Slack bot token (it starts with xoxb-).");
-      const me = await this.slack(token, "auth.test", {});
-      account = `slack:${String(me.team_id)}:${String(me.user_id)}`;
-      teamChat = input.teamChat?.trim() || null;
-      name = `${String(me.team)}${teamChat ? ` · ${teamChat}` : ""}`;
-      secret.token = token;
-    } else {
-      const webhook = (input.webhook ?? "").trim();
-      const url = discordWebhook(webhook);
-      const answer = await this.http(url, { method: "GET" });
-      if (answer.status !== 200)
-        throw new ChannelError(`Discord did not accept that webhook (answer ${answer.status}).`);
-      const hook = parse(answer.body);
-      account = `discord:${String(hook.id ?? "")}`;
-      name = `Discord · ${String(hook.name ?? "webhook")}`;
-      secret.webhook = url;
-    }
-
-    const at = now.toISOString();
     const found = await this.store.ops.channels.find(teamId, kind);
-    const sealed = this.secrets.encrypt(JSON.stringify(secret));
+    const keptChat = input.teamChat === undefined ? (found?.teamChat ?? null) : input.teamChat;
+    const { name, account, secret, teamChat } = known
+      ? {
+          ...known,
+          teamChat: kind === "slack" ? keptChat?.trim() || null : null,
+          name:
+            kind === "slack" && keptChat?.trim()
+              ? `${known.name.split(" · ")[0]} · ${keptChat.trim()}`
+              : known.name,
+        }
+      : await this.check(teamId, kind, { ...input, teamChat: keptChat });
+    const at = now.toISOString();
+    const sealed = this.secrets.encrypt(JSON.stringify(keepSecret ? secret : {}));
     if (found) {
       // Another bot or workspace: the chats linked to the old one cannot be reached by it.
       if (found.account !== account) await this.store.ops.channelLinks.removeForKind(teamId, kind);
@@ -195,6 +176,96 @@ export class ChannelService {
       createdAt: at,
       updatedAt: at,
     });
+  }
+
+  /**
+   * What a token or webhook is, asked of the service itself. Refuses one this team may not
+   * use: a Telegram bot another team reads (two readers would steal each other's codes).
+   */
+  async check(
+    teamId: string,
+    kind: OpsChannelKind,
+    input: { token?: string; webhook?: string; teamChat?: string | null },
+    /** The token comes from Integrations, already checked: taken as it is (a rotating Slack token reads xoxe.xoxb-…). */
+    fromIntegrations = false,
+  ): Promise<{ name: string; account: string; secret: Secret; teamChat: string | null }> {
+    let name: string;
+    let account: string;
+    let teamChat: string | null = null;
+    const secret: Secret = {};
+    if (kind === "telegram") {
+      const token = fromIntegrations ? (input.token ?? "") : telegramToken(input.token ?? "");
+      if (!token)
+        throw new ChannelError(
+          "That does not look like a Telegram bot token (it reads 123456:ABC…).",
+        );
+      const me = await this.telegram(token, "getMe", {});
+      name = `@${String(me.username)}`;
+      account = `telegram:${String(me.id)}`;
+      // One bot reads its messages for one team: two readers would steal each other's codes.
+      const others = (await this.store.ops.channels.findByAccount(account)).filter(
+        (row) => row.teamId !== teamId,
+      );
+      if (others.length > 0)
+        throw new ChannelError(
+          `${name} is already connected to another team. Make a new bot with @BotFather for this team.`,
+        );
+      secret.token = token;
+    } else if (kind === "slack") {
+      const token = fromIntegrations
+        ? input.token
+        : (input.token ?? "").match(/(?<![\w-])xoxb-[A-Za-z0-9-]{10,200}(?![\w-])/)?.[0];
+      if (!token)
+        throw new ChannelError("That does not look like a Slack bot token (it starts with xoxb-).");
+      const me = await this.slack(token, "auth.test", {});
+      account = `slack:${String(me.team_id)}:${String(me.user_id)}`;
+      teamChat = input.teamChat?.trim() || null;
+      name = `${String(me.team)}${teamChat ? ` · ${teamChat}` : ""}`;
+      secret.token = token;
+    } else {
+      const webhook = (input.webhook ?? "").trim();
+      const url = discordWebhook(webhook);
+      const answer = await this.http(url, { method: "GET" });
+      if (answer.status !== 200)
+        throw new ChannelError(`Discord did not accept that webhook (answer ${answer.status}).`);
+      const hook = parse(answer.body);
+      account = `discord:${String(hook.id ?? "")}`;
+      name = `Discord · ${String(hook.name ?? "webhook")}`;
+      secret.webhook = url;
+    }
+    return { name, account, secret, teamChat };
+  }
+
+  /** Slack: the channel the whole team reads (#deploys), or none. An admin sets it in Ops → Alerts. */
+  async setTeamChat(teamId: string, teamChat: string | null, now = new Date()): Promise<void> {
+    const channel = await this.store.ops.channels.find(teamId, "slack");
+    if (!channel)
+      throw new ChannelError("Slack is not connected: connect it in Team settings → Integrations.");
+    const chat = teamChat?.trim() || null;
+    if (chat && !/^#?[a-z0-9][a-z0-9._-]{0,79}$|^[CG][A-Z0-9]{6,}$/.test(chat))
+      throw new ChannelError('A Slack channel is its name, like "#deploys".');
+    const workspace = channel.name.split(" · ")[0];
+    await this.store.ops.channels.update(channel.id, {
+      teamChat: chat,
+      name: `${workspace}${chat ? ` · ${chat}` : ""}`,
+      updatedAt: now.toISOString(),
+    });
+  }
+
+  /** Rows that still hold the token they were connected with (before Integrations kept it). */
+  async withOwnSecret(): Promise<Array<{ row: OpsChannelRow; secret: Secret }>> {
+    const out: Array<{ row: OpsChannelRow; secret: Secret }> = [];
+    for (const row of await this.store.ops.channels.listAll()) {
+      const plain = this.secrets.decrypt(row.secret);
+      const secret = plain ? (parse(plain) as Secret) : {};
+      if (secret.token || secret.webhook) out.push({ row, secret });
+    }
+    return out;
+  }
+
+  /** The token now lives in Integrations: this row forgets its copy. */
+  async forgetSecret(id: string): Promise<void> {
+    await this.store.ops.channels.update(id, { secret: this.secrets.encrypt("{}") });
   }
 
   /** Forgets the service and every chat linked through it. */
@@ -253,7 +324,8 @@ export class ChannelService {
     if (kind === "discord")
       throw new ChannelError("Discord sends to the team's channel; there is nothing to link.");
     const channel = await this.store.ops.channels.find(teamId, kind);
-    if (!channel) throw new ChannelError("An admin connects this service first.");
+    if (!channel)
+      throw new ChannelError("A team admin connects it first, in Team settings → Integrations.");
     const code = makeCode();
     const expiresAt = new Date(now.getTime() + CODE_TTL_MS).toISOString();
     const row = {
@@ -289,7 +361,7 @@ export class ChannelService {
     if (recent.length >= SLACK_CODES_PER_HOUR) {
       throw new ChannelError("Several codes were sent in the last hour. Try again later.");
     }
-    const token = this.open(channel).token as string;
+    const token = (await this.secretOf(channel)).token as string;
     const workspace = channel.name.split(" · ")[0];
     let found: Record<string, unknown>;
     try {
@@ -537,7 +609,7 @@ export class ChannelService {
     const named = where === "any" ? "Telegram or Slack" : SERVICE_NAME[where];
     if (where !== "any" && !channels.some((row) => row.kind === where))
       throw new ChannelError(
-        `${named} is not connected for this team yet. A team admin connects it in Ops → Alerts.`,
+        `${named} is not connected for this team yet. A team admin connects it in Team settings → Integrations.`,
       );
     const targets = links.flatMap((link) => {
       const channel = channels.find((row) => row.kind === link.kind);
@@ -574,7 +646,7 @@ export class ChannelService {
   }
 
   private async deliver(channel: OpsChannelRow, chat: string | null, text: string): Promise<void> {
-    const secret = this.open(channel);
+    const secret = await this.secretOf(channel);
     if (channel.kind === "telegram") {
       await this.telegram(secret.token as string, "sendMessage", {
         chat_id: chat,
@@ -649,7 +721,7 @@ export class ChannelService {
    * a code that fits links that chat to its person. Anything else, from anyone, is ignored.
    */
   async poll(channel: OpsChannelRow, wait = POLL_WAIT_S, now = () => new Date()): Promise<void> {
-    const token = this.open(channel).token as string;
+    const token = (await this.secretOf(channel)).token as string;
     const updates = (await this.telegram(
       token,
       "getUpdates",
@@ -721,9 +793,23 @@ export class ChannelService {
 
   // ------------------------------------------------------------ the services' own calls
 
+  /** The service's token: the team's connection in Integrations, else the one saved here before. */
+  private async secretOf(channel: OpsChannelRow): Promise<Secret> {
+    const kept = await this.credentials?.(channel.teamId, channel.kind as OpsChannelKind);
+    if (kept && (kept.token || kept.webhook)) return kept;
+    const own = this.open(channel);
+    if (own.token || own.webhook) return own;
+    throw new ChannelError(
+      `${SERVICE_NAME[channel.kind as OpsChannelKind]} is not connected any more: connect it in Team settings → Integrations.`,
+    );
+  }
+
   private open(channel: OpsChannelRow): Secret {
     const plain = this.secrets.decrypt(channel.secret);
-    if (!plain) throw new ChannelError("The saved token cannot be read; connect it again.");
+    if (!plain)
+      throw new ChannelError(
+        "The saved token cannot be read; connect it again in Team settings → Integrations.",
+      );
     return parse(plain) as Secret;
   }
 

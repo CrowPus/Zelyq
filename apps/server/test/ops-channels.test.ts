@@ -122,6 +122,10 @@ const standIn: Http = async (url, init) => {
   return { status: 404, body: "{}" };
 };
 
+/** Connected the one way there is: Team settings → Integrations, by pasting the key. */
+const connectService = (cookie: string, team: string, service: string, key: string) =>
+  inject(cookie, "POST", `/api/teams/${team}/services/${service}/key`, { key });
+
 const inject = (
   cookie: string,
   method: "GET" | "POST" | "PUT" | "DELETE",
@@ -134,6 +138,15 @@ const inject = (
     headers: { cookie },
     ...(payload === undefined ? {} : { payload: payload as never }),
   });
+
+async function login(email: string) {
+  const response = await server.app.inject({
+    method: "POST",
+    url: "/api/auth/login",
+    payload: { email, password: "correct-horse-battery" },
+  });
+  return `zelyq_session=${response.cookies.find((c) => c.name === "zelyq_session")?.value}`;
+}
 
 async function register(email: string, name: string) {
   const response = await server.app.inject({
@@ -169,6 +182,17 @@ before(async () => {
   store = server.store;
   channels = server.opsChannels;
   channels.http = standIn;
+  // Integrations reaches the same stand-ins.
+  server.connectors.fetch = async (url, init) => {
+    const headers: Record<string, string> = {};
+    for (const [name, value] of new Headers(init?.headers).entries()) headers[name] = value;
+    const answer = await standIn(url, {
+      method: (init?.method ?? "GET") as "GET" | "POST",
+      headers,
+      body: typeof init?.body === "string" ? init.body : undefined,
+    });
+    return new Response(answer.body, { status: answer.status });
+  };
   ownerCookie = await register("owner@example.com", "Owner");
   viewerCookie = await register("viewer@example.com", "Vee");
   const otherCookie = await register("other@example.com", "Other");
@@ -191,32 +215,41 @@ after(async () => {
   await fs.rm(tmp, { recursive: true, force: true });
 });
 
-test("an admin connects Telegram; the token is checked, kept encrypted and never shown again", async () => {
-  const bad = await inject(ownerCookie, "PUT", `/api/teams/${teamId}/ops/channels/telegram`, {
-    token: "not a token",
-  });
+test("an admin connects Telegram in Integrations; the token is checked, kept there encrypted and never shown again", async () => {
+  const bad = await connectService(ownerCookie, teamId, "telegram", "not a token");
   assert.equal(bad.statusCode, 400);
-  const refused = await inject(ownerCookie, "PUT", `/api/teams/${teamId}/ops/channels/telegram`, {
-    token: "111111111:AAH-wrongButWellFormedTokenxxxxxxxxxxxx",
-  });
+  const refused = await connectService(
+    ownerCookie,
+    teamId,
+    "telegram",
+    "111111111:AAH-wrongButWellFormedTokenxxxxxxxxxxxx",
+  );
   assert.equal(refused.statusCode, 400);
-  assert.match(refused.json().error?.message ?? refused.body, /refused the token/);
+  assert.match(refused.body, /Telegram did not accept it/);
   assert.ok(!refused.body.includes("AAH-wrong"), "a token never comes back in an error");
 
-  const viewer = await inject(viewerCookie, "PUT", `/api/teams/${teamId}/ops/channels/telegram`, {
-    token: TOKEN,
-  });
+  const viewer = await connectService(viewerCookie, teamId, "telegram", TOKEN);
   assert.equal(viewer.statusCode, 403, "only an admin connects a service");
 
   // Pasting BotFather's whole message, full stop and all, is how people do it.
-  const done = await inject(ownerCookie, "PUT", `/api/teams/${teamId}/ops/channels/telegram`, {
-    token: `Use this token to access the HTTP API:\n${TOKEN}.\nKeep your token secure`,
-  });
+  const done = await connectService(
+    ownerCookie,
+    teamId,
+    "telegram",
+    `Use this token to access the HTTP API:\n${TOKEN}.\nKeep your token secure`,
+  );
   assert.equal(done.statusCode, 200, done.body);
-  assert.equal(done.json().channels[0].name, "@zelyq_test_bot");
   assert.ok(!done.body.includes(TOKEN));
+  const view = (await inject(ownerCookie, "GET", `/api/teams/${teamId}/ops/channels`)).json();
+  assert.equal(view.channels[0].name, "@zelyq_test_bot", "Ops knows it at once");
   const row = await store.ops.channels.find(teamId, "telegram");
-  assert.ok(row && !row.secret.includes(TOKEN), "stored encrypted, not as typed");
+  assert.ok(row && !row.secret.includes(TOKEN), "Ops keeps no copy of the token");
+  assert.equal((await channels.withOwnSecret()).length, 0);
+  const cards = (await inject(ownerCookie, "GET", `/api/teams/${teamId}/services`)).json();
+  assert.equal(
+    cards.services.find((card: { id: string }) => card.id === "telegram")?.connection?.account,
+    "@zelyq_test_bot (Telegram)",
+  );
   assert.equal(
     await store.vault.findByName(teamId, "TELEGRAM_BOT_TOKEN"),
     null,
@@ -224,10 +257,13 @@ test("an admin connects Telegram; the token is checked, kept encrypted and never
   );
 
   // The same bot cannot read its messages for two teams.
-  await assert.rejects(
-    channels.connect(otherTeamId, "telegram", { token: TOKEN }, ownerId),
-    /already connected to another team/,
-  );
+  const twice = await connectService(ownerCookie, otherTeamId, "telegram", TOKEN);
+  assert.ok([403, 404].includes(twice.statusCode), "the owner is not in the other team");
+  const otherCookie = await login("other@example.com");
+  const stolen = await connectService(otherCookie, otherTeamId, "telegram", TOKEN);
+  assert.equal(stolen.statusCode, 400);
+  assert.match(stolen.body, /already connected to another team/);
+  assert.equal(await server.connectors.isConnected(otherTeamId, "telegram"), false);
 });
 
 test("the bot token is found in whatever was pasted", () => {
@@ -460,12 +496,30 @@ test("asked for it, Ops messages the person in their own chat, and only them", a
 });
 
 test("Slack: found by email, the code goes to their DMs and is typed back; wrong codes run out", async () => {
-  const connect = await inject(ownerCookie, "PUT", `/api/teams/${teamId}/ops/channels/slack`, {
-    token: SLACK_TOKEN,
-    teamChat: "#ops",
-  });
+  const connect = await connectService(ownerCookie, teamId, "slack", SLACK_TOKEN);
   assert.equal(connect.statusCode, 200, connect.body);
   assert.ok(!connect.body.includes(SLACK_TOKEN));
+  // The team channel is chosen in Ops → Alerts.
+  const viewerChat = await inject(
+    viewerCookie,
+    "PUT",
+    `/api/teams/${teamId}/ops/channels/slack/team-chat`,
+    { teamChat: "#ops" },
+  );
+  assert.equal(viewerChat.statusCode, 403);
+  const chat = await inject(
+    ownerCookie,
+    "PUT",
+    `/api/teams/${teamId}/ops/channels/slack/team-chat`,
+    {
+      teamChat: "#ops",
+    },
+  );
+  assert.equal(chat.statusCode, 200, chat.body);
+  assert.equal(
+    chat.json().channels.find((row: { kind: string }) => row.kind === "slack").teamChat,
+    "#ops",
+  );
 
   // The owner's email is not in that Slack: said plainly.
   const missing = await inject(ownerCookie, "POST", `/api/teams/${teamId}/ops/channels/slack/link`);
@@ -586,9 +640,7 @@ test("Discord takes only a Discord webhook address, and never pings anyone", asy
   ]) {
     assert.throws(() => discordWebhook(address), /not a Discord webhook/, address);
   }
-  const done = await inject(ownerCookie, "PUT", `/api/teams/${teamId}/ops/channels/discord`, {
-    webhook: WEBHOOK,
-  });
+  const done = await connectService(ownerCookie, teamId, "discord", WEBHOOK);
   assert.equal(done.statusCode, 200, done.body);
   assert.ok(!done.body.includes("standin-webhook-token"));
   calls.length = 0;
@@ -667,8 +719,146 @@ test("a person who leaves the team loses their links; disconnecting forgets them
     !(await store.ops.channelLinks.listForTeam(teamId)).some((link) => link.userId === viewerId),
   );
 
-  const off = await inject(ownerCookie, "DELETE", `/api/teams/${teamId}/ops/channels/telegram`);
-  assert.equal(off.statusCode, 200);
+  const off = await inject(ownerCookie, "DELETE", `/api/teams/${teamId}/services/telegram`);
+  assert.equal(off.statusCode, 200, off.body);
   assert.ok(!(await store.ops.channelLinks.listForTeam(teamId)).some((l) => l.kind === "telegram"));
   assert.equal(await store.ops.channels.find(teamId, "telegram"), null);
+});
+
+test("a token pasted in Ops → Alerts before becomes the team's connection in Integrations, once", async () => {
+  const otherId = (await store.users.findByEmail("other@example.com"))?.id as string;
+  // How it was saved before: Ops kept its own copy.
+  await channels.connect(otherTeamId, "discord", { webhook: WEBHOOK }, otherId);
+  assert.equal((await channels.withOwnSecret()).length, 1);
+  assert.equal(await server.connectors.isConnected(otherTeamId, "discord"), false);
+
+  await server.moveChannelTokens();
+  assert.equal(await server.connectors.isConnected(otherTeamId, "discord"), true);
+  assert.equal((await channels.withOwnSecret()).length, 0, "Ops forgot its copy");
+  await server.moveChannelTokens();
+  assert.equal((await channels.withOwnSecret()).length, 0, "nothing moves twice");
+
+  // Still delivered, with the token Integrations keeps.
+  calls.length = 0;
+  await channels.notify(otherTeamId, [], {
+    audience: "urgent",
+    title: "Down: shop",
+    lines: [],
+    link: null,
+    teamWide: true,
+  });
+  assert.equal(
+    calls.filter((call) => call.url.startsWith("https://discord.com/api/webhooks/42/")).length,
+    1,
+  );
+});
+
+test("the build agent messages the person it works for, and a finished turn tells them when they chose that", async () => {
+  // Telegram again for the team, and the owner's own chat linked.
+  assert.equal((await connectService(ownerCookie, teamId, "telegram", TOKEN)).statusCode, 200);
+  const none = await inject(ownerCookie, "GET", `/api/teams/${teamId}/notify/places`);
+  assert.deepEqual(none.json(), { chats: [], email: false }, "nowhere yet: no option shown");
+  const start = await inject(
+    ownerCookie,
+    "POST",
+    `/api/teams/${teamId}/ops/channels/telegram/link`,
+  );
+  incoming(`/start ${start.json().code}`, 4242);
+  await pollNow();
+  const places = await inject(ownerCookie, "GET", `/api/teams/${teamId}/notify/places`);
+  assert.deepEqual(places.json(), { chats: ["telegram"], email: false });
+  const viewerPlaces = await inject(viewerCookie, "GET", `/api/teams/${teamId}/notify/places`);
+  assert.notEqual(viewerPlaces.statusCode, 200, "someone who left the team learns nothing");
+
+  const project = (
+    await inject(ownerCookie, "POST", "/api/projects", { name: "Shop", teamId })
+  ).json().project as { id: string };
+  const grant = server.previewGrants.mint(`ses_notify_${project.id}`, project.id, ownerId);
+  const agent = (path: string, payload?: unknown) =>
+    server.app.inject({
+      method: payload === undefined ? "GET" : "POST",
+      url: `/api/internal/connections/${path}`,
+      headers: { "x-zelyq-preview-bridge": grant },
+      ...(payload === undefined ? {} : { payload: payload as never }),
+    });
+
+  const overview = await agent("overview");
+  assert.equal(overview.statusCode, 200, overview.body);
+  assert.deepEqual(overview.json().notify, { chats: ["telegram"], email: false });
+
+  calls.length = 0;
+  const said = await agent("message-me", {
+    message: "The shop is live at shop.example",
+    where: "any",
+  });
+  assert.equal(said.statusCode, 200, said.body);
+  assert.deepEqual(said.json(), { ok: true, summary: "Sent to your Telegram." });
+  assert.equal(repliesTo(4242).length, 1);
+  assert.match(repliesTo(4242)[0] ?? "", /Shop: The shop is live/);
+  const slack = await agent("message-me", { message: "x", where: "slack" });
+  assert.equal(slack.json().ok, false, "not linked there: said, not sent elsewhere");
+  const nobody = await server.app.inject({
+    method: "POST",
+    url: "/api/internal/connections/message-me",
+    headers: { "x-zelyq-preview-bridge": "made-up" },
+    payload: { message: "hi" },
+  });
+  assert.equal(nobody.statusCode, 401);
+
+  // "Notify me when done": how the turn ended, its first words and where to look.
+  calls.length = 0;
+  await server.chatGateway.notifyDone?.({
+    userId: ownerId,
+    projectId: project.id,
+    outcome: "done",
+    reply: "Added the checkout page.\n\nIt takes cards and sends a receipt.",
+  });
+  const done = repliesTo(4242).at(-1) ?? "";
+  assert.match(done, /Shop: the agent is done/);
+  assert.match(done, /Added the checkout page\. It takes cards/);
+  assert.match(done, new RegExp(`https://zelyq\\.example/projects/${project.id}`));
+  await server.chatGateway.notifyDone?.({
+    userId: ownerId,
+    projectId: project.id,
+    outcome: "stopped",
+    reply: "",
+  });
+  assert.match(repliesTo(4242).at(-1) ?? "", /Shop: the agent was stopped/);
+});
+
+test("Integrations and Ops never disagree for long: a missing Ops record is repaired, and one bot stays with one team", async () => {
+  // Telegram is connected for the team (earlier test). Ops loses its record, as when its
+  // write failed: the bot is still the team's in Integrations.
+  const row = await store.ops.channels.find(teamId, "telegram");
+  assert.ok(row);
+  await store.ops.channels.remove(row.id);
+  const otherCookie = await login("other@example.com");
+  const stolen = await connectService(otherCookie, otherTeamId, "telegram", TOKEN);
+  assert.equal(stolen.statusCode, 400, "Integrations alone is enough to refuse the same bot");
+  assert.match(stolen.body, /already connected to another team/);
+
+  await server.moveChannelTokens();
+  const back = await store.ops.channels.find(teamId, "telegram");
+  assert.equal(back?.name, "@zelyq_test_bot", "Ops took the connection on again at start");
+});
+
+test("the build agent cannot flood the person with messages", async () => {
+  const project = (
+    await inject(ownerCookie, "POST", "/api/projects", { name: "Flood", teamId })
+  ).json().project as { id: string };
+  const grant = server.previewGrants.mint(`ses_flood_${project.id}`, project.id, ownerId);
+  const send = () =>
+    server.app.inject({
+      method: "POST",
+      url: "/api/internal/connections/message-me",
+      headers: { "x-zelyq-preview-bridge": grant },
+      payload: { message: "again" },
+    });
+  // Five to one person in ten minutes (two went in the test before), then a plain refusal.
+  const answers: number[] = [];
+  for (let i = 0; i < 4; i += 1) answers.push((await send()).statusCode);
+  assert.deepEqual(answers, [200, 200, 200, 400]);
+  const last = await send();
+  assert.equal(last.statusCode, 400);
+  assert.match(last.body, /last ten minutes/);
 });

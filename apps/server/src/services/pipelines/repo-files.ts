@@ -2,6 +2,7 @@ import { execFile } from "node:child_process";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { gitUserForUrl, httpsOrigin } from "../git.js";
 
 /** The biggest pipeline file read from a repository. */
 const MAX_FILE_BYTES = 256 * 1024;
@@ -37,7 +38,7 @@ export class RepoFiles {
     }
     const dir = await mkdtemp(join(tmpdir(), "zelyq-repo-file-"));
     try {
-      const git = (args: string[]) => this.git(dir, args, input.token);
+      const git = (args: string[]) => this.git(dir, args, input.token, input.repo);
       await git(["init", "-q", "."]);
       await git(["remote", "add", "origin", input.repo]);
       // Only the folders, no file contents: the one file is fetched when read.
@@ -81,7 +82,7 @@ export class RepoFiles {
   async defaultBranch(repo: string, token: string | null): Promise<string | null> {
     const dir = await mkdtemp(join(tmpdir(), "zelyq-repo-file-"));
     try {
-      const listed = await this.git(dir, ["ls-remote", "--symref", repo, "HEAD"], token);
+      const listed = await this.git(dir, ["ls-remote", "--symref", repo, "HEAD"], token, repo);
       const match = /^ref: refs\/heads\/(\S+)\tHEAD$/m.exec(listed.stdout);
       return listed.code === 0 && match?.[1] ? match[1] : null;
     } finally {
@@ -93,6 +94,8 @@ export class RepoFiles {
     cwd: string,
     args: string[],
     token: string | null,
+    /** The repository, so the token goes with the username its host wants. */
+    repo = "",
   ): Promise<{ code: number; stdout: string; stderr: string }> {
     const env: Record<string, string> = {
       PATH: process.env.PATH ?? "/usr/bin:/bin",
@@ -104,8 +107,9 @@ export class RepoFiles {
     };
     if (token) {
       env.GIT_CONFIG_COUNT = "1";
-      env.GIT_CONFIG_KEY_0 = "http.extraHeader";
-      env.GIT_CONFIG_VALUE_0 = `Authorization: Basic ${Buffer.from(`x-access-token:${token}`).toString("base64")}`;
+      // Only for the repository's own host, never a redirect elsewhere.
+      env.GIT_CONFIG_KEY_0 = `http.${httpsOrigin(repo)}/.extraHeader`;
+      env.GIT_CONFIG_VALUE_0 = `Authorization: Basic ${Buffer.from(`${gitUserForUrl(repo)}:${token}`).toString("base64")}`;
     }
     return new Promise((resolve) => {
       execFile(

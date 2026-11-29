@@ -897,6 +897,19 @@ export class GitService {
    * carries it across on its own; this only exists so the safety checks in
    * `switchBranch` are not applied where they would be wrong.
    */
+  /** A new branch from where the app is, uncommitted work carried along (the agent's push). */
+  async newBranchCarryingWork(projectId: string, name: string): Promise<void> {
+    assertBranchName(name);
+    await this.ensureRepo(projectId);
+    const exists = await this.runtime.exec(projectId, {
+      command: `git rev-parse --verify -q ${sq(`refs/heads/${name}`)}`,
+    });
+    if (exists.exitCode === 0) {
+      throw ZelyqError.badRequest(`A branch called "${name}" already exists. Pick another name.`);
+    }
+    await this.switchBranchCarryingWork(projectId, name);
+  }
+
   private async switchBranchCarryingWork(projectId: string, name: string): Promise<void> {
     assertBranchName(name);
     const exists = await this.runtime.exec(projectId, {
@@ -1009,19 +1022,44 @@ export class GitService {
    * own git credentials configured would quietly answer for a request nobody
    * gave a credential for, and the operation would succeed as somebody else.
    */
-  private network(projectId: string, args: string, token?: string, timeoutMs?: number) {
-    const helper = token
-      ? `-c credential.helper= -c credential.helper='!f() { echo username=x-access-token; echo "password=$ZELYQ_GIT_TOKEN"; }; f' `
-      : "-c credential.helper= ";
+  private async network(projectId: string, args: string, token?: string, timeoutMs?: number) {
+    const helper = token ? GIT_TOKEN_HELPER : "-c credential.helper= ";
+    const host = token ? await this.tokenHost(projectId) : null;
     return this.runtime.exec(projectId, {
       // Hooks off: a hook in the project must not run with the credential in its environment.
       command: `git -c core.hooksPath=/dev/null ${helper}${args}`,
       timeoutMs: timeoutMs ?? 2 * 60_000,
       env: {
         GIT_TERMINAL_PROMPT: "0",
-        ...(token ? { ZELYQ_GIT_TOKEN: token } : {}),
+        ...(token && host
+          ? { ZELYQ_GIT_TOKEN: token, ZELYQ_GIT_HOST: host.host, ZELYQ_GIT_PROTOCOL: host.protocol }
+          : {}),
       },
     });
+  }
+
+  /**
+   * The only host a token may go to: the one `origin` names. Refused when the
+   * project's git settings would send the push or fetch somewhere else
+   * (a pushurl, an insteadOf), since the token was chosen for `origin`.
+   */
+  private async tokenHost(projectId: string): Promise<{ host: string; protocol: string }> {
+    const origin = await this.runtime.exec(projectId, { command: "git remote get-url origin" });
+    const host = gitWhereOf(origin.stdout.trim());
+    if (origin.exitCode !== 0 || !host) {
+      throw ZelyqError.badRequest(
+        "This project's remote is not an http(s) address, so no token is sent to it.",
+      );
+    }
+    const elsewhere = await this.runtime.exec(projectId, {
+      command: `git config --get-regexp '^(remote\\.origin\\.pushurl|url\\..*\\.(push)?insteadof)$'`,
+    });
+    if (elsewhere.exitCode === 0 && elsewhere.stdout.trim()) {
+      throw ZelyqError.badRequest(
+        "This project's git settings send pushes or fetches to another address (a pushurl or insteadOf in .git/config). Zelyq will not send the team's token there: remove them first (git config --unset remote.origin.pushurl).",
+      );
+    }
+    return host;
   }
 
   /**
@@ -1063,6 +1101,63 @@ export class GitService {
  * Matched on the shell's own wording rather than exit 127, because a git
  * subcommand can exit 127 for its own reasons.
  */
+/**
+ * The username a git host wants with a token: GitLab takes "oauth2", Bitbucket
+ * "x-token-auth", GitHub (and most others) anything, so "x-access-token".
+ */
+export function gitUserFor(host: string): string {
+  const h = host.toLowerCase();
+  if (h === "gitlab.com" || h.startsWith("gitlab.")) return "oauth2";
+  if (h === "bitbucket.org") return "x-token-auth";
+  return "x-access-token";
+}
+
+/** The same choice from a repository's address. */
+export function gitUserForUrl(url: string): string {
+  try {
+    return gitUserFor(new URL(url).hostname);
+  } catch {
+    return "x-access-token";
+  }
+}
+
+/**
+ * The one-shot credential helper. It answers only git's "get", and only for
+ * the one host (with its port) and protocol the token belongs to
+ * ($ZELYQ_GIT_HOST, $ZELYQ_GIT_PROTOCOL, set by the caller from the
+ * repository the token was chosen for): a redirect, a pushurl or an insteadOf
+ * pointing elsewhere gets nothing. The username is the one that host wants.
+ */
+export const GIT_TOKEN_HELPER = `-c credential.helper= -c credential.helper='!f() { [ "$1" = get ] || exit 0; p=; h=; while read -r l; do [ -z "$l" ] && break; case "$l" in protocol=*) p="\${l#protocol=}";; host=*) h="\${l#host=}";; esac; done; [ -n "$ZELYQ_GIT_HOST" ] && [ "$h" = "$ZELYQ_GIT_HOST" ] && [ "$p" = "\${ZELYQ_GIT_PROTOCOL:-https}" ] || exit 0; case "$h" in gitlab.com) u=oauth2;; bitbucket.org) u=x-token-auth;; *) u=x-access-token;; esac; echo username=$u; echo "password=$ZELYQ_GIT_TOKEN"; }; f' `;
+
+/** `https://host` of an address, for scoping a header to that host alone. */
+export function httpsOrigin(url: string): string {
+  const host = httpsHostOf(url);
+  return host ? `https://${host}` : "https://invalid.invalid";
+}
+
+/** The host of an https address, lower-case; null for anything else. */
+export function httpsHostOf(url: string | null | undefined): string | null {
+  const where = gitWhereOf(url);
+  return where?.protocol === "https" ? (where.host.split(":")[0] ?? null) : null;
+}
+
+/**
+ * Where a token for this address may go, as git's credential request names
+ * it: the host with any port, and the protocol (http or https).
+ */
+export function gitWhereOf(
+  url: string | null | undefined,
+): { host: string; protocol: string } | null {
+  try {
+    const parsed = new URL(url ?? "");
+    if (parsed.protocol !== "https:" && parsed.protocol !== "http:") return null;
+    return { host: parsed.host.toLowerCase(), protocol: parsed.protocol.replace(":", "") };
+  } catch {
+    return null;
+  }
+}
+
 export function gitIsMissing(output: string): boolean {
   return /\bgit: command not found|command not found: git|executable file not found.*\bgit\b/i.test(
     output,
@@ -1177,11 +1272,14 @@ export function assertBranchName(name: string): void {
 
 /** `zelyq/add-a-contact-form-4f2a91` — readable, and unlikely to collide. */
 export function generatedBranchName(title: string): string {
+  // Words joined by single dashes (split, not a pattern for dashes at the ends, which is slow
+  // on a long run of them).
   const slug =
     title
       .toLowerCase()
-      .replace(/[^a-z0-9]+/g, "-")
-      .replace(/^-+|-+$/g, "")
+      .split(/[^a-z0-9]/)
+      .filter(Boolean)
+      .join("-")
       .slice(0, 40) || "changes";
   const suffix = Math.random().toString(16).slice(2, 8);
   return `zelyq/${slug}-${suffix}`;

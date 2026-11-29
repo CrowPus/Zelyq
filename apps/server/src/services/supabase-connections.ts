@@ -2,6 +2,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { newId, type User, ZelyqError } from "@zelyq/core";
 import type { Store } from "@zelyq/db";
 import type { AccessControl } from "./access.js";
+import { CONNECTORS } from "./connectors/index.js";
 import type { SecretBox } from "./secrets.js";
 
 /**
@@ -20,6 +21,7 @@ import type { SecretBox } from "./secrets.js";
  *   - `provisionProject` / `deleteResource` require `confirmed: true`.
  */
 
+const CONNECTOR_IDS = new Set(CONNECTORS.map((c) => c.id));
 const SUPABASE_API = "https://api.supabase.com";
 
 /** Scopes requested on the OAuth authorize URL — operation-specific consent. */
@@ -308,6 +310,9 @@ export class SupabaseConnectionService {
   async orphanConnectionsCreatedBy(userId: string): Promise<void> {
     const conns = await this.store.providerConnections.listConnectionsCreatedBy(userId);
     for (const conn of conns) {
+      // A team's connected services (Linear, Sentry, …) belong to the team, not to whoever
+      // pressed Connect: they stay when that person leaves.
+      if (conn.teamId && CONNECTOR_IDS.has(conn.provider)) continue;
       if (conn.status === "active") {
         await this.store.providerConnections.setConnectionStatus(conn.id, "orphaned");
       }
@@ -558,6 +563,50 @@ export class SupabaseConnectionService {
     if (!link) return null;
     if (link.connectionStatus === "revoked") return null;
     return rowToResourceSummary(link.resource);
+  }
+
+  /**
+   * How the Zelyq project's linked Supabase project is doing, as Supabase
+   * says (`ACTIVE_HEALTHY`, `INACTIVE` when paused, `COMING_UP`, …). Public
+   * fields only, for the agents. Null when nothing is linked.
+   */
+  async linkedStatus(zelyqProjectId: string): Promise<{
+    projectRef: string;
+    name: string;
+    environment: string;
+    region: string | null;
+    status: string | null;
+    error: string | null;
+  } | null> {
+    const link = await this.store.providerConnections.getLinkForProject(zelyqProjectId);
+    if (!link) return null;
+    const resource = rowToResourceSummary(link.resource);
+    const base = {
+      projectRef: resource.projectRef,
+      name: resource.displayName,
+      environment: resource.environment,
+      region: resource.region,
+    };
+    if (link.connectionStatus === "revoked") {
+      return { ...base, status: null, error: "The Supabase connection was removed." };
+    }
+    try {
+      const project = await this.management<{ status?: string }>(
+        link.connectionId,
+        "GET",
+        `/v1/projects/${encodeURIComponent(resource.projectRef)}`,
+      );
+      return { ...base, status: project?.status ?? null, error: null };
+    } catch (error) {
+      return {
+        ...base,
+        status: null,
+        error:
+          error instanceof ConnectionExpiredError
+            ? "The Supabase connection has expired: a team admin reconnects it in Team settings → Integrations."
+            : (error as Error).message,
+      };
+    }
   }
 
   /**

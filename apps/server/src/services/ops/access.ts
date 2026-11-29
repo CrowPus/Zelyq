@@ -12,6 +12,7 @@ import {
 } from "@zelyq/core";
 import type { Store } from "@zelyq/db";
 import type { AccessControl } from "../access.js";
+import { CONNECTORS } from "../connectors/index.js";
 import { checkBlocks } from "./blocks.js";
 
 /**
@@ -35,6 +36,7 @@ const KIND_WORDS: Record<OpsAccessKind, string> = {
   pipeline: "pipeline",
   project: "app",
   vault: "secret names",
+  service: "connected service",
 };
 
 /** What Ops may reach, as loaded for one piece of work. */
@@ -212,7 +214,19 @@ async function idByName(
         null
       );
     }
+    case "service": {
+      const id = serviceId(name);
+      if (!id) return null;
+      const rows = await store.providerConnections.listConnections(id, teamId);
+      return rows.some((row) => row.status === "active" && row.teamId === teamId) ? id : null;
+    }
   }
+}
+
+/** A connector's id from what Ops called it ("linear", "Linear"). */
+function serviceId(name: string): string | null {
+  const wanted = name.trim().toLowerCase();
+  return CONNECTORS.find((c) => c.id === wanted || c.name.toLowerCase() === wanted)?.id ?? null;
 }
 
 /**
@@ -374,7 +388,25 @@ export async function accessSummary(
       projects.map((row) => row.name),
     ),
     `- The team's secret names: ${scope.can("vault", VAULT_RESOURCE) ? "given (names only, never values)" : "not given"}`,
+    line(
+      "Connected services (use_service)",
+      (await connectedServices(store, teamId))
+        .filter((c) => scope.can("service", c.id))
+        .map((c) => `${c.name} (${words(scope.level("service", c.id))})`),
+    ),
   ].join("\n");
+}
+
+/** The connector services the team has connected now. */
+async function connectedServices(store: Store, teamId: string) {
+  const out: { id: string; name: string }[] = [];
+  for (const connector of CONNECTORS) {
+    const rows = await store.providerConnections.listConnections(connector.id, teamId);
+    if (rows.some((row) => row.status === "active" && row.teamId === teamId)) {
+      out.push({ id: connector.id, name: connector.name });
+    }
+  }
+  return out;
 }
 
 /** What an outside agent was given on the Agents page; null means every one. */
@@ -494,6 +526,18 @@ export class OpsAccess {
         frozen: false,
       });
     }
+    for (const service of await connectedServices(this.store, teamId)) {
+      items.push({
+        kind: "service",
+        id: service.id,
+        name: service.name,
+        detail: null,
+        level: scope.level("service", service.id),
+        trust: null,
+        protected: false,
+        frozen: false,
+      });
+    }
     items.push({
       kind: "vault",
       id: VAULT_RESOURCE,
@@ -600,6 +644,10 @@ export class OpsAccess {
       }
       case "vault":
         return id === VAULT_RESOURCE ? "secret names" : null;
+      case "service": {
+        const found = (await connectedServices(this.store, teamId)).find((c) => c.id === id);
+        return found?.name ?? null;
+      }
     }
   }
 }

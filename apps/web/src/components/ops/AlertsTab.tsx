@@ -12,16 +12,19 @@ import type {
 import { OPS_TEAM_AUDIENCES } from "@zelyq/core";
 import { ExternalLink, Send } from "lucide-react";
 import { useEffect, useState } from "react";
+import { Link } from "react-router-dom";
 import { useSession } from "../../hooks/useSession";
 import { api } from "../../lib/api";
 import { t } from "../../lib/i18n";
+import { teamKey, teamPaths } from "../../lib/routes";
 import { type Brand, BrandIcon } from "../BrandIcon";
-import { Badge, Button, confirmAction, FieldLabel, Input, PasswordInput, Spinner } from "../ui";
+import { Badge, Button, FieldLabel, Input, Spinner } from "../ui";
 
 /**
  * Where alerts reach people (075 Step 2). Each person links their own
- * Telegram or Slack with a one-time code and chooses what goes where; an admin
- * connects the team's services once. Tokens go in and never come back out.
+ * Telegram or Slack with a one-time code and chooses what goes where. The
+ * team's services are connected once, in Team settings → Integrations, which
+ * keeps their tokens; here an admin picks what the team's channel hears.
  */
 
 const SERVICE: Record<OpsChannelKind, string> = {
@@ -52,23 +55,6 @@ const AUDIENCE: Array<{ key: OpsNotifyAudience; words: string; hint: string }> =
   { key: "approval", words: t("Ops needs you"), hint: t("an approval, a secret, a job finished") },
   { key: "weekly", words: t("Weekly report"), hint: t("how the week went") },
 ];
-
-const SLACK_MANIFEST = `display_information:
-  name: Zelyq
-features:
-  bot_user:
-    display_name: Zelyq
-    always_online: true
-oauth_config:
-  scopes:
-    bot:
-      - chat:write
-      - im:write
-      - users:read
-      - users:read.email
-settings:
-  org_deploy_enabled: false
-  socket_mode_enabled: false`;
 
 function browserZone(): string {
   try {
@@ -299,11 +285,9 @@ export function AlertsTab({ teamId }: { teamId: string }) {
         <div>
           <h2 className="text-sm font-medium">{t("The team’s services")}</h2>
           <p className="text-xs text-fg-secondary">
-            {data.canManage
-              ? t(
-                  "Connect each once for the whole team. Tokens are kept encrypted and are never shown again.",
-                )
-              : t("Connected by an admin of the team.")}
+            {t(
+              "Connected once for the whole team, in Team settings → Integrations. Here: who hears what, and Slack’s team channel.",
+            )}
           </p>
         </div>
         {(["telegram", "slack", "discord"] as const).map((kind) => (
@@ -589,25 +573,11 @@ function ServiceCard({
   onSaid: (words: string) => void;
   onError: (caught: unknown) => void;
 }) {
-  const [secret, setSecret] = useState("");
-  const [teamChat, setTeamChat] = useState("");
-  const connect = useMutation({
-    mutationFn: () =>
-      api.ops.connectChannel(
-        teamId,
-        kind,
-        kind === "discord"
-          ? { webhook: secret }
-          : { token: secret, ...(kind === "slack" ? { teamChat: teamChat || null } : {}) },
-      ),
-    onSuccess: (next) => {
-      setSecret("");
-      setTeamChat("");
-      onDone(next);
-      onSaid(`${SERVICE[kind]} is connected.`);
-    },
-    onError,
-  });
+  const { teams } = useSession();
+  const team = teams.find((one) => one.id === teamId);
+  const integrations = team ? teamPaths(teamKey(team)).settings("integrations") : null;
+  const [teamChat, setTeamChat] = useState(channel?.teamChat ?? "");
+  useEffect(() => setTeamChat(channel?.teamChat ?? ""), [channel?.teamChat]);
   const test = useMutation({
     mutationFn: () => api.ops.testChannel(teamId, kind),
     onSuccess: (next) => {
@@ -616,14 +586,21 @@ function ServiceCard({
     },
     onError,
   });
-  const disconnect = useMutation({
-    mutationFn: () => api.ops.disconnectChannel(teamId, kind),
+  const saveChat = useMutation({
+    mutationFn: () => api.ops.setSlackTeamChat(teamId, teamChat.trim() || null),
     onSuccess: (next) => {
       onDone(next);
-      onSaid(`${SERVICE[kind]} is disconnected; its linked chats are forgotten.`);
+      onSaid(teamChat.trim() ? t("Saved. Invite the bot there with /invite @Zelyq.") : t("Saved."));
     },
     onError,
   });
+  const where = integrations ? (
+    <Link to={integrations} className="text-accent underline-offset-2 hover:underline">
+      {t("Team settings → Integrations")}
+    </Link>
+  ) : (
+    t("Team settings → Integrations")
+  );
 
   return (
     <div className="rounded-md border border-border-default bg-surface px-3 py-2 text-sm">
@@ -642,49 +619,57 @@ function ServiceCard({
                 <span className="block text-danger">{channel.lastError}</span>
               )}
             </span>
-            {canManage && (
-              <>
-                {canTest ? (
-                  <Button
-                    size="sm"
-                    icon={<Send size={13} />}
-                    disabled={test.isPending}
-                    onClick={() => test.mutate()}
-                  >
-                    {t("Send a test")}
-                  </Button>
-                ) : (
-                  <span className="text-xs text-fg-muted">
-                    {t('To send a test, first press "Link my {kind}" at the top of this tab.', {
-                      kind: SERVICE[kind],
-                    })}
-                  </span>
-                )}
+            {canManage &&
+              (canTest ? (
                 <Button
                   size="sm"
-                  variant="danger"
-                  disabled={disconnect.isPending}
-                  onClick={async () => {
-                    if (
-                      await confirmAction({
-                        title: t("Disconnect {kind}?", { kind: SERVICE[kind] }),
-                        description: t("Everyone’s linked chats there are forgotten."),
-                        confirmLabel: t("Disconnect"),
-                        danger: true,
-                      })
-                    )
-                      disconnect.mutate();
-                  }}
+                  icon={<Send size={13} />}
+                  disabled={test.isPending}
+                  onClick={() => test.mutate()}
                 >
-                  {t("Disconnect")}
+                  {t("Send a test")}
                 </Button>
-              </>
-            )}
+              ) : (
+                <span className="text-xs text-fg-muted">
+                  {t('To send a test, first press "Link my {kind}" at the top of this tab.', {
+                    kind: SERVICE[kind],
+                  })}
+                </span>
+              ))}
           </>
         ) : (
-          <span className="flex-1 text-xs text-fg-muted">{t("Not connected")}</span>
+          <span className="flex-1 text-xs text-fg-muted">
+            {canManage
+              ? t("Not connected. Connect it in {where}.", { where })
+              : t("Not connected. An admin connects it in {where}.", { where })}
+          </span>
         )}
       </div>
+      {channel && kind === "slack" && canManage && (
+        <form
+          className="mt-2 flex flex-wrap items-center gap-2 border-t border-border-default pt-2 text-xs"
+          onSubmit={(event) => {
+            event.preventDefault();
+            saveChat.mutate();
+          }}
+        >
+          <span className="text-fg-secondary">{t("A channel for the whole team (optional):")}</span>
+          <Input
+            aria-label={t("Team channel (optional)")}
+            placeholder={t("#ops (optional)")}
+            value={teamChat}
+            onChange={(event) => setTeamChat(event.target.value)}
+            className="w-36"
+          />
+          <Button
+            size="sm"
+            type="submit"
+            disabled={saveChat.isPending || teamChat.trim() === (channel.teamChat ?? "")}
+          >
+            {t("Save")}
+          </Button>
+        </form>
+      )}
       {channel?.teamAudiences && (
         <TeamAudiences
           teamId={teamId}
@@ -699,95 +684,6 @@ function ServiceCard({
           onDone={onDone}
           onError={onError}
         />
-      )}
-      {!channel && canManage && (
-        <form
-          className="mt-2 grid gap-2 border-t border-border-default pt-2 text-xs"
-          onSubmit={(event) => {
-            event.preventDefault();
-            if (secret.trim()) connect.mutate();
-          }}
-        >
-          <ol className="list-decimal space-y-0.5 pl-4 text-fg-secondary">
-            {kind === "telegram" && (
-              <>
-                <li>
-                  {t("In Telegram, open {strong}, send {code} and follow its two questions.", {
-                    strong: <b>{t("@BotFather")}</b>,
-                    code: <code>/newbot</code>,
-                  })}
-                </li>
-                <li>{t("Paste the token it gives you here (it reads like 123456:ABC…).")}</li>
-              </>
-            )}
-            {kind === "slack" && (
-              <>
-                <li>
-                  {t(
-                    "At api.slack.com/apps choose Create New App → From a manifest, and paste the manifest below.",
-                  )}
-                </li>
-                <li>
-                  {t("Install it to your workspace and copy the Bot User OAuth Token (xoxb-…).")}
-                </li>
-                <li>
-                  {t(
-                    "Optionally name a channel for the whole team (#ops) and invite the bot there with {code}.",
-                    { code: <code>/invite @Zelyq</code> },
-                  )}
-                </li>
-              </>
-            )}
-            {kind === "discord" && (
-              <li>
-                {t(
-                  "In your Discord channel: Edit Channel → Integrations → Webhooks → New Webhook → Copy Webhook URL, and paste it here. Alerts go to that channel for the whole team.",
-                )}
-              </li>
-            )}
-          </ol>
-          {kind === "slack" && (
-            <details>
-              <summary className="cursor-pointer text-fg-secondary">{t("The manifest")}</summary>
-              <pre className="mt-1 overflow-x-auto rounded bg-surface-hover p-2 text-2xs">
-                {SLACK_MANIFEST}
-              </pre>
-            </details>
-          )}
-          <div className="flex flex-wrap items-center gap-2">
-            <PasswordInput
-              aria-label={
-                kind === "discord"
-                  ? t("Discord webhook address")
-                  : t("{kind} bot token", { kind: SERVICE[kind] })
-              }
-              placeholder={
-                kind === "discord" ? "https://discord.com/api/webhooks/…" : t("Bot token")
-              }
-              value={secret}
-              autoComplete="off"
-              onChange={(event) => setSecret(event.target.value)}
-              className="w-80 max-w-full"
-            />
-            {kind === "slack" && (
-              <Input
-                aria-label={t("Team channel (optional)")}
-                placeholder={t("#ops (optional)")}
-                value={teamChat}
-                onChange={(event) => setTeamChat(event.target.value)}
-                className="w-36"
-              />
-            )}
-            <Button
-              size="sm"
-              variant="primary"
-              type="submit"
-              disabled={connect.isPending || !secret.trim()}
-            >
-              {connect.isPending ? t("Checking…") : t("Connect {kind}", { kind: SERVICE[kind] })}
-            </Button>
-          </div>
-        </form>
       )}
     </div>
   );

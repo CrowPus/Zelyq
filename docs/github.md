@@ -77,6 +77,21 @@ straight on to Zelyq. The cloud setup fills in all three from the Accounts keys
 
 When a GitHub App is also set, the GitHub App is used.
 
+## The agents use it too
+
+Once the team's GitHub is connected, the build agent and Ops use it without a token:
+
+- **The build agent** (in the app's chat) checks what is connected, reads the repository's issues,
+  pull requests, ✓/✗ checks and GitHub Actions runs, and, when you ask, pushes the app, opens a pull
+  request, or gives an app with no repository an existing one or a new one. It never pushes on its
+  own. Viewers' chats can look; pushing needs an editor.
+- **Ops** reads the GitHub of the apps it was given (Ops → Access), for example to see why CI is red,
+  and whether its Supabase database is up. Ops never pushes code: it only looks at apps.
+
+The same goes for Supabase (the agent works on the project linked to the app; Ops sees whether it
+is up or paused) and for Figma (paste a figma.com link in the chat and the agent reads the frame
+with your own Figma connection).
+
 ## For a server admin: create the app
 
 1. Open **Server settings → Integrations → GitHub**.

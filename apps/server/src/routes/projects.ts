@@ -14,7 +14,7 @@ import {
 import type { RuntimeDriver } from "@zelyq/runtime";
 import type { FastifyInstance } from "fastify";
 import type { AccessControl } from "../services/access.js";
-import type { GitHubAppService } from "../services/github-app.js";
+import type { GitHosts } from "../services/git-hosts.js";
 import type { ProjectService } from "../services/projects.js";
 import { listTemplates } from "../services/templates.js";
 import type { ThumbnailStore } from "../services/thumbnails.js";
@@ -33,7 +33,8 @@ export function registerProjectRoutes(
     vault: VaultService;
     thumbnails: ThumbnailStore;
     /** Tokens for GitHub repositories from the team's GitHub App installation. */
-    github?: Pick<GitHubAppService, "tokenFor">;
+    /** Which connection reaches a repository (GitHub, GitLab, Bitbucket). */
+    github?: Pick<GitHosts, "tokenFor" | "openRequest">;
   },
 ): void {
   const { access } = deps;
@@ -286,10 +287,31 @@ export function registerProjectRoutes(
     const { project } = await access.requireProject(user, request.params.id, "editor");
     const { gitTokenVault, ...input } = createPullRequestRequestSchema.parse(request.body);
     const token = await gitToken(user, project, { gitToken: input.gitToken, gitTokenVault });
-    const result = await deps.projects.git.createPullRequest(request.params.id, {
+    if (!token) {
+      throw ZelyqError.badRequest(
+        "Opening a pull request needs a token: paste one, choose one from Vault, or connect the team's GitHub in Team settings → Integrations.",
+      );
+    }
+    let result = await deps.projects.git.createPullRequest(request.params.id, {
       ...input,
-      gitToken: token ?? "",
+      gitToken: token,
     });
+    // GitLab and Bitbucket: the branch is pushed; open its merge or pull request there.
+    if (result.url === null && deps.github) {
+      const remote = await deps.projects.git.remoteUrl(project.id);
+      const opened = remote
+        ? await deps.github
+            .openRequest(project.teamId, remote, {
+              branch: result.branch,
+              base: result.base,
+              title: input.title,
+              ...(input.body ? { body: input.body } : {}),
+            })
+            .catch(() => null)
+        : null;
+      if (opened)
+        result = { ...result, url: opened.url, existing: opened.existing, compareUrl: null };
+    }
     await access.recordChange(user, {
       teamId: project.teamId,
       projectId: project.id,

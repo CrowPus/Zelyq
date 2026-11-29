@@ -179,6 +179,8 @@ export function registerGitHubRoutes(
       if (error || !code) return back(startedFrom, "error");
       try {
         const id = installation && /^\d+$/.test(installation) ? Number(installation) : null;
+        // Still a team admin now, not only when the connect started.
+        if (startedFrom) await access.requireTeamRole(user, startedFrom, "admin");
         const { teamId, linked } = await github.completeConnect(user, code, id, state ?? null);
         await access.recordChange(user, {
           teamId,

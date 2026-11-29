@@ -19,6 +19,18 @@ export function useTeamGitHub(teamId: string | null | undefined) {
     enabled: Boolean(teamId),
     staleTime: 60_000,
   });
+  // GitLab and Bitbucket, connected in Team settings → Integrations, reach their repositories too.
+  const services = useQuery({
+    queryKey: ["team-services", teamId],
+    queryFn: () => api.teamServices(teamId as string),
+    enabled: Boolean(teamId),
+    staleTime: 60_000,
+  });
+  const otherHosts = new Set<string>(
+    (services.data?.services ?? [])
+      .filter((card) => (card.id === "gitlab" || card.id === "bitbucket") && card.connection)
+      .map((card) => (card.id === "gitlab" ? "gitlab.com" : "bitbucket.org")),
+  );
   const connections: GitHubConnection[] = query.data?.connections ?? [];
   const oauth = query.data?.status.mode === "oauth";
   return {
@@ -34,6 +46,11 @@ export function useTeamGitHub(teamId: string | null | undefined) {
      * any github.com repository once someone connected (their sign-in, which GitHub checks).
      */
     covers(url: string | null | undefined): boolean {
+      // The host, without any user@ in front of it.
+      const host = /^https:\/\/(?:[^@/\s]+@)?([^/\s]+)\//i
+        .exec(url?.trim() ?? "")?.[1]
+        ?.toLowerCase();
+      if (host && otherHosts.has(host)) return true;
       const owner = githubOwnerOf(url);
       if (!owner) return false;
       if (oauth) return connections.length > 0;

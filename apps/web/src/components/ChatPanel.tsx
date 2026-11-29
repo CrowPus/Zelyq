@@ -3,6 +3,7 @@ import type { AttachmentRef, Message, ToolCall } from "@zelyq/core";
 import {
   ArrowRight,
   ArrowUp,
+  Bell,
   ChevronRight,
   CircleAlert,
   Clapperboard,
@@ -163,6 +164,9 @@ interface Props {
   };
 }
 
+/** Whether "Notify me when done" is on, per browser. */
+const NOTIFY_KEY = "zelyq.notifyWhenDone";
+
 export function ChatPanel({
   chat,
   model,
@@ -285,6 +289,55 @@ export function ChatPanel({
     staleTime: 30_000,
   });
   const saved = appProject.data?.project;
+
+  // "Notify me when done": offered when the person can be told somewhere (a Telegram or
+  // Slack chat they linked in Ops → Alerts, or the team's email). Remembered per browser.
+  const notifyTeam = saved?.teamId ?? activeTeam?.id;
+  const notifyPlaces = useQuery({
+    queryKey: ["notify-places", notifyTeam],
+    queryFn: () => api.ops.notifyPlaces(notifyTeam as string),
+    enabled: Boolean(notifyTeam),
+    staleTime: 60_000,
+  });
+  const placeWords = [
+    ...(notifyPlaces.data?.chats ?? []).map((kind) =>
+      kind === "telegram" ? t("Telegram") : t("Slack"),
+    ),
+    ...(notifyPlaces.data?.email ? [t("email")] : []),
+  ];
+  const [notifyWhenDone, setNotifyWhenDone] = useState(() => {
+    try {
+      return localStorage.getItem(NOTIFY_KEY) === "1";
+    } catch {
+      return false;
+    }
+  });
+  const notifying = notifyWhenDone && placeWords.length > 0;
+  const toggleNotify = (next: boolean) => {
+    setNotifyWhenDone(next);
+    try {
+      localStorage.setItem(NOTIFY_KEY, next ? "1" : "0");
+    } catch {
+      // Without storage it lasts this visit.
+    }
+    // The browser can say it too, when this tab is in the background.
+    if (next && typeof Notification !== "undefined" && Notification.permission === "default") {
+      void Notification.requestPermission().catch(() => undefined);
+    }
+  };
+  const wasBusy = useRef(false);
+  useEffect(() => {
+    if (wasBusy.current && !chat.busy && notifying && document.hidden) {
+      try {
+        if (typeof Notification !== "undefined" && Notification.permission === "granted") {
+          new Notification(t("The agent is done"), { body: saved?.name ?? "" });
+        }
+      } catch {
+        // Some browsers allow notifications only from a service worker.
+      }
+    }
+    wasBusy.current = chat.busy;
+  }, [chat.busy, notifying, saved?.name]);
   const savedChoice: ModelChoice | null = saved?.modelProvider
     ? {
         provider: saved.modelProvider,
@@ -581,6 +634,7 @@ export function ChatPanel({
       ...(engineerMode ? { engineerMode: true } : {}),
       ...(architectMode ? { architectMode: true } : {}),
       ...((architectMode || engineerMode) && autoMode ? { autoMode: true } : {}),
+      ...(notifying ? { notifyWhenDone: true } : {}),
     });
     setDraft("");
     setCursor(0);
@@ -602,6 +656,7 @@ export function ChatPanel({
       ...(engineerMode ? { engineerMode: true } : {}),
       ...(architectMode ? { architectMode: true } : {}),
       ...((architectMode || engineerMode) && autoMode ? { autoMode: true } : {}),
+      ...(notifying ? { notifyWhenDone: true } : {}),
     };
   }
 
@@ -1389,6 +1444,21 @@ export function ChatPanel({
                     <InfinityIcon size={14} className="text-fg-muted" /> {t("Auto Mode")}
                   </span>
                 </MenuCheckItem>
+                {placeWords.length > 0 && (
+                  <>
+                    <MenuSeparator />
+                    <MenuLabel>{t("When it’s done")}</MenuLabel>
+                    <MenuCheckItem
+                      checked={notifyWhenDone}
+                      hint={placeWords.join(" · ")}
+                      onSelect={() => toggleNotify(!notifyWhenDone)}
+                    >
+                      <span className="flex items-center gap-2">
+                        <Bell size={14} className="text-fg-muted" /> {t("Notify me when done")}
+                      </span>
+                    </MenuCheckItem>
+                  </>
+                )}
                 {(imageGeneration.available || videoGeneration.available) && (
                   <>
                     <MenuSeparator />
@@ -1475,6 +1545,9 @@ export function ChatPanel({
                 />
               )}
               {autoMode && <ModeChip label={t("Auto")} onClear={() => setAutoMode(false)} />}
+              {notifying && (
+                <ModeChip label={t("Notify when done")} onClear={() => toggleNotify(false)} />
+              )}
               <div className="shrink-0" ref={shortcutsBtnRef} />
             </div>
             {chat.busy ? (

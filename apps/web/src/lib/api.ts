@@ -446,17 +446,15 @@ export const api = {
       }),
     /** Where alerts reach people: the team's services, each person's chats and choices. */
     channels: (teamId: string) => request<OpsChannelsView>(`/teams/${teamId}/ops/channels`),
-    connectChannel: (
-      teamId: string,
-      kind: OpsChannelKind,
-      input: { token?: string; webhook?: string; teamChat?: string | null },
-    ) =>
-      request<OpsChannelsView>(`/teams/${teamId}/ops/channels/${kind}`, {
+    /** Slack: the channel the whole team reads (Telegram, Slack and Discord are connected in Integrations). */
+    setSlackTeamChat: (teamId: string, teamChat: string | null) =>
+      request<OpsChannelsView>(`/teams/${teamId}/ops/channels/slack/team-chat`, {
         method: "PUT",
-        body: JSON.stringify(input),
+        body: JSON.stringify({ teamChat }),
       }),
-    disconnectChannel: (teamId: string, kind: OpsChannelKind) =>
-      request<OpsChannelsView>(`/teams/${teamId}/ops/channels/${kind}`, { method: "DELETE" }),
+    /** Where this person can be told something: their linked chats, and email. */
+    notifyPlaces: (teamId: string) =>
+      request<{ chats: OpsChannelKind[]; email: boolean }>(`/teams/${teamId}/notify/places`),
     testChannel: (teamId: string, kind: OpsChannelKind) =>
       request<OpsChannelsView & { went: string[] }>(`/teams/${teamId}/ops/channels/${kind}/test`, {
         method: "POST",
@@ -1301,6 +1299,40 @@ export const api = {
   disconnectFigma: () =>
     request<{ ok: true }>("/integrations/figma/connection", { method: "DELETE" }),
 
+  // — Connected services (Linear, Jira, Sentry, Cloudflare, …) —
+
+  teamServices: (teamId: string) =>
+    request<{ services: ServiceCard[] }>(`/teams/${encodeURIComponent(teamId)}/services`),
+
+  connectService: (teamId: string, service: string) =>
+    request<{ url: string }>(
+      `/teams/${encodeURIComponent(teamId)}/services/${encodeURIComponent(service)}/connect`,
+      { method: "POST" },
+    ),
+
+  connectServiceKey: (
+    teamId: string,
+    service: string,
+    key: string,
+    fields: Record<string, string>,
+  ) =>
+    request<{ services: ServiceCard[] }>(
+      `/teams/${encodeURIComponent(teamId)}/services/${encodeURIComponent(service)}/key`,
+      { method: "POST", body: JSON.stringify({ key, fields }) },
+    ),
+
+  confirmService: (teamId: string, service: string, accept: boolean) =>
+    request<{ services: ServiceCard[] }>(
+      `/teams/${encodeURIComponent(teamId)}/services/${encodeURIComponent(service)}/confirm`,
+      { method: "POST", body: JSON.stringify({ accept }) },
+    ),
+
+  disconnectService: (teamId: string, service: string) =>
+    request<{ services: ServiceCard[] }>(
+      `/teams/${encodeURIComponent(teamId)}/services/${encodeURIComponent(service)}`,
+      { method: "DELETE" },
+    ),
+
   // — Supabase integration —
 
   supabaseConfig: () => request<{ oauthConfigured: boolean }>("/integrations/supabase/config"),
@@ -1669,4 +1701,28 @@ export interface GitHubRepository {
   cloneUrl: string;
   htmlUrl: string;
   connectionId: string;
+}
+
+/** One service card in Team settings → Integrations (the connector framework). */
+export interface ServiceCard {
+  id: string;
+  name: string;
+  blurb: string;
+  oauth: boolean;
+  key: {
+    label: string;
+    fields: { name: string; label: string; placeholder?: string; optional?: boolean }[];
+  };
+  connection: {
+    id: string;
+    account: string;
+    how: "oauth" | "key";
+    status: string;
+    createdAt: string;
+    lastUsedAt: string | null;
+  } | null;
+  manageUrl: string | null;
+  /** A connect this person started that reached this account and waits for their yes. */
+  waitingToConfirm: string | null;
+  actions: { name: string; level: "read" | "write"; ops: boolean; description: string }[];
 }

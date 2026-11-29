@@ -1,4 +1,5 @@
 import type { PipelineShell, RunnerOs } from "@zelyq/core";
+import { gitUserForUrl, httpsOrigin } from "../git.js";
 
 /**
  * How a step reaches a shell, on every operating system.
@@ -179,8 +180,9 @@ export function checkoutCommands(input: {
       ? {
           GIT_TERMINAL_PROMPT: "0",
           GIT_CONFIG_COUNT: "1",
-          GIT_CONFIG_KEY_0: "http.extraHeader",
-          GIT_CONFIG_VALUE_0: `Authorization: Basic ${Buffer.from(`x-access-token:${token}`).toString("base64")}`,
+          // Only for the repository's own host, never a redirect elsewhere.
+          GIT_CONFIG_KEY_0: `http.${httpsOrigin(input.repo)}/.extraHeader`,
+          GIT_CONFIG_VALUE_0: `Authorization: Basic ${Buffer.from(`${gitUserForUrl(input.repo)}:${token}`).toString("base64")}`,
         }
       : { GIT_TERMINAL_PROMPT: "0" };
   const posix = isPosix(input.shell);

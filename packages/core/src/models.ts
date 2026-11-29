@@ -213,17 +213,14 @@ export const createPullRequestSchema = z.object({
 });
 export type CreatePullRequestInput = z.infer<typeof createPullRequestSchema>;
 
-/** What the browser sends to open one: the same, with the token either pasted
- * or named from Vault. The route resolves it into `CreatePullRequestInput`. */
-export const createPullRequestRequestSchema = createPullRequestSchema
-  .extend({
-    gitToken: gitTokenSchema.optional(),
-    gitTokenVault: gitTokenVaultSchema.optional(),
-  })
-  .refine((input) => input.gitToken || input.gitTokenVault, {
-    message: "Opening a pull request needs a token: paste one, or choose one from Vault.",
-    path: ["gitToken"],
-  });
+/** What the browser sends to open one: the same, with the token pasted, named
+ * from Vault, or neither when the team's GitHub reaches the repository. The
+ * route resolves it into `CreatePullRequestInput` and refuses plainly when it
+ * finds no token at all. */
+export const createPullRequestRequestSchema = createPullRequestSchema.extend({
+  gitToken: gitTokenSchema.optional(),
+  gitTokenVault: gitTokenVaultSchema.optional(),
+});
 export type CreatePullRequestRequest = z.infer<typeof createPullRequestRequestSchema>;
 
 /** What opening one produced — a real PR, or the next best thing. */
@@ -625,6 +622,9 @@ export const auditActionSchema = z.enum([
   "settings.github_app_removed",
   "team.github_connected",
   "team.github_disconnected",
+  "team.service_connected",
+  "team.service_disconnected",
+  "service.action_run",
   "team.github_repository_created",
   "pipeline.created",
   "pipeline.updated",

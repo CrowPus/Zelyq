@@ -163,5 +163,5 @@ test("a pull request needs a token one way or the other", async () => {
     title: "No token",
   });
   assert.equal(response.statusCode, 400, response.body);
-  assert.match(response.body, /paste one, or choose one from Vault/);
+  assert.match(response.body, /paste one, choose one from Vault, or connect the team.s GitHub/);
 });
