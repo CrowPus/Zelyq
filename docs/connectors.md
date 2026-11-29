@@ -55,7 +55,7 @@ Register an app with each service and set its keys. The callback address is alwa
 | Linear | linear.app → Settings → API → OAuth applications | `ZELYQ_LINEAR_CLIENT_ID`, `ZELYQ_LINEAR_CLIENT_SECRET` | Scopes read, write. |
 | Jira | developer.atlassian.com → Developer console → Create → OAuth 2.0 integration | `ZELYQ_JIRA_CLIENT_ID`, `ZELYQ_JIRA_CLIENT_SECRET` | Permissions: Jira API with read:jira-work, write:jira-work, read:jira-user. Turn on **Distribution → Sharing** so other organizations can connect. |
 | Sentry | Sentry → Settings → Developer Settings → New Public Integration | `ZELYQ_SENTRY_CLIENT_ID`, `ZELYQ_SENTRY_CLIENT_SECRET`, `ZELYQ_SENTRY_SLUG` | Redirect URL = the callback above. Permissions: Project read/write, Issue & Event read/write, Organization read, Team read. Until Sentry approves it, only your own organization can install it. |
-| Cloudflare | Cloudflare dashboard → Manage account → OAuth clients | `ZELYQ_CLOUDFLARE_CLIENT_ID`, `ZELYQ_CLOUDFLARE_CLIENT_SECRET` | A private client reaches only your own account until it is made public. If Cloudflare names its scopes differently, set `ZELYQ_CLOUDFLARE_SCOPES`. |
+| Cloudflare | Cloudflare dashboard → Manage account → OAuth clients | `ZELYQ_CLOUDFLARE_CLIENT_ID`, `ZELYQ_CLOUDFLARE_CLIENT_SECRET` | A private client reaches only your own account until it is made public. Scopes on the client: DNS Write, Zone Read, Cache Purge, Account Settings Read, User Details Read (Zelyq asks for `dns.write zone.read cache.purge account-settings.read user-details.read offline_access`; override with `ZELYQ_CLOUDFLARE_SCOPES`). |
 
 Any service also takes `ZELYQ_<SERVICE>_REDIRECT_URL` (a different callback) and
 `ZELYQ_<SERVICE>_SCOPES` (space- or comma-separated scopes instead of Zelyq's).

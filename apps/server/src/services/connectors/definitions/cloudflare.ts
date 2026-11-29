@@ -201,12 +201,13 @@ export const cloudflare: ConnectorDefinition = {
   oauth: {
     authorizeUrl: "https://dash.cloudflare.com/oauth2/auth",
     tokenUrl: "https://dash.cloudflare.com/oauth2/token",
+    // The names on Cloudflare's OAuth client page (checked 2026-11-29); offline_access gives the refresh token.
     scopes: [
-      "account:read",
-      "user:read",
-      "zone:read",
-      "dns_records:edit",
-      "cache_purge:edit",
+      "account-settings.read",
+      "user-details.read",
+      "zone.read",
+      "dns.write",
+      "cache.purge",
       "offline_access",
     ],
     pkce: true,
