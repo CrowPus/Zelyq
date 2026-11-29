@@ -243,6 +243,8 @@ test("the cards: every service, a Connect button only where this server has the 
       "sentry",
       "cloudflare",
       "slack",
+      "telegram",
+      "discord",
       "vercel",
       "netlify",
       "linear",

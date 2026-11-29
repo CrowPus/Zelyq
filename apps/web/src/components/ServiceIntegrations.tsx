@@ -62,9 +62,21 @@ const WORDS: Record<string, { blurb: string; key: string }> = {
   },
   slack: {
     blurb: t(
-      "The agents post in the team’s channels when asked: a deploy went out, an error is back.",
+      "Ops’ alerts and “the agent is done” reach each person’s direct messages; the agents post in the team’s channels when asked.",
     ),
     key: t("A bot token (api.slack.com/apps → your app → OAuth & Permissions), xoxb-…"),
+  },
+  telegram: {
+    blurb: t(
+      "Each person links their own chat in Ops → Alerts; Ops’ alerts and “the agent is done” arrive there.",
+    ),
+    key: t("The bot’s token (Telegram → @BotFather → /newbot; it reads 123456:ABC…)"),
+  },
+  discord: {
+    blurb: t("Ops’ team alerts arrive in one channel; the agents post there when you ask."),
+    key: t(
+      "The channel’s webhook address (Discord → Server settings → Integrations → Webhooks → Copy Webhook URL)",
+    ),
   },
   linear: {
     blurb: t("The agents read issues, open new ones, comment and move them along."),

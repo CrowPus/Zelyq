@@ -425,6 +425,8 @@ export const clientMessageSchema = z.discriminatedUnion("type", [
     architectMode: z.boolean().optional(),
     /** Auto Mode toggle. Only with architectMode. */
     autoMode: z.boolean().optional(),
+    /** Tell the person who sent it when the turn ends (their linked chat, or email). */
+    notifyWhenDone: z.boolean().optional(),
   }),
   z.object({ type: z.literal("abort") }),
   z.object({ type: z.literal("ping") }),

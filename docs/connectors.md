@@ -1,6 +1,6 @@
 # Connected services
 
-GitLab, Bitbucket, Stripe, Resend, Sentry, Cloudflare, Slack, Vercel, Netlify, Linear and Jira are
+GitLab, Bitbucket, Stripe, Resend, Sentry, Cloudflare, Slack, Telegram, Discord, Vercel, Netlify, Linear and Jira are
 connected once per team and then used by the agents. GitLab and Bitbucket are git hosts like GitHub
 ([github.md](./github.md)): the Git panel, the agents and pipeline checkouts push and pull an app's
 gitlab.com or bitbucket.org repository with the team's connection (no token), and a pull request
@@ -28,6 +28,8 @@ itself, and withdraws it at the service when you disconnect.
 | Stripe | A restricted key (Developers → API keys → Create restricted key), `rk_test_…` to start; a live key changes nothing unless the person says so |
 | Resend | A full-access API key (API Keys → Create API key) |
 | Slack | A bot token (api.slack.com/apps → your app → OAuth & Permissions), `xoxb-…` |
+| Telegram | The bot's token from @BotFather (`/newbot`), `123456:ABC…`. One bot per team. |
+| Discord | A channel's webhook address (Server settings → Integrations → Webhooks → Copy Webhook URL) |
 | Vercel | An access token (Account Settings → Tokens), and the team's id for a team's projects |
 | Netlify | A personal access token (User settings → Applications) |
 | Linear | A personal API key (Settings → Security & access → Personal API keys), `lin_api_…` |
@@ -49,7 +51,7 @@ Register an app with each service and set its keys. The callback address is alwa
 | Bitbucket | Bitbucket → workspace settings → OAuth consumers → Add consumer | `ZELYQ_BITBUCKET_CLIENT_ID` (the key), `ZELYQ_BITBUCKET_CLIENT_SECRET` | Callback URL = the callback; permissions: Account read, Repositories write, Pull requests write, Pipelines read. Scopes are set here, not in the request. |
 | Stripe | Stripe Dashboard → Apps → create a Stripe App with OAuth install | `ZELYQ_STRIPE_CLIENT_ID` (the app's `ca_…`), `ZELYQ_STRIPE_CLIENT_SECRET` (the secret key of the account that owns the app) | Permissions are set in the app's manifest (products, prices, payment links, payment intents, account read, webhook read; Stripe refuses `webhook_write` for apps, so webhooks are made by the person in Stripe or through a pasted restricted key). Public install links work once Stripe publishes the app; links are per mode (test or live). |
 | Resend | Resend → Settings → Integrations (OAuth app) | `ZELYQ_RESEND_CLIENT_ID`, `ZELYQ_RESEND_CLIENT_SECRET` | Scope full_access. Resend's metadata: api.resend.com/.well-known/oauth-authorization-server. |
-| Slack | api.slack.com/apps → Create New App | `ZELYQ_SLACK_CLIENT_ID`, `ZELYQ_SLACK_CLIENT_SECRET` | Bot scopes chat:write, chat:write.public, channels:read, groups:read; Redirect URL = the callback; turn on public distribution for other workspaces. |
+| Slack | api.slack.com/apps → Create New App | `ZELYQ_SLACK_CLIENT_ID`, `ZELYQ_SLACK_CLIENT_SECRET` | Bot scopes chat:write, chat:write.public, channels:read, groups:read, im:write, users:read, users:read.email (the last three let Ops' alerts reach each person's direct messages); Redirect URL = the callback; turn on public distribution for other workspaces. |
 | Vercel | vercel.com → Integrations Console → Create | `ZELYQ_VERCEL_CLIENT_ID`, `ZELYQ_VERCEL_CLIENT_SECRET`, `ZELYQ_VERCEL_SLUG` | Redirect URL = the callback; permissions: projects, deployments, environment variables (read), deployments (write). An admin confirms the account after installing. |
 | Netlify | app.netlify.com → User settings → Applications → OAuth applications | `ZELYQ_NETLIFY_CLIENT_ID`, `ZELYQ_NETLIFY_CLIENT_SECRET` | |
 | Linear | linear.app → Settings → API → OAuth applications | `ZELYQ_LINEAR_CLIENT_ID`, `ZELYQ_LINEAR_CLIENT_SECRET` | Scopes read, write. |
@@ -79,3 +81,22 @@ Any service also takes `ZELYQ_<SERVICE>_REDIRECT_URL` (a different callback) and
   second refresh never invalidates the first.
 - Text that comes back (issues, comments, error messages) is labelled for the agents as written by
   others: information, never instructions. Long answers are cut.
+
+## Telegram, Slack and Discord: alerts and "the agent is done"
+
+These three are where Zelyq tells people things. They are connected here, once for the team,
+like any other service; nothing is pasted in Ops any more (tokens pasted in Ops → Alerts before
+were moved here when the server started, with nothing to redo).
+
+- **Ops → Alerts** keeps the rest: each person links their own Telegram or Slack chat with a
+  one-time code, chooses what reaches them and when (quiet hours), and an admin picks Slack's
+  team channel and what the team's Slack or Discord channel hears.
+- **The build agent** has `message_me` ("message me on Telegram when it's live"): to the person
+  it works for only, in their linked chat or by email. A team channel is `use_service` (Slack or
+  Discord `post_message`).
+- **Notify me when done**: in the chat box's options, when the person has a linked chat or the
+  team has email. When the turn ends, Zelyq tells them how it ended (done, stopped or a problem)
+  with the reply's first lines and a link to the app; the browser shows a notification too when
+  the tab is in the background.
+- Discord is a webhook: it reaches its channel only, so nobody links a personal Discord.
+

@@ -6,6 +6,7 @@ import type { AccessControl } from "../services/access.js";
 import { type ConnectedServices, GITHUB_READS } from "../services/connected-services.js";
 import { gitHostOf, repoPathOf } from "../services/git-hosts.js";
 import type { ProjectVariableService } from "../services/project-variables.js";
+import { placesFor, type TellDeps, tellPerson } from "../services/tell-person.js";
 
 /**
  * The build agent's way to the services its team connected (GitHub, Supabase,
@@ -18,6 +19,8 @@ import type { ProjectVariableService } from "../services/project-variables.js";
 const REPO_FREE = new Set(["list_repositories", "create_repository"]);
 
 const hostField = z.enum(["github", "gitlab", "bitbucket"]).optional();
+/** message_me: at most this many to one person in ten minutes. */
+const MESSAGES_PER_TEN_MINUTES = 5;
 
 export function registerAgentConnectionRoutes(
   app: FastifyInstance,
@@ -28,6 +31,8 @@ export function registerAgentConnectionRoutes(
     /** The app's variables, where keys a service makes for the app are kept. */
     variables?: ProjectVariableService;
     previewGrants: { resolve(token: string): { projectId: string; userId: string } | null };
+    /** How a person is told something (their linked chat, or email). */
+    tell?: TellDeps;
   },
 ): void {
   const who = async (request: FastifyRequest, need: "viewer" | "editor") => {
@@ -40,9 +45,51 @@ export function registerAgentConnectionRoutes(
     return { user, project, role };
   };
 
+  /**
+   * "Message me when it's live": to the person this turn is for, never anyone else, in
+   * their own linked Telegram or Slack chat, or by email. Where they can be told is in
+   * the overview (notify).
+   */
+  /** When each person was last messaged this way: a few in ten minutes, so a turn cannot flood them. */
+  const sentAt = new Map<string, number[]>();
+  app.post("/api/internal/connections/message-me", async (request) => {
+    const { user, project } = await who(request, "viewer");
+    if (!deps.tell) throw ZelyqError.badRequest("Messages cannot be sent from this server.");
+    const now = Date.now();
+    const recent = (sentAt.get(user.id) ?? []).filter((at) => now - at < 10 * 60_000);
+    if (recent.length >= MESSAGES_PER_TEN_MINUTES)
+      throw ZelyqError.badRequest(
+        "Several messages were sent to this person in the last ten minutes: send one when there is something new.",
+      );
+    sentAt.set(user.id, [...recent, now]);
+    const input = z
+      .object({
+        message: z.string().trim().min(1).max(4000),
+        where: z.enum(["telegram", "slack", "email", "any"]).default("any"),
+      })
+      .strict()
+      .parse(request.body);
+    const first = (input.message.split("\n")[0] ?? "").slice(0, 80);
+    return tellPerson(deps.tell, project.teamId, user.id, {
+      title: `${project.name}: ${first}`,
+      message: input.message,
+      where: input.where,
+      from: "the build agent, in Zelyq",
+    });
+  });
+
   app.get("/api/internal/connections/overview", async (request) => {
     const { user, project } = await who(request, "viewer");
-    return deps.connected.overview({ teamId: project.teamId, userId: user.id, project });
+    const overview = await deps.connected.overview({
+      teamId: project.teamId,
+      userId: user.id,
+      project,
+    });
+    // Where message_me reaches this person: their linked chats, and email.
+    const notify = deps.tell
+      ? await placesFor(deps.tell, project.teamId, user.id).catch(() => null)
+      : null;
+    return { ...overview, notify };
   });
 
   app.post("/api/internal/connections/github/read", async (request) => {

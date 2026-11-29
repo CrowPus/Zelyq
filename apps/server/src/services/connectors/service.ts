@@ -101,7 +101,8 @@ function shortError(status: number, body: unknown): string {
 }
 
 export class ConnectorService {
-  private readonly fetch: FetchLike;
+  /** The one way out to the services (a stand-in under test). */
+  fetch: FetchLike;
   private readonly now: () => number;
   private readonly env: NodeJS.ProcessEnv;
   private readonly publicUrl: string | null;
@@ -123,6 +124,24 @@ export class ConnectorService {
       at: number;
     }
   >();
+
+  /**
+   * What else must know about a connection (Ops' Telegram, Slack and Discord delivery):
+   * `beforeSave` may refuse one (it throws), `changed` hears each connect and disconnect.
+   */
+  hooks: {
+    beforeSave?: (
+      teamId: string,
+      service: string,
+      credential: ConnectorCredential,
+    ) => Promise<void>;
+    changed?: (
+      teamId: string,
+      service: string,
+      credential: ConnectorCredential | null,
+      actorId: string,
+    ) => Promise<void>;
+  } = {};
 
   constructor(
     private readonly store: Store,
@@ -430,6 +449,13 @@ export class ConnectorService {
     known?: string,
   ): Promise<string> {
     const account = known ?? (await this.identifyOrRefuse(definition, credential));
+    if (this.hooks.beforeSave) {
+      try {
+        await this.hooks.beforeSave(teamId, definition.id, credential);
+      } catch (error) {
+        throw error instanceof ZelyqError ? error : ZelyqError.badRequest((error as Error).message);
+      }
+    }
     // One connection per service per team: the new one replaces the old.
     const previous = await this.activeRow(teamId, definition.id);
     // Another account than before: what Ops was given on the old one does not carry over.
@@ -456,6 +482,7 @@ export class ConnectorService {
       detail: { provider: definition.id, how },
       actorUserId: actor.id,
     });
+    await this.hooks.changed?.(teamId, definition.id, credential, actor.id).catch(() => undefined);
     return account;
   }
 
@@ -487,6 +514,63 @@ export class ConnectorService {
       detail: { provider: service },
       actorUserId: actor.id,
     });
+    await this.hooks.changed?.(teamId, service, null, actor.id).catch(() => undefined);
+  }
+
+  /** Every team's account on a service (connected now), for a check across teams. */
+  async accounts(service: string): Promise<Array<{ teamId: string; account: string }>> {
+    const rows = await this.store.providerConnections.listAllConnections(service);
+    return rows.flatMap((row) => {
+      const sealed = row.status === "active" && row.teamId ? this.unseal(row.encryptedBlob) : null;
+      return sealed && row.teamId ? [{ teamId: row.teamId, account: sealed.account }] : [];
+    });
+  }
+
+  /**
+   * The team's credential for a service, refreshed when due; null when it is not connected.
+   * For Zelyq's own use only (sending an alert), never handed to an agent.
+   */
+  async credentialOf(teamId: string, service: string): Promise<ConnectorCredential | null> {
+    const definition = this.byId.get(service);
+    if (!definition) return null;
+    const row = await this.activeRow(teamId, service);
+    return row ? this.credentialFor(row, definition) : null;
+  }
+
+  /**
+   * A credential kept somewhere else before (Ops → Alerts' pasted bot tokens) becomes the
+   * team's connection, as it is: no call to the service, no hooks. False: the team already
+   * has one, which stays.
+   */
+  async adopt(input: {
+    teamId: string;
+    service: string;
+    credential: ConnectorCredential;
+    account: string;
+    createdBy: string;
+  }): Promise<boolean> {
+    const definition = this.definition(input.service);
+    if (await this.activeRow(input.teamId, definition.id)) return false;
+    const id = newId("providerConnection");
+    await this.store.providerConnections.createConnection({
+      id,
+      provider: definition.id,
+      credentialType: "pat",
+      encryptedBlob: this.seal({ credential: input.credential, account: input.account }),
+      grantedScopes: "",
+      expiresAt: null,
+      createdBy: input.createdBy,
+      teamId: input.teamId,
+    });
+    await this.store.providerConnections.recordOperation({
+      id: newId("providerOperation"),
+      connectionId: id,
+      action: "connect",
+      outcome: "ok",
+      detail: { provider: definition.id, how: "moved from Ops → Alerts" },
+      actorUserId: input.createdBy,
+    });
+    return true;
   }
 
   /** Marks it revoked here, and withdraws the token at the service when it can. */
@@ -799,7 +883,9 @@ export class ConnectorService {
         : { authorization: `Bearer ${credential.accessToken}` }),
     };
     const request = async (method: string, path: string, body?: unknown) => {
-      if (!path.startsWith("/") || /\.\.|%2e/i.test(path) || /^\/\//.test(path)) {
+      // "" or "?a=b": the base itself (a Discord webhook refuses a trailing slash).
+      const onBase = path === "" || /^\?[\w=&.%-]*$/.test(path);
+      if (!onBase && (!path.startsWith("/") || /\.\.|%2e/i.test(path) || /^\/\//.test(path))) {
         throw new ConnectorCallError("not a path Zelyq calls", 400);
       }
       const response = await this.fetch(`${base}${path}`, {

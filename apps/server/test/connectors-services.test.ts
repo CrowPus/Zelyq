@@ -224,6 +224,14 @@ before(async () => {
   await fs.mkdir(tmp, { recursive: true });
   await runMigrations(config.databaseUrl);
   server = await buildServer(config);
+  // Ops checks a Slack connection too, before it is saved (for its alerts).
+  server.opsChannels.http = async (url) =>
+    url.includes("/auth.test")
+      ? {
+          status: 200,
+          body: JSON.stringify({ ok: true, team: "Acme", team_id: "T1", user_id: "U1" }),
+        }
+      : { status: 404, body: "{}" };
   users.owner = await register("owner@example.com");
   users.editor = await register("editor@example.com");
   teamId = (await as(users.owner.cookie, "GET", "/api/teams")).json().teams[0].id;

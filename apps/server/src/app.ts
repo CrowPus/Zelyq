@@ -7,7 +7,7 @@ import cors from "@fastify/cors";
 import rateLimit from "@fastify/rate-limit";
 import fastifyStatic from "@fastify/static";
 import websocket from "@fastify/websocket";
-import type { Preview, ProductFeature } from "@zelyq/core";
+import type { OpsChannelKind, Preview, ProductFeature } from "@zelyq/core";
 import { isZelyqError, previewDomainSuffix, toError, type User, ZelyqError } from "@zelyq/core";
 import { resolveFromRepoRoot } from "@zelyq/core/node";
 import { createStore, type Store } from "@zelyq/db";
@@ -124,6 +124,7 @@ import { SupabaseConnectionService } from "./services/supabase-connections.js";
 import { SupportService } from "./services/support.js";
 import { TeamKeys } from "./services/team-keys.js";
 import { TeamStatusService } from "./services/team-status.js";
+import { tellPerson } from "./services/tell-person.js";
 import { ThumbnailStore } from "./services/thumbnails.js";
 import { UsageService } from "./services/usage.js";
 import { VaultService } from "./services/vault.js";
@@ -165,6 +166,12 @@ export interface ZelyqServer {
   /** The watch (Phase 2): exposed so tests can run its ticks. */
   watch: CheckService;
   opsChannels: ChannelService;
+  /** Team connections (Integrations): exposed so tests can stand in for the services. */
+  connectors: ConnectorService;
+  /** Moves tokens pasted in Ops → Alerts before into Integrations (run at start; exposed for tests). */
+  moveChannelTokens: () => Promise<void>;
+  /** The editor's chat: exposed so tests can reach what happens when a turn ends. */
+  chatGateway: ChatGateway;
   /** The agent's image capability channel. Exposed so tests can mint a grant
    *  the way the websocket gateway does. */
   imageBridge: ImageBridge;
@@ -418,7 +425,113 @@ export async function buildServer(config: ServerConfig): Promise<ZelyqServer> {
   pipelineTriggers.addGitHubHook = (teamId, repo, hook) =>
     github.addRepositoryHook(teamId, repo, hook);
   // Telegram, Slack and Discord: each person's own chats, and the team's shared place.
+  // Connected in Team settings → Integrations (the connectors keep the token); Ops keeps
+  // who linked which chat and what each place hears.
   const opsChannels = new ChannelService(store, secrets);
+  const channelKind = (service: string): OpsChannelKind | null =>
+    service === "telegram" || service === "slack" || service === "discord" ? service : null;
+  const channelSecret = (kind: OpsChannelKind, credential: { accessToken: string }) =>
+    kind === "discord" ? { webhook: credential.accessToken } : { token: credential.accessToken };
+  // A refused or expired connection says why (its own words), not just "not connected".
+  opsChannels.credentials = async (teamId, kind) => {
+    const credential = await connectors.credentialOf(teamId, kind);
+    return credential ? channelSecret(kind, credential) : null;
+  };
+  /** What the check before saving found, for the write after it (no second call to the service). */
+  const checked = new Map<string, Awaited<ReturnType<ChannelService["check"]>>>();
+  connectors.hooks.beforeSave = async (teamId, service, credential) => {
+    const kind = channelKind(service);
+    if (!kind) return;
+    const found = await opsChannels.check(teamId, kind, channelSecret(kind, credential), true);
+    // One Telegram bot reads its messages for one team: another team's is refused, whether
+    // Ops knows it yet or only Integrations does.
+    if (kind === "telegram") {
+      const others = (await connectors.accounts("telegram")).filter(
+        (one) => one.teamId !== teamId && one.account === `${found.name} (Telegram)`,
+      );
+      if (others.length > 0)
+        throw new Error(
+          `${found.name} is already connected to another team. Make a new bot with @BotFather for this team.`,
+        );
+    }
+    checked.set(`${teamId}/${kind}`, found);
+  };
+  connectors.hooks.changed = async (teamId, service, credential, actorId) => {
+    const kind = channelKind(service);
+    if (!kind) return;
+    try {
+      if (!credential) return await opsChannels.disconnect(teamId, kind);
+      const known = checked.get(`${teamId}/${kind}`);
+      checked.delete(`${teamId}/${kind}`);
+      await opsChannels.connect(
+        teamId,
+        kind,
+        channelSecret(kind, credential),
+        actorId,
+        new Date(),
+        false,
+        known,
+      );
+    } catch (error) {
+      app.log.error(error, `Ops could not take on the team's ${kind} connection`);
+    }
+  };
+  /** Tokens pasted in Ops → Alerts before: they become the team's connections, once. */
+  const moveChannelTokens = async () => {
+    const words: Record<OpsChannelKind, string> = {
+      telegram: "Telegram",
+      slack: "Slack",
+      discord: "Discord",
+    };
+    for (const { row, secret } of await opsChannels.withOwnSecret()) {
+      const kind = row.kind as OpsChannelKind;
+      // Whoever connected it; when they have gone, the team's owner.
+      const members = await store.teams.listMembers(row.teamId);
+      const by =
+        (row.createdBy && members.find((one) => one.userId === row.createdBy)?.userId) ??
+        members.find((one) => one.role === "owner")?.userId ??
+        members[0]?.userId;
+      if (!by) continue;
+      const accessToken = (kind === "discord" ? secret.webhook : secret.token) ?? "";
+      const moved = await connectors.adopt({
+        teamId: row.teamId,
+        service: kind,
+        credential: { accessToken, extra: { mode: "key" } },
+        account: `${kind === "slack" ? row.name.split(" · ")[0] : row.name.replace(/^Discord · /, "")} (${words[kind]})`,
+        createdBy: by,
+      });
+      if (!moved) {
+        // Integrations already had one: Ops follows it (a different bot unlinks the chats).
+        // When that cannot be checked, the chats linked through the old one are let go
+        // rather than sent to through another workspace's token.
+        try {
+          const kept = await connectors.credentialOf(row.teamId, kind);
+          if (!kept) throw new Error("no connection");
+          const secretNow = channelSecret(kind, kept);
+          await opsChannels.connect(row.teamId, kind, secretNow, by, new Date(), false);
+        } catch (error) {
+          app.log.error(error, `Ops' ${kind} could not follow the team's connection`);
+          await store.ops.channelLinks.removeForKind(row.teamId, kind);
+        }
+      }
+      await opsChannels.forgetSecret(row.id);
+    }
+    // Connected in Integrations while Ops did not hear it (before this, or a failed write):
+    // Ops takes it on now.
+    for (const kind of ["telegram", "slack", "discord"] as const) {
+      for (const { teamId } of await connectors.accounts(kind)) {
+        if (await store.ops.channels.find(teamId, kind)) continue;
+        const credential = await connectors.credentialOf(teamId, kind).catch(() => null);
+        if (!credential) continue;
+        const members = await store.teams.listMembers(teamId);
+        const by = members.find((one) => one.role === "owner")?.userId ?? members[0]?.userId;
+        if (!by) continue;
+        await opsChannels
+          .connect(teamId, kind, channelSecret(kind, credential), by, new Date(), false)
+          .catch((error) => app.log.error(error, `Ops could not take on the team's ${kind}`));
+      }
+    }
+  };
   const mail = new MailService(settings);
   // Many teams on one server: a team's own mail server may not be one of ours.
   if (config.accounts) mail.teamGuard = "strict";
@@ -1004,7 +1117,14 @@ export async function buildServer(config: ServerConfig): Promise<ZelyqServer> {
   registerDeployRoutes(app, { access, deploys });
   const opsBrain = new OpsBrain(ops, settings, agent, config.serverInternalUrl);
   const opsVoice = new OpsVoice(ops, opsBrain, settings);
-  registerOpsRoutes(app, { access, ops, brain: opsBrain, watch, channels: opsChannels });
+  registerOpsRoutes(app, {
+    access,
+    ops,
+    brain: opsBrain,
+    watch,
+    channels: opsChannels,
+    tell: { store, channels: opsChannels, mail },
+  });
   // Zelyq's own plugins, signed: installed only if the signature verifies.
   const pluginRegistry = new PluginRegistryClient(store, settings, access, pipelinePlugins, {
     trustedKeys: process.env.ZELYQ_PLUGIN_REGISTRY_KEYS
@@ -1047,6 +1167,7 @@ export async function buildServer(config: ServerConfig): Promise<ZelyqServer> {
     store,
     variables,
     previewGrants: projectBackend,
+    tell: { store, channels: opsChannels, mail },
   });
   registerConnectorRoutes(app, { connectors, access });
   // With the others, after the error handler — registered before it, these
@@ -1102,6 +1223,9 @@ export async function buildServer(config: ServerConfig): Promise<ZelyqServer> {
     await usage.loadRunsAtOnce();
     await pipelineEngine.start();
     pipelineTriggers.start();
+    await moveChannelTokens().catch((error) =>
+      app.log.error(error, "could not move Ops' chat tokens into Integrations"),
+    );
     if (config.runtime.kind !== "remote") previewIdle.start();
     // The watch: checks on a timer for every team with Ops (no model, whatever the spending cap).
     // Not under the test runner: tests run its ticks themselves, at the times they choose.
@@ -1144,6 +1268,27 @@ export async function buildServer(config: ServerConfig): Promise<ZelyqServer> {
     { extract: figmaExtract, enabled: config.figmaEnabled && Boolean(config.figmaOAuth) },
   );
   gateway.limits = usage;
+  // "Notify me when done": the person who sent it hears how the turn ended.
+  gateway.notifyDone = async ({ userId, projectId, outcome, reply }) => {
+    const project = await store.projects.findById(projectId);
+    if (!project) return;
+    const title = {
+      done: `${project.name}: the agent is done`,
+      stopped: `${project.name}: the agent was stopped`,
+      failed: `${project.name}: the agent ran into a problem`,
+    }[outcome];
+    const said = reply.replace(/\s+/g, " ").trim();
+    const told = await tellPerson({ store, channels: opsChannels, mail }, project.teamId, userId, {
+      title,
+      message: said ? (said.length > 600 ? `${said.slice(0, 600)}…` : said) : title,
+      link: config.publicUrl
+        ? `${config.publicUrl.replace(/\/$/, "")}/projects/${project.id}`
+        : null,
+      where: "any",
+      from: "the build agent, in Zelyq",
+    });
+    if (!told.ok) app.log.info(`"the agent is done" was not sent: ${told.summary}`);
+  };
   previewInUse = (projectId) => gateway.inUse(projectId);
   // A visit to a preview stopped for being unused: started as its person
   // would start it, within the team's plan, its status and any maintenance.
@@ -1397,6 +1542,9 @@ export async function buildServer(config: ServerConfig): Promise<ZelyqServer> {
     opsVoice,
     watch,
     opsChannels,
+    connectors,
+    moveChannelTokens,
+    chatGateway: gateway,
     store,
     runtime,
     usage,

@@ -77,6 +77,8 @@ type TurnOverride = {
   architectMode?: boolean;
   /** Auto Mode toggle. Only with architectMode. */
   autoMode?: boolean;
+  /** Tell the person when the turn ends. */
+  notifyWhenDone?: boolean;
 };
 
 /** What one connection is allowed to do, decided once at handshake time. */
@@ -106,6 +108,16 @@ const PROVIDER_WORDS: Record<string, string> = {
 };
 
 export class ChatGateway {
+  /**
+   * Tells the person a turn they asked to hear about has ended (set by the app). Never
+   * fails the turn.
+   */
+  notifyDone?: (input: {
+    userId: string;
+    projectId: string;
+    outcome: "done" | "stopped" | "failed";
+    reply: string;
+  }) => Promise<void>;
   /** What the team's plan allows (set by the app); none: no limits. */
   limits?: Pick<UsageService, "check" | "touch">;
   /** Product activity: messages to the agent, and how its work ended. */
@@ -255,6 +267,7 @@ export class ChatGateway {
       engineerMode: message.engineerMode,
       architectMode: message.architectMode,
       autoMode: message.autoMode,
+      notifyWhenDone: message.notifyWhenDone,
     });
   }
 
@@ -953,6 +966,19 @@ export class ChatGateway {
         }
       } catch (error) {
         this.log.error(error, "could not commit the turn's changes");
+      }
+      if (override.notifyWhenDone && this.notifyDone) {
+        const outcome = room.turn?.signal.aborted
+          ? "stopped"
+          : turnOk && turnEnded
+            ? "done"
+            : "failed";
+        void this.notifyDone({
+          userId,
+          projectId: room.projectId,
+          outcome,
+          reply: assistant.content,
+        }).catch((error) => this.log.error(error, "could not tell the person the turn ended"));
       }
       room.turn = null;
     }

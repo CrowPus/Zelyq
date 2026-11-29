@@ -19,6 +19,7 @@ export const CONNECTION_TOOL_NAMES = [
   "git_connect_repository",
   "figma_design",
   "use_service",
+  "message_me",
 ] as const;
 
 class BridgeError extends Error {}
@@ -65,6 +66,8 @@ interface Overview {
     } | null;
   };
   figma: { available: boolean; connected: boolean };
+  /** Where message_me reaches the person: their linked chats, and email. */
+  notify?: { chats: string[]; email: boolean } | null;
   services?: {
     id: string;
     name: string;
@@ -108,6 +111,18 @@ export function describeConnections(overview: Overview): string {
         ? "Figma: connected for this person — figma_design reads a frame they link."
         : "Figma: not connected for this person.",
   );
+  const notify = overview.notify;
+  if (notify) {
+    const places = [
+      ...notify.chats.map((kind) => (kind === "telegram" ? "Telegram" : "Slack")),
+      ...(notify.email ? ["email"] : []),
+    ];
+    lines.push(
+      places.length > 0
+        ? `Messages to this person: message_me reaches them on ${places.join(", ")}.`
+        : "Messages to this person: nowhere yet (no linked Telegram or Slack, and no email set up). They link a chat in Ops → Alerts.",
+    );
+  }
   for (const service of overview.services ?? []) {
     lines.push(
       "",
@@ -359,6 +374,33 @@ export const useServiceTool = defineTool({
   },
 });
 
+export const messageMeTool = defineTool({
+  name: "message_me",
+  description:
+    'Send the person you are working for a message, when they asked for one ("message me on Telegram when ' +
+    'it\'s live", "email me the link"): to their own linked Telegram or Slack chat, or to their email. Never to ' +
+    "anyone else; a team channel is use_service (Slack post_message, Discord post_message). Write it yourself, " +
+    "plainly, with what they asked to know. connected_services says where they can be reached.",
+  schema: z.object({
+    message: z.string().min(1).max(4000).describe("What the message says"),
+    where: z
+      .enum(["telegram", "slack", "email", "any"])
+      .optional()
+      .describe('"any" (default): each chat they linked, else email'),
+  }),
+  async run(context, input): Promise<ToolResult> {
+    try {
+      const answer = await call<{ ok: boolean; summary: string }>(context, "message-me", {
+        message: input.message,
+        where: input.where ?? "any",
+      });
+      return { output: answer.summary, ...(answer.ok ? {} : { isError: true }) };
+    } catch (error) {
+      return failure(error);
+    }
+  },
+});
+
 export const CONNECTION_TOOLS = [
   connectedServicesTool,
   githubReadTool,
@@ -368,4 +410,5 @@ export const CONNECTION_TOOLS = [
   gitConnectRepositoryTool,
   figmaDesignTool,
   useServiceTool,
+  messageMeTool,
 ];

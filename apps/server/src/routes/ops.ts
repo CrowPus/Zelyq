@@ -6,6 +6,7 @@ import type { OpsBrain } from "../services/ops/brain.js";
 import { ChannelError, type ChannelService } from "../services/ops/channels.js";
 import type { OpsService } from "../services/ops/service.js";
 import type { CheckService } from "../services/ops/watch/checks.js";
+import { placesFor, type TellDeps } from "../services/tell-person.js";
 
 type Team = { Params: { teamId: string } };
 type Job = { Params: { teamId: string; jobId: string } };
@@ -24,6 +25,8 @@ export function registerOpsRoutes(
     brain: OpsBrain;
     watch: CheckService;
     channels: ChannelService;
+    /** How a person is told something (their linked chat, or email). */
+    tell?: TellDeps;
   },
 ): void {
   const { access, ops, brain, watch, channels } = deps;
@@ -105,19 +108,22 @@ export function registerOpsRoutes(
     const user = await person(request, request.params.teamId, "viewer");
     return channelsView(request.params.teamId, user);
   });
-  app.put<Kind>("/api/teams/:teamId/ops/channels/:kind", async (request) => {
+  /** Where this person can be told something: the chat box's "Notify me when done" reads it. */
+  app.get<Team>("/api/teams/:teamId/notify/places", async (request) => {
+    const user = await person(request, request.params.teamId, "viewer");
+    if (!deps.tell) return { chats: [], email: false };
+    return placesFor(deps.tell, request.params.teamId, user.id);
+  });
+
+  // Telegram, Slack and Discord are connected (and disconnected) in Team settings →
+  // Integrations; here an admin picks Slack's team channel.
+  app.put<Team>("/api/teams/:teamId/ops/channels/slack/team-chat", async (request) => {
     const user = await person(request, request.params.teamId, "admin");
-    const input = z
-      .object({
-        token: z.string().max(300).optional(),
-        webhook: z.string().max(500).optional(),
-        teamChat: z.string().max(100).nullable().optional(),
-      })
+    const { teamChat } = z
+      .object({ teamChat: z.string().trim().max(100).nullable() })
       .strict()
       .parse(request.body);
-    await plainly(
-      channels.connect(request.params.teamId, kindOf(request.params.kind), input, user.id),
-    );
+    await plainly(channels.setTeamChat(request.params.teamId, teamChat));
     return channelsView(request.params.teamId, user);
   });
   /** What the team's shared channel hears: urgent alerts, warnings, or neither. */
@@ -130,11 +136,6 @@ export function registerOpsRoutes(
     await plainly(
       channels.setTeamAudiences(request.params.teamId, kindOf(request.params.kind), audiences),
     );
-    return channelsView(request.params.teamId, user);
-  });
-  app.delete<Kind>("/api/teams/:teamId/ops/channels/:kind", async (request) => {
-    const user = await person(request, request.params.teamId, "admin");
-    await channels.disconnect(request.params.teamId, kindOf(request.params.kind));
     return channelsView(request.params.teamId, user);
   });
   app.post<Kind>("/api/teams/:teamId/ops/channels/:kind/test", async (request) => {

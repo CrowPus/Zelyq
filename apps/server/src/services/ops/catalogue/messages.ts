@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { tellPerson } from "../../tell-person.js";
 import type { OpsAction } from "../actions.js";
 
 const WHERE = ["telegram", "slack", "email", "any"] as const;
@@ -40,56 +41,12 @@ const messageMe: OpsAction<z.infer<typeof tellInput>> = {
       };
     const subject =
       inputs.subject || (inputs.message.split("\n")[0] ?? "").slice(0, 80) || "A message from Ops";
-
-    const byEmail = async () => {
-      if (!(await ctx.services.mail.configured(ctx.teamId)))
-        throw new Error(
-          "Email is not set up yet: a team admin fills in Team settings → Email (or, for the whole server, a Zelyq admin in Settings → Email) and sends a test there.",
-        );
-      const user = await ctx.services.store.users.findById(askedBy);
-      if (!user?.email) throw new Error("Your account has no email address.");
-      const result = await ctx.services.mail.send(
-        {
-          to: [user.email],
-          subject: `Ops: ${subject}`,
-          text: `${inputs.message}\n\n— Ops, your DevOps engineer in Zelyq`,
-        },
-        ctx.teamId,
-      );
-      if (result.sent === 0) throw new Error("The mail server did not take it; try again later.");
-    };
-    const byChat = (where: "telegram" | "slack" | "any") =>
-      ctx.services.channels.tellPerson(
-        ctx.teamId,
-        askedBy,
-        { title: "From Ops", lines: [inputs.message], link: null },
-        where,
-      );
-
-    try {
-      if (inputs.where === "email") {
-        await byEmail();
-        return { ok: true, summary: "Sent to your email." };
-      }
-      if (inputs.where !== "any") {
-        const went = await byChat(inputs.where);
-        return {
-          ok: true,
-          summary: `Sent to your ${went.map((kind) => NAME[kind]).join(" and ")}.`,
-        };
-      }
-      // Any: each linked chat; email when none is linked.
-      const went = await byChat("any").catch(() => [] as string[]);
-      if (went.length > 0)
-        return {
-          ok: true,
-          summary: `Sent to your ${went.map((kind) => NAME[kind]).join(" and ")}.`,
-        };
-      await byEmail();
-      return { ok: true, summary: "Sent to your email (no chat is linked)." };
-    } catch (error) {
-      return { ok: false, summary: (error as Error).message };
-    }
+    return tellPerson(ctx.services, ctx.teamId, askedBy, {
+      title: `Ops: ${subject}`,
+      message: inputs.message,
+      where: inputs.where,
+      from: "Ops, your DevOps engineer in Zelyq",
+    });
   },
 };
 

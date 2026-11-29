@@ -170,6 +170,8 @@ export function useChatSocket(projectId: string, onFilesChanged?: (paths: string
         architectMode?: boolean;
         /** Auto Mode toggle. Only with architectMode. */
         autoMode?: boolean;
+        /** Tell me (linked chat, or email) when the turn ends. */
+        notifyWhenDone?: boolean;
       },
     ) => {
       const socket = socketRef.current;
@@ -191,6 +193,7 @@ export function useChatSocket(projectId: string, onFilesChanged?: (paths: string
           ...(override?.engineerMode ? { engineerMode: true } : {}),
           ...(override?.architectMode ? { architectMode: true } : {}),
           ...(override?.autoMode ? { autoMode: true } : {}),
+          ...(override?.notifyWhenDone ? { notifyWhenDone: true } : {}),
         }),
       );
       setState((previous) => ({

@@ -105,7 +105,16 @@ export const slack: ConnectorDefinition = {
   oauth: {
     authorizeUrl: "https://slack.com/oauth/v2/authorize",
     tokenUrl: "https://slack.com/api/oauth.v2.access",
-    scopes: ["chat:write", "chat:write.public", "channels:read", "groups:read"],
+    // chat:write + im:write + users:read(.email): Ops' alerts reach each person's direct messages.
+    scopes: [
+      "chat:write",
+      "chat:write.public",
+      "channels:read",
+      "groups:read",
+      "im:write",
+      "users:read",
+      "users:read.email",
+    ],
     scopeSeparator: ",",
     manageUrl: "https://slack.com/apps/manage",
     revoke: async (token, _client, fetch) => {

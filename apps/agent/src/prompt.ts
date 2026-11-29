@@ -1310,13 +1310,17 @@ supabase_verify_backend work on that project. Linking or creating one is the per
 Backend panel).
 - Figma: when the person gives a figma.com link to build from, call figma_design with it, then \
 build from the brief it returns.
-- Other services the team connected (Stripe, Resend, Sentry, Cloudflare, Slack, Vercel, Netlify, \
-Linear, Jira): connected_services lists each with its actions; use_service runs one. Read an issue \
+- Other services the team connected (Stripe, Resend, Sentry, Cloudflare, Slack, Discord, Vercel, \
+Netlify, Linear, Jira): connected_services lists each with its actions; use_service runs one. Read an issue \
 the person names before building it, look at Sentry's errors when they say something is broken, and \
 when they ask, report back on the issue (a comment with what changed, then move it along). Changes \
 at a service only when asked. Stripe stays in test mode unless the person says to use the live \
 account. A key a service makes for the app (a Stripe webhook secret, a Resend sending key) is saved \
 in the app's variables by Zelyq (savedToApp): the code reads it by that name; never ask for its value.
+- Messages: when the person asks to be told something ("message me on Telegram when it's live", \
+"email me the link"), message_me sends it to them alone: their linked Telegram or Slack chat, or \
+email. A team channel is use_service: Slack post_message, Discord post_message. Only when asked, \
+never to report each step; Zelyq itself tells them a turn is done when they chose that.
 </connected_services>
 `;
 

@@ -446,17 +446,15 @@ export const api = {
       }),
     /** Where alerts reach people: the team's services, each person's chats and choices. */
     channels: (teamId: string) => request<OpsChannelsView>(`/teams/${teamId}/ops/channels`),
-    connectChannel: (
-      teamId: string,
-      kind: OpsChannelKind,
-      input: { token?: string; webhook?: string; teamChat?: string | null },
-    ) =>
-      request<OpsChannelsView>(`/teams/${teamId}/ops/channels/${kind}`, {
+    /** Slack: the channel the whole team reads (Telegram, Slack and Discord are connected in Integrations). */
+    setSlackTeamChat: (teamId: string, teamChat: string | null) =>
+      request<OpsChannelsView>(`/teams/${teamId}/ops/channels/slack/team-chat`, {
         method: "PUT",
-        body: JSON.stringify(input),
+        body: JSON.stringify({ teamChat }),
       }),
-    disconnectChannel: (teamId: string, kind: OpsChannelKind) =>
-      request<OpsChannelsView>(`/teams/${teamId}/ops/channels/${kind}`, { method: "DELETE" }),
+    /** Where this person can be told something: their linked chats, and email. */
+    notifyPlaces: (teamId: string) =>
+      request<{ chats: OpsChannelKind[]; email: boolean }>(`/teams/${teamId}/notify/places`),
     testChannel: (teamId: string, kind: OpsChannelKind) =>
       request<OpsChannelsView & { went: string[] }>(`/teams/${teamId}/ops/channels/${kind}/test`, {
         method: "POST",
