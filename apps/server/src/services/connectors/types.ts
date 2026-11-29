@@ -26,9 +26,12 @@ export interface OAuthSpec {
   scopeSeparator?: string;
   /**
    * How the client authenticates at the token endpoint. Default "body";
-   * "bearer": the client secret as a Bearer token, nothing else (Stripe Apps).
+   * "secret-basic": the client secret alone as the Basic username, empty password
+   * (Stripe Apps: the developer's secret key).
    */
-  clientAuth?: "body" | "basic" | "bearer";
+  clientAuth?: "body" | "basic" | "secret-basic";
+  /** How long an access token lasts when the token answer does not say (Stripe: an hour). */
+  defaultExpiresInSeconds?: number;
   /** Send the token request as JSON instead of a form. */
   jsonBody?: boolean;
   pkce?: boolean;

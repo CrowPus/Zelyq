@@ -372,7 +372,7 @@ export class ConnectorService {
         };
     if (!credential.accessToken) throw ZelyqError.badRequest(`${definition.name} gave no token.`);
     const expiresAt =
-      this.expiry(answer.expires_in) ??
+      this.expiry(answer.expires_in ?? oauth.defaultExpiresInSeconds) ??
       (typeof answer.expiresAt === "string" ? answer.expiresAt : null);
     if (oauth.stateless) {
       const account = await this.identifyOrRefuse(definition, credential);
@@ -738,7 +738,7 @@ export class ConnectorService {
       await this.store.providerConnections.updateConnectionCredential(row.id, {
         encryptedBlob: this.seal({ credential, account: sealed.account }),
         expiresAt:
-          this.expiry(answer.expires_in) ??
+          this.expiry(answer.expires_in ?? oauth.defaultExpiresInSeconds) ??
           (typeof answer.expiresAt === "string" ? answer.expiresAt : null),
       });
       return credential;
@@ -755,9 +755,11 @@ export class ConnectorService {
   ): Promise<Record<string, unknown>> {
     const oauth = definition.oauth;
     const basic = oauth?.clientAuth === "basic";
-    const bearer = oauth?.clientAuth === "bearer";
+    const secretOnly = oauth?.clientAuth === "secret-basic";
     const body =
-      basic || bearer ? params : { ...params, client_id: client.id, client_secret: client.secret };
+      basic || secretOnly
+        ? params
+        : { ...params, client_id: client.id, client_secret: client.secret };
     const response = await this.fetch(url, {
       method: "POST",
       headers: {
@@ -767,8 +769,8 @@ export class ConnectorService {
           ? {
               authorization: `Basic ${Buffer.from(`${client.id}:${client.secret}`).toString("base64")}`,
             }
-          : bearer
-            ? { authorization: `Bearer ${client.secret}` }
+          : secretOnly
+            ? { authorization: `Basic ${Buffer.from(`${client.secret}:`).toString("base64")}` }
             : {}),
       },
       body: oauth?.jsonBody ? JSON.stringify(body) : new URLSearchParams(body).toString(),

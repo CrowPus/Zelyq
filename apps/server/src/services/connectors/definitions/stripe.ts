@@ -10,8 +10,8 @@ import {
  * Stripe: products, prices and payment links for the app, its webhooks, and
  * how payments are going. The Connect button installs Zelyq's Stripe App
  * (marketplace.stripe.com/oauth/v2/authorize); the code is exchanged at
- * api.stripe.com/v1/oauth/token with the app's own secret key as a Bearer
- * token, and access tokens are refreshed. A pasted key is a restricted key
+ * api.stripe.com/v1/oauth/token with the app owner's secret key as the Basic username
+ * (no password), and access tokens are refreshed. A pasted key is a restricted key
  * (rk_…) or a secret key. Stripe takes forms, not JSON.
  *
  * Test mode is the default way of working: anything that changes a live
@@ -234,7 +234,10 @@ export const stripe: ConnectorDefinition = {
     tokenUrl: "https://api.stripe.com/v1/oauth/token",
     // Permissions come from the Stripe App's manifest, not the request.
     scopes: [],
-    clientAuth: "bearer",
+    // The developer's secret key as the Basic username (curl -u sk_…:), per Stripe's OAuth guide.
+    clientAuth: "secret-basic",
+    // Stripe's answer carries no expires_in: access tokens last an hour.
+    defaultExpiresInSeconds: 3600,
     manageUrl: "https://dashboard.stripe.com/settings/apps",
     async fromToken(answer) {
       return {
