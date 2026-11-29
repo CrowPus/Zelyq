@@ -170,7 +170,7 @@ const actions: ConnectorAction[] = [
   action({
     name: "create_webhook",
     description:
-      "Have Stripe send events to the app (an https address). Its signing secret is saved as STRIPE_WEBHOOK_SECRET in this app's variables, never shown.",
+      "Have Stripe send events to the app (an https address). Its signing secret is saved as STRIPE_WEBHOOK_SECRET in this app's variables, never shown. Works only on a pasted-key connection: Stripe doesn't let a connected app make webhooks.",
     input: z.object({
       url: z.string().url().startsWith("https://"),
       events: z
@@ -184,6 +184,12 @@ const actions: ConnectorAction[] = [
     ops: false,
     words: (i) => `Have Stripe send ${i.events.join(", ")} to ${i.url}`,
     async run(api, input) {
+      if (api.credential.extra?.mode === "oauth") {
+        // Stripe Apps may not hold webhook_write, so a Connect-button connection can't do this.
+        throw new Error(
+          "Stripe doesn't let a connected app create webhooks. Ask the person to add it in Stripe (Developers → Webhooks → Add endpoint) with this address and these events, then paste its signing secret as STRIPE_WEBHOOK_SECRET in the app's variables. A pasted restricted key with Webhook Endpoints: Write can do it instead.",
+        );
+      }
       guardLive(api, input.confirm_live);
       const hook = (await api.post("/v1/webhook_endpoints", {
         url: input.url,
