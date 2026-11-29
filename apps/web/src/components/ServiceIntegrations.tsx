@@ -13,7 +13,7 @@ import { Badge, Button, Input, PasswordInput, Spinner } from "./ui";
  * the service in Ops → Access. Tokens never reach the browser.
  */
 /** The cards' words, here so they are translated; the server's English is the fallback. */
-const WORDS: Record<string, { blurb: string; key: string }> = {
+export const WORDS: Record<string, { blurb: string; key: string }> = {
   gitlab: {
     blurb: t(
       "A git host like GitHub: Zelyq pushes and opens merge requests; the agents read CI pipelines and issues.",
@@ -113,6 +113,26 @@ const FIELDS: Record<string, string> = {
   team: t("Team id (team_…), for a team’s projects"),
 };
 
+/** Back from a service's Connect page: said once, at the top. */
+export function ServiceReturnNotice() {
+  const result = new URLSearchParams(window.location.search);
+  const back = result.get("service");
+  const outcome = result.get("result");
+  if (!back || !outcome || outcome === "confirm") return null;
+  return (
+    <p
+      className={`mt-4 rounded-md border px-2.5 py-2 text-xs ${outcome === "connected" ? "border-border-default bg-surface-subtle text-fg-secondary" : "border-danger/40 text-danger"}`}
+      role="status"
+    >
+      {outcome === "connected"
+        ? t("Connected. The agents can use it now.")
+        : outcome === "expired"
+          ? t("That connection took too long or was started elsewhere. Press Connect again.")
+          : t("The service did not connect. Press Connect again, or paste a key.")}
+    </p>
+  );
+}
+
 export function ServiceIntegrations({ teamId, canManage }: { teamId: string; canManage: boolean }) {
   const services = useQuery({
     queryKey: ["team-services", teamId],
@@ -144,14 +164,17 @@ export function ServiceIntegrations({ teamId, canManage }: { teamId: string; can
   );
 }
 
-function ServiceRow({
+export function ServiceRow({
   teamId,
   card,
   canManage,
+  bare = false,
 }: {
   teamId: string;
   card: ServiceCard;
   canManage: boolean;
+  /** Only the controls (inside the integration's detail panel, which names it). */
+  bare?: boolean;
 }) {
   const qc = useQueryClient();
   const [error, setError] = useState<string | null>(null);
@@ -190,12 +213,16 @@ function ServiceRow({
   const busy = connect.isPending || save.isPending || disconnect.isPending;
 
   return (
-    <section className="mt-7" aria-label={card.name}>
-      <h3 className="flex items-center gap-1.5 text-sm font-medium text-fg">
-        <Plug size={14} strokeWidth={1.75} className="text-fg-muted" aria-hidden />
-        {card.name}
-      </h3>
-      <p className="mt-0.5 text-xs text-fg-secondary">{WORDS[card.id]?.blurb ?? card.blurb}</p>
+    <section className={bare ? "" : "mt-7"} aria-label={card.name}>
+      {!bare && (
+        <>
+          <h3 className="flex items-center gap-1.5 text-sm font-medium text-fg">
+            <Plug size={14} strokeWidth={1.75} className="text-fg-muted" aria-hidden />
+            {card.name}
+          </h3>
+          <p className="mt-0.5 text-xs text-fg-secondary">{WORDS[card.id]?.blurb ?? card.blurb}</p>
+        </>
+      )}
 
       {card.waitingToConfirm && canManage ? (
         <div className="mt-3 grid gap-2 rounded-md border border-border-default bg-surface-subtle p-2.5">

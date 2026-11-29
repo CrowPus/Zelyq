@@ -16,6 +16,12 @@ export function registerConnectorRoutes(
   const { access, connectors } = deps;
   const service = z.string().regex(/^[a-z][a-z0-9-]{1,30}$/);
 
+  /** Server admin → Integrations: every service and whether its Connect button is set up here. */
+  app.get("/api/admin/connectors", async (request) => {
+    access.requireInstanceAdmin(request);
+    return { connectors: connectors.setup() };
+  });
+
   app.get<{ Params: { teamId: string } }>("/api/teams/:teamId/services", async (request) => {
     const user = access.requireUser(request);
     await access.requireTeamRole(user, request.params.teamId, "viewer");

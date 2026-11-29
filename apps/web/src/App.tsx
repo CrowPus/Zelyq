@@ -14,6 +14,7 @@ import { AppShell, isTyping } from "./components/AppShell";
 import { AppSkeleton } from "./components/AppSkeleton";
 import { paletteOpen, setPaletteOpen, usePaletteOpen } from "./components/command-palette-store";
 import { useHelpState } from "./components/help/help-store";
+import { OpsChatButton } from "./components/OpsChatButton";
 import {
   buttonClass,
   ConfirmHost,
@@ -178,6 +179,8 @@ function Gate() {
         </Route>
         <Route path="*" element={<NotFound />} />
       </Routes>
+      {/* Ops from every page; mounted once, so page changes keep its conversation and voice. */}
+      <OpsChatButton />
     </Suspense>
   );
 }

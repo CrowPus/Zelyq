@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { Star, X } from "lucide-react";
+import { MessageSquareHeart, Star, X } from "lucide-react";
 import { useEffect, useState } from "react";
 import { api } from "../lib/api";
 import { t } from "../lib/i18n";
@@ -72,6 +72,29 @@ export function StarButton() {
           <span className="sr-only"> {t("stars")}</span>
         </span>
       )}
+    </a>
+  );
+}
+
+/** Where people tell us how Zelyq went for them (GitHub Discussions #144, "Have you tested Zelyq?"). */
+const FEEDBACK_THREAD = "discussions/144";
+
+/** The top bar's Feedback button, beside Star: opens the feedback thread on GitHub. */
+export function FeedbackButton() {
+  const community = useCommunity();
+  if (!community.data?.showStar) return null;
+  const href = `${community.data.url.replace(/\/$/, "")}/${FEEDBACK_THREAD}`;
+  return (
+    <a
+      href={href}
+      target="_blank"
+      rel="noreferrer"
+      title={t("Tell us how Zelyq is going for you")}
+      className="hidden h-8 shrink-0 items-center gap-1.5 rounded-md border border-border-default bg-surface px-2.5 text-xs font-medium text-fg-secondary shadow-sm transition-colors hover:border-border-strong hover:text-fg md:flex"
+    >
+      <MessageSquareHeart size={13} strokeWidth={2} aria-hidden />
+      {t("Feedback")}
+      <span className="sr-only"> {t("on GitHub Discussions")}</span>
     </a>
   );
 }
