@@ -28,12 +28,19 @@ shaped value to check it refuses to put a raw secret into an app's settings.
 apps/server/test/events-out.test.ts signs events with a made-up secret
 ("test-secret-that-is-long-enough-1234") to check a receiver can verify them.
 
+The connector tests (apps/server/test/connectors*.test.ts) paste made-up
+keys shaped like a GitLab or Linear key ("glpat-abcdefghijklmnopqrst",
+"lin_api_goodkey123", "lin_api_badkey456") into stand-ins for those services, to check a key is
+checked before it is kept and never comes back out.
+
 Only those exact made-up values are allowed (the regexes below), not the
 files, so a real key added there is still caught.
 """
 regexes = [
   '''^sk_live_(0123456789abcdefghijk?|9876543210abcdefghijk|a{21}[1-4])$''',
   '''^test-secret-that-is-long-enough-1234$''',
+  '''^glpat-abcdefghijklmnopqrst$''',
+  '''^lin_api_(goodkey123|badkey456)$''',
 ]
 paths = [
   '''^apps/agent/evals/cases\.ts$''',
