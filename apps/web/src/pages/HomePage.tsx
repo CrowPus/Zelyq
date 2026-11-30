@@ -192,7 +192,7 @@ export function HomePage() {
 
         {/* Where you left off: apps, pipelines, and what needs you. */}
         <div className="mt-6 grid grid-cols-1 gap-6 lg:grid-cols-3">
-          <Column title={t("Apps")} to={p.apps} more={t("All apps")} loading={projects.isLoading}>
+          <Column title={t("Apps")} to={p.apps} loading={projects.isLoading}>
             {apps.length === 0 ? (
               <EmptyState
                 compact
@@ -427,7 +427,7 @@ function Column({
             ))}
           </div>
         ) : (
-          <ul className="divide-y divide-border-default">{children}</ul>
+          <div className="divide-y divide-border-default">{children}</div>
         )}
       </div>
     </section>
@@ -436,14 +436,12 @@ function Column({
 
 function Row({ to, children }: { to: string; children: ReactNode }) {
   return (
-    <li>
-      <Link
-        to={to}
-        className="flex items-center gap-3 px-4 py-2.5 transition-colors hover:bg-surface-hover"
-      >
-        {children}
-      </Link>
-    </li>
+    <Link
+      to={to}
+      className="flex items-center gap-3 px-4 py-2.5 transition-colors hover:bg-surface-hover"
+    >
+      {children}
+    </Link>
   );
 }
 
@@ -474,7 +472,7 @@ function Attention({
   to: string;
 }) {
   return (
-    <li>
+    <div>
       <Link
         to={to}
         className="flex items-start gap-3 px-4 py-3 transition-colors hover:bg-surface-hover"
@@ -485,7 +483,7 @@ function Attention({
           {detail && <span className="mt-0.5 block truncate text-xs text-fg-muted">{detail}</span>}
         </span>
       </Link>
-    </li>
+    </div>
   );
 }
 
