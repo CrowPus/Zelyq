@@ -51,6 +51,10 @@ const finishInput = z
 export class OpsBrain {
   private readonly tokens = new Map<string, { teamId: string; jobId: string; expires: number }>();
   private readonly working = new Set<string>();
+  /** The running agent turn of each job, so a message sent meanwhile reaches it. */
+  private readonly turnIds = new Map<string, string>();
+  /** Jobs that heard a message while working that no running turn took in: answered next. */
+  private readonly heard = new Set<string>();
   private readonly activity = new Map<string, string[]>();
   private readonly reviewed = new Set<string>();
   /** Jobs live conversations are working in, and how many (two tabs can talk at once). */
@@ -74,6 +78,13 @@ export class OpsBrain {
     let jobId = input.jobId ?? null;
     // A message in a conversation stays in it, even one that had ended.
     if (jobId) await this.ops.addPersonMessage(user, teamId, jobId, input.text);
+    // Ops is working on it right now: the running turn takes this in before its next step
+    // (like talking to a colleague mid-task). If that turn is just ending, the next answers it.
+    const running = jobId ? this.turnIds.get(jobId) : undefined;
+    const taken = running
+      ? await this.agent.steerOps(running, input.text).catch(() => false)
+      : false;
+    if (jobId && !taken && this.working.has(jobId)) this.heard.add(jobId);
     if (!jobId) {
       const job = await this.ops.startJob(user, teamId, { request: input.text });
       jobId = job.id;
@@ -90,11 +101,15 @@ export class OpsBrain {
     this.activity.set(jobId, []);
     try {
       for (let turn = 0; turn < FOLLOW_UPS; turn += 1) {
-        await this.turn(jobId);
+        const unread = await this.turn(jobId);
+        const heard = this.heard.delete(jobId);
+        const unanswered = unread || heard;
         const view = await this.ops.engineerView(jobId);
         const last = view.messages.at(-1);
-        if (!last || last.role !== "person" || ["done", "failed", "stopped"].includes(view.stage))
-          break;
+        // Said while it worked and not taken in: answered even when the job just finished.
+        if (unanswered) continue;
+        if (["done", "failed", "stopped"].includes(view.stage)) break;
+        if (!last || last.role !== "person") break;
       }
       const ended = await this.ops.engineerView(jobId);
       if (worthReviewing(ended) && !this.reviewed.has(jobId)) {
@@ -103,6 +118,8 @@ export class OpsBrain {
       }
     } finally {
       this.working.delete(jobId);
+      // Heard during the review after the job: answered now, by a run of its own.
+      if (this.heard.delete(jobId)) void this.run(jobId).catch(() => undefined);
     }
   }
 
@@ -141,7 +158,8 @@ export class OpsBrain {
     if (output) await this.ops.applyReview(jobId, output);
   }
 
-  private async turn(jobId: string): Promise<void> {
+  /** One turn; true when the person said something it could not take in (answer it next). */
+  private async turn(jobId: string): Promise<boolean> {
     const view = await this.ops.engineerView(jobId);
     const teamId = (await this.ops.teamOf(jobId)) as string;
     // Ops works for this team: its own settings and keys.
@@ -149,7 +167,7 @@ export class OpsBrain {
     const engineer = await this.ops.engineers.find(teamId);
     if (!engineer || engineer.paused) {
       await this.ops.systemNote(jobId, "Ops is paused. A person resumes it on the Ops page.");
-      return;
+      return false;
     }
     if (engineer.monthlyTokenCap !== null) {
       const used = await this.ops.engineers.tokensThisMonth(teamId);
@@ -158,29 +176,39 @@ export class OpsBrain {
           jobId,
           `Ops has used this month's limit (${used.toLocaleString("en")} of ${engineer.monthlyTokenCap.toLocaleString("en")} tokens). An admin can raise it on the Ops page; checks and alerts keep working.`,
         );
-        return;
+        return false;
       }
     }
     const conversation = view.messages.filter((message) => message.role !== "system");
     const lastPerson = [...conversation].reverse().find((message) => message.role === "person");
-    if (!lastPerson) return;
-    const history = conversation.slice(0, conversation.lastIndexOf(lastPerson)).map((message) => ({
+    if (!lastPerson) return false;
+    // Said while Ops was working and its reply already came after: the whole conversation is the
+    // history (its own reply included), and that message is asked again.
+    const answeredAfter = conversation.at(-1) !== lastPerson;
+    const cut = answeredAfter ? conversation.length : conversation.lastIndexOf(lastPerson);
+    const history = conversation.slice(0, cut).map((message) => ({
       role: message.role === "person" ? ("user" as const) : ("assistant" as const),
       content: message.text,
     }));
+    const asked = answeredAfter
+      ? `(Sent while you were working; answer it now if your last reply did not.) ${lastPerson.text}`
+      : lastPerson.text;
 
     const token = randomBytes(32).toString("hex");
     this.tokens.set(token, { teamId, jobId, expires: Date.now() + TOKEN_MS });
+    const turnId = randomBytes(16).toString("hex");
+    this.turnIds.set(jobId, turnId);
     try {
       const model = await this.modelConfig(teamId);
       const result = await this.agent.opsTurn({
         ...model,
         systemPrompt: await this.systemPrompt(teamId, view),
         history,
-        message: lastPerson.text,
+        message: asked,
         tools: this.tools(),
         bridge: { url: `${this.serverUrl.replace(/\/$/, "")}/api/ops-bridge`, token },
         limits: LIMITS,
+        turnId,
       });
       await this.ops.addTokens(jobId, result.usage.inputTokens, result.usage.outputTokens);
       // A job it finished in this turn is answered with its outcome (the real answer, as
@@ -191,11 +219,14 @@ export class OpsBrain {
       const reply = finishedNow ? (after.outcome as string) : result.text.trim();
       if (reply) await this.ops.say(jobId, reply);
       if (result.stopped) await this.ops.systemNote(jobId, result.stopped);
+      return (result.unread?.length ?? 0) > 0;
     } catch (error) {
       await this.ops.systemNote(jobId, `Ops could not work on this: ${(error as Error).message}`);
     } finally {
       this.tokens.delete(token);
+      this.turnIds.delete(jobId);
     }
+    return false;
   }
 
   /** The provider of Settings → Model; the model of Settings → Ops, or the provider's default. */

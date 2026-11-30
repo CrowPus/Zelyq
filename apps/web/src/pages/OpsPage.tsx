@@ -379,7 +379,11 @@ export function TalkTab({
               value={draft}
               disabled={!canTalk || paused}
               placeholder={
-                canTalk ? t("Tell Ops what you need…") : t("Editors and admins talk to Ops.")
+                !canTalk
+                  ? t("Editors and admins talk to Ops.")
+                  : current?.working
+                    ? t("Add to what Ops is doing…")
+                    : t("Tell Ops what you need…")
               }
               onChange={(event) => setDraft(event.target.value)}
               onKeyDown={(event) => {
