@@ -108,3 +108,54 @@ export function slugify(input: string, fallback = "project"): string {
     .slice(0, 48);
   return slug || fallback;
 }
+
+/**
+ * First path segments Zelyq itself uses (pages, redirects, the API, the runner script) and a few
+ * kept for later. A team may not take one as its address; a team that had one before is
+ * addressed by its id.
+ */
+export const RESERVED_TEAM_ADDRESSES: readonly string[] = [
+  "account",
+  "admin",
+  "agent-gateway",
+  "agents",
+  "api",
+  "app",
+  "apps",
+  "assets",
+  "auth",
+  "billing",
+  "deployments",
+  "dev",
+  "docs",
+  "help",
+  "image-studio",
+  "integrations",
+  "invite",
+  "login",
+  "logout",
+  "new",
+  "oauth",
+  "ops",
+  "pipelines",
+  "projects",
+  "register",
+  "reset-password",
+  "runner-agent",
+  "settings",
+  "sign-in",
+  "sign-up",
+  "signin",
+  "signup",
+  "static",
+  "status",
+  "studio",
+  "support",
+  "team",
+  "teams",
+  "vault",
+  "video-studio",
+  "well-known",
+  "www",
+  "zelyq",
+];

@@ -14,6 +14,11 @@
 export interface BrandShape {
   /** The product's own name, for people who cannot see the logo. */
   title: string;
+  /**
+   * The brand's own colour. None for a logo that is black by brand (GitHub, Apple, Cursor,
+   * Vercel…): it takes the text colour, so it is black on a light page and white on a dark one.
+   */
+  color?: string;
   viewBox: string;
   paths: ReadonlyArray<{ d: string; evenodd?: true }>;
 }
@@ -21,6 +26,7 @@ export interface BrandShape {
 export const BRANDS = {
   gitlab: {
     title: "GitLab",
+    color: "#FC6D26",
     viewBox: "0 0 24 24",
     paths: [
       {
@@ -30,6 +36,7 @@ export const BRANDS = {
   },
   bitbucket: {
     title: "Bitbucket",
+    color: "#0052CC",
     viewBox: "0 0 24 24",
     paths: [
       {
@@ -39,6 +46,7 @@ export const BRANDS = {
   },
   stripe: {
     title: "Stripe",
+    color: "#635BFF",
     viewBox: "0 0 24 24",
     paths: [
       {
@@ -66,6 +74,7 @@ export const BRANDS = {
   },
   cloudflare: {
     title: "Cloudflare",
+    color: "#F38020",
     viewBox: "0 0 24 24",
     paths: [
       {
@@ -80,6 +89,7 @@ export const BRANDS = {
   },
   netlify: {
     title: "Netlify",
+    color: "#00C7B7",
     viewBox: "0 0 24 24",
     paths: [
       {
@@ -89,6 +99,7 @@ export const BRANDS = {
   },
   linear: {
     title: "Linear",
+    color: "#5E6AD2",
     viewBox: "0 0 24 24",
     paths: [
       {
@@ -98,6 +109,7 @@ export const BRANDS = {
   },
   jira: {
     title: "Jira",
+    color: "#0052CC",
     viewBox: "0 0 24 24",
     paths: [
       {
@@ -107,6 +119,7 @@ export const BRANDS = {
   },
   anthropic: {
     title: "Anthropic",
+    color: "#D97757",
     viewBox: "0 0 24 24",
     paths: [
       {
@@ -126,6 +139,7 @@ export const BRANDS = {
   },
   brave: {
     title: "Brave",
+    color: "#FB542B",
     viewBox: "0 0 24 24",
     paths: [
       {
@@ -135,6 +149,7 @@ export const BRANDS = {
   },
   chrome: {
     title: "Chrome",
+    color: "#4285F4",
     viewBox: "0 0 24 24",
     paths: [
       {
@@ -144,6 +159,7 @@ export const BRANDS = {
   },
   claude: {
     title: "Claude",
+    color: "#D97757",
     viewBox: "0 0 24 24",
     paths: [
       {
@@ -154,6 +170,7 @@ export const BRANDS = {
   },
   claudecode: {
     title: "Claude Code",
+    color: "#D97757",
     viewBox: "0 0 24 24",
     paths: [
       {
@@ -174,6 +191,7 @@ export const BRANDS = {
   },
   deepseek: {
     title: "DeepSeek",
+    color: "#4D6BFE",
     viewBox: "0 0 24 24",
     paths: [
       {
@@ -184,6 +202,7 @@ export const BRANDS = {
   },
   discord: {
     title: "Discord",
+    color: "#5865F2",
     viewBox: "0 0 24 24",
     paths: [
       {
@@ -193,6 +212,7 @@ export const BRANDS = {
   },
   docker: {
     title: "Docker",
+    color: "#2496ED",
     viewBox: "0 0 24 24",
     paths: [
       {
@@ -211,6 +231,7 @@ export const BRANDS = {
   },
   fastapi: {
     title: "FastAPI",
+    color: "#009688",
     viewBox: "0 0 24 24",
     paths: [
       {
@@ -220,6 +241,7 @@ export const BRANDS = {
   },
   figma: {
     title: "Figma",
+    color: "#F24E1E",
     viewBox: "0 0 24 24",
     paths: [
       {
@@ -229,6 +251,7 @@ export const BRANDS = {
   },
   firefox: {
     title: "Firefox",
+    color: "#FF7139",
     viewBox: "0 0 24 24",
     paths: [
       {
@@ -238,6 +261,7 @@ export const BRANDS = {
   },
   gemini: {
     title: "Gemini",
+    color: "#8E75B2",
     viewBox: "0 0 24 24",
     paths: [
       {
@@ -248,6 +272,7 @@ export const BRANDS = {
   },
   geminicli: {
     title: "Gemini CLI",
+    color: "#4E86F8",
     viewBox: "0 0 24 24",
     paths: [
       {
@@ -271,6 +296,7 @@ export const BRANDS = {
   },
   google: {
     title: "Google",
+    color: "#4285F4",
     viewBox: "0 0 24 24",
     paths: [
       {
@@ -280,6 +306,7 @@ export const BRANDS = {
   },
   groq: {
     title: "Groq",
+    color: "#F55036",
     viewBox: "0 0 24 24",
     paths: [
       {
@@ -290,6 +317,7 @@ export const BRANDS = {
   },
   linux: {
     title: "Linux",
+    color: "#E8A317",
     viewBox: "0 0 24 24",
     paths: [
       {
@@ -299,6 +327,7 @@ export const BRANDS = {
   },
   mistral: {
     title: "Mistral",
+    color: "#FA520F",
     viewBox: "0 0 24 24",
     paths: [
       {
@@ -309,6 +338,7 @@ export const BRANDS = {
   },
   nodejs: {
     title: "Node.js",
+    color: "#5FA04E",
     viewBox: "0 0 24 24",
     paths: [
       {
@@ -318,6 +348,7 @@ export const BRANDS = {
   },
   openai: {
     title: "OpenAI",
+    color: "#10A37F",
     viewBox: "0 0 24 24",
     paths: [
       {
@@ -328,6 +359,7 @@ export const BRANDS = {
   },
   openrouter: {
     title: "OpenRouter",
+    color: "#6566F1",
     viewBox: "0 0 24 24",
     paths: [
       {
@@ -338,6 +370,7 @@ export const BRANDS = {
   },
   opera: {
     title: "Opera",
+    color: "#FF1B2D",
     viewBox: "0 0 24 24",
     paths: [
       {
@@ -347,6 +380,7 @@ export const BRANDS = {
   },
   python: {
     title: "Python",
+    color: "#3776AB",
     viewBox: "0 0 24 24",
     paths: [
       {
@@ -356,6 +390,7 @@ export const BRANDS = {
   },
   react: {
     title: "React",
+    color: "#149ECA",
     viewBox: "0 0 24 24",
     paths: [
       {
@@ -365,6 +400,7 @@ export const BRANDS = {
   },
   safari: {
     title: "Safari",
+    color: "#006CFF",
     viewBox: "0 0 24 24",
     paths: [
       {
@@ -374,6 +410,7 @@ export const BRANDS = {
   },
   slack: {
     title: "Slack",
+    color: "#E01E5A",
     viewBox: "0 0 128 128",
     paths: [
       {
@@ -383,6 +420,7 @@ export const BRANDS = {
   },
   supabase: {
     title: "Supabase",
+    color: "#3FCF8E",
     viewBox: "0 0 24 24",
     paths: [
       {
@@ -392,6 +430,7 @@ export const BRANDS = {
   },
   telegram: {
     title: "Telegram",
+    color: "#26A5E4",
     viewBox: "0 0 24 24",
     paths: [
       {
@@ -401,6 +440,7 @@ export const BRANDS = {
   },
   vite: {
     title: "Vite",
+    color: "#646CFF",
     viewBox: "0 0 24 24",
     paths: [
       {
@@ -410,6 +450,7 @@ export const BRANDS = {
   },
   vscode: {
     title: "VS Code",
+    color: "#007ACC",
     viewBox: "0 0 128 128",
     paths: [
       {
@@ -420,6 +461,7 @@ export const BRANDS = {
   },
   windows: {
     title: "Windows",
+    color: "#0078D4",
     viewBox: "0 0 24 24",
     paths: [
       { d: "M0 0h11.4v11.4H0zM12.6 0H24v11.4H12.6zM0 12.6h11.4V24H0zM12.6 12.6H24V24H12.6z" },

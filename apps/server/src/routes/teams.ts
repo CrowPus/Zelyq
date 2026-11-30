@@ -3,9 +3,9 @@ import {
   createTeamSchema,
   newId,
   roleAtLeast,
-  slugify,
   updateMemberSchema,
   updateSettingsSchema,
+  updateTeamSchema,
   ZelyqError,
 } from "@zelyq/core";
 import type { Store } from "@zelyq/db";
@@ -14,10 +14,20 @@ import type { AccessControl } from "../services/access.js";
 import type { EmailLinkService } from "../services/email-links.js";
 import type { MailService } from "../services/mail.js";
 import type { SettingsService } from "../services/settings.js";
+import { ADDRESS_WORDS, addressProblem, freeAddress } from "../services/team-address.js";
 import type { TeamKeys } from "../services/team-keys.js";
 import type { UsageService } from "../services/usage.js";
 import type { VaultService } from "../services/vault.js";
 import { peekVault } from "../services/vault-peek.js";
+
+/** A unique-address clash (someone took it a moment before) as the plain "taken" answer. */
+function takenOr(error: unknown): unknown {
+  const text = String((error as { message?: string; code?: string })?.message ?? error);
+  const code = String((error as { code?: string })?.code ?? "");
+  return /UNIQUE|unique|duplicate key/.test(text) || code === "23505" || code.includes("CONSTRAINT")
+    ? ZelyqError.badRequest(ADDRESS_WORDS.taken)
+    : error;
+}
 
 export function registerTeamRoutes(
   app: FastifyInstance,
@@ -44,12 +54,21 @@ export function registerTeamRoutes(
     const user = access.requireUser(request);
     const input = createTeamSchema.parse(request.body);
 
-    let slug = slugify(input.name, "team");
-    for (let attempt = 2; await store.teams.findBySlug(slug); attempt++) {
-      slug = `${slugify(input.name, "team")}-${attempt}`;
+    // The address they chose, or one made from the name.
+    let slug: string;
+    if (input.slug) {
+      const problem = await addressProblem(store, input.slug);
+      if (problem) throw ZelyqError.badRequest(ADDRESS_WORDS[problem]);
+      slug = input.slug;
+    } else {
+      slug = await freeAddress(store, input.name);
     }
 
-    const team = await store.teams.create({ id: newId("team"), name: input.name.trim(), slug });
+    const team = await store.teams
+      .create({ id: newId("team"), name: input.name.trim(), slug })
+      .catch((error: unknown) => {
+        throw takenOr(error);
+      });
     await store.teams.addMember(team.id, user.id, "owner");
     access.activity?.record("team.created", {
       userId: user.id,
@@ -59,6 +78,69 @@ export function registerTeamRoutes(
 
     reply.status(201);
     return { team: { ...team, role: "owner" as const } };
+  });
+
+  /** Whether an address is free (for this team, when it already has one), with a suggestion. */
+  app.get<{ Querystring: { slug?: string; name?: string; team?: string } }>(
+    "/api/teams/address",
+    async (request) => {
+      access.requireUser(request);
+      const slug = (request.query.slug ?? "").trim().toLowerCase().slice(0, 48);
+      const name = (request.query.name ?? "").slice(0, 80);
+      const problem = slug ? await addressProblem(store, slug, request.query.team) : null;
+      return {
+        slug,
+        available: Boolean(slug) && !problem,
+        problem: problem ? ADDRESS_WORDS[problem] : null,
+        suggestion: name || slug ? await freeAddress(store, name || slug) : null,
+      };
+    },
+  );
+
+  /** A new name or address (admins). The old address keeps opening the team. */
+  app.patch<{ Params: { id: string } }>("/api/teams/:id", async (request) => {
+    const user = access.requireUser(request);
+    const teamId = request.params.id;
+    await access.requireTeamRole(user, teamId, "admin");
+    const input = updateTeamSchema.parse(request.body);
+    const team = await store.teams.findById(teamId);
+    if (!team) throw ZelyqError.notFound("Team", teamId);
+    if (input.slug !== undefined && input.slug !== team.slug) {
+      const problem = await addressProblem(store, input.slug, teamId);
+      if (problem) throw ZelyqError.badRequest(ADDRESS_WORDS[problem]);
+    }
+    const changes = {
+      ...(input.name !== undefined && input.name !== team.name ? { name: input.name } : {}),
+      ...(input.slug !== undefined && input.slug !== team.slug ? { slug: input.slug } : {}),
+    };
+    if (Object.keys(changes).length > 0) {
+      await store.teams.rename(teamId, changes).catch((error: unknown) => {
+        throw takenOr(error);
+      });
+      await access.recordChange(user, {
+        teamId,
+        action: "team.settings_changed",
+        detail: {
+          fields: Object.keys(changes).map((key) => (key === "slug" ? "address" : key)),
+          ...(changes.slug ? { from: team.slug, to: changes.slug } : {}),
+        },
+      });
+    }
+    const membership = (await store.teams.listForUser(user.id)).find((one) => one.id === teamId);
+    return { team: membership };
+  });
+
+  /** An old address of one of my teams: where it is now (else not found, as for any address). */
+  app.get<{ Params: { slug: string } }>("/api/teams/moved/:slug", async (request) => {
+    const user = access.requireUser(request);
+    const slug = request.params.slug.toLowerCase();
+    // Its old address, or (renamed a moment ago, my list not yet fresh) its address now.
+    const team = (await store.teams.findByOldSlug(slug)) ?? (await store.teams.findBySlug(slug));
+    const mine = team
+      ? (await store.teams.listForUser(user.id)).find((one) => one.id === team.id)
+      : null;
+    if (!mine) throw ZelyqError.notFound("Team", request.params.slug);
+    return { id: mine.id, slug: mine.slug };
   });
 
   app.get<{ Params: { id: string } }>("/api/teams/:id/members", async (request) => {

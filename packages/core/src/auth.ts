@@ -192,7 +192,18 @@ export const teamMemberSchema = z.object({
 });
 export type TeamMember = z.infer<typeof teamMemberSchema>;
 
-export const createTeamSchema = z.object({ name: z.string().min(1).max(80) });
+export const createTeamSchema = z.object({
+  name: z.string().min(1).max(80),
+  /** The team's address (zelyq.example/<slug>); made from the name when left out. */
+  slug: z.string().trim().toLowerCase().max(48).optional(),
+});
+/** A team's new name and/or address (Team settings → Name and address). */
+export const updateTeamSchema = z
+  .object({
+    name: z.string().trim().min(1).max(80).optional(),
+    slug: z.string().trim().toLowerCase().max(48).optional(),
+  })
+  .strict();
 export type CreateTeamInput = z.infer<typeof createTeamSchema>;
 
 export const addMemberSchema = z.object({

@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { roleAtLeast, type SettingsGroup } from "@zelyq/core";
 import {
+  AtSign,
   Bot,
   CircleAlert,
   Cpu,
@@ -17,6 +18,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useLocation } from "react-router-dom";
 import { AppShell } from "../components/AppShell";
 import { SupportAccessPanel } from "../components/SupportAccessPanel";
+import { TeamGeneralPanel } from "../components/TeamGeneralPanel";
 import { TeamIntegrations } from "../components/TeamIntegrations";
 import { TeamKeys } from "../components/TeamKeys";
 import { TeamMailPanel } from "../components/TeamMailPanel";
@@ -63,11 +65,12 @@ const SECTIONS: Record<string, { label: string; icon: typeof Cpu }> = {
   Ops: { label: t("Ops"), icon: Bot },
   email: { label: t("Email"), icon: Mail },
   integrations: { label: t("Integrations"), icon: Puzzle },
+  general: { label: t("Name and address"), icon: AtSign },
   support: { label: t("Support access"), icon: LifeBuoy },
 };
 
 /** The sections that are not setting groups: each has its own panel. */
-const PANELS = ["plan", "ai-keys", "email", "integrations", "support"];
+const PANELS = ["general", "plan", "ai-keys", "email", "integrations", "support"];
 
 /** A section's address in the page link (#building-apps). */
 function slug(id: string): string {
@@ -127,6 +130,7 @@ export function TeamSettingsPage() {
   );
   const sections = useMemo(
     () => [
+      "general",
       "plan",
       "ai-keys",
       ...groups.map((group) => group.name),
@@ -261,6 +265,9 @@ export function TeamSettingsPage() {
           </nav>
 
           <div className="min-w-0 [&>section:first-child]:mt-0">
+            {active === "general" && (
+              <TeamGeneralPanel key={id} teamId={id} canManage={canManage} />
+            )}
             {active === "plan" && (
               <UsagePanel teamId={id} canEdit={team ? roleAtLeast(team.role, "editor") : false} />
             )}

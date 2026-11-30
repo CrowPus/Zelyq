@@ -1,4 +1,4 @@
-import { BRANDS, type Brand } from "./brand-shapes";
+import { BRANDS, type Brand, type BrandShape } from "./brand-shapes";
 
 export type { Brand };
 
@@ -12,14 +12,19 @@ export function BrandIcon({
   size = 14,
   title,
   className = "",
+  mono = false,
 }: {
   brand: Brand;
   size?: number;
+  /** In the text colour instead of the brand's own (on a coloured button). */
+  mono?: boolean;
   /** Shown on hover and read aloud: for a logo with no name written beside it. */
   title?: string | true;
   className?: string;
 }) {
-  const shape = BRANDS[brand];
+  const shape: BrandShape = BRANDS[brand];
+  // In its own colour; a black-by-brand logo takes the text colour.
+  const color = mono ? undefined : shape.color;
   const label = title === true ? shape.title : title;
   return (
     <svg
@@ -28,6 +33,7 @@ export function BrandIcon({
       height={size}
       fill="currentColor"
       className={`shrink-0 ${className}`}
+      style={color ? { color } : undefined}
       role={label ? "img" : undefined}
       aria-hidden={label ? undefined : true}
       aria-label={label}

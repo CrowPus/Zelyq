@@ -1,4 +1,4 @@
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { QueryClient, QueryClientProvider, useQuery, useQueryClient } from "@tanstack/react-query";
 import { lazy, type ReactNode, Suspense, useEffect, useState } from "react";
 import {
   BrowserRouter,
@@ -26,6 +26,7 @@ import {
 } from "./components/ui";
 import { useActiveTeam } from "./hooks/useActiveTeam";
 import { useSession } from "./hooks/useSession";
+import { api } from "./lib/api";
 import { setFormatPreferences } from "./lib/format";
 import { followAccountLanguage, t } from "./lib/i18n";
 import { setCurrentTeamKey, teamKey, teamPaths, useRouteTeam } from "./lib/routes";
@@ -198,10 +199,37 @@ function TeamScope() {
     if (routeTeam && team?.id !== routeTeam.id) setTeam(routeTeam.id);
   }, [routeTeam, team?.id, setTeam]);
 
-  if (!routeTeam) return <NotFound what="team" />;
+  if (!routeTeam) return <MovedTeam />;
   if (mismatch) return <AppSkeleton />;
   setCurrentTeamKey(teamKey(routeTeam));
   return <Outlet />;
+}
+
+/**
+ * An address no team of mine has now: if it is one of my teams' old addresses (before a
+ * rename), go to the same page at its new one; else not found.
+ */
+function MovedTeam() {
+  const { team: param = "" } = useParams();
+  const location = useLocation();
+  const queryClient = useQueryClient();
+  // The server says which of my teams has (or had) this address; my team list is then
+  // refreshed, so a team renamed a moment ago by someone else is found too.
+  const moved = useQuery({
+    queryKey: ["team-moved", param],
+    queryFn: async () => {
+      const found = await api.teamMoved(param);
+      await queryClient.invalidateQueries({ queryKey: ["session"] });
+      return found;
+    },
+    retry: false,
+  });
+  const { teams } = useSession();
+  if (moved.isLoading) return <AppSkeleton />;
+  const team = moved.data ? teams.find((one) => one.id === moved.data?.id) : undefined;
+  if (!team) return moved.data ? <AppSkeleton /> : <NotFound what="team" />;
+  const rest = location.pathname.slice(`/${param}`.length);
+  return <Navigate to={`/${teamKey(team)}${rest}${location.search}${location.hash}`} replace />;
 }
 
 /** `/vault?scope=x` → `/default/vault?scope=x`, in the team you were last in. */

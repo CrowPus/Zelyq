@@ -882,3 +882,182 @@ html:lang(ja) {
     "Hiragino Sans", "Hiragino Kaku Gothic ProN", "Yu Gothic UI", "Yu Gothic", Meiryo, "Noto Sans JP",
     "Noto Sans CJK JP", "Source Han Sans JP", sans-serif;
 }
+
+/* Sidebar icons: each moves its own way when its link is hovered or its page opens. */
+.nav-icon {
+  transform-origin: center;
+}
+a:hover > .nav-icon,
+a[aria-current="page"] > .nav-icon {
+  animation-duration: 560ms;
+  animation-timing-function: cubic-bezier(0.34, 1.56, 0.64, 1);
+}
+a:hover > .nav-icon[data-motion="turn"],
+a[aria-current="page"] > .nav-icon[data-motion="turn"] {
+  animation-name: nav-turn;
+}
+a:hover > .nav-icon[data-motion="launch"],
+a[aria-current="page"] > .nav-icon[data-motion="launch"] {
+  animation-name: nav-launch;
+}
+a:hover > .nav-icon[data-motion="spin"],
+a[aria-current="page"] > .nav-icon[data-motion="spin"] {
+  animation-name: nav-spin;
+  animation-timing-function: ease-in-out;
+  animation-duration: 700ms;
+}
+a:hover > .nav-icon[data-motion="hop"],
+a[aria-current="page"] > .nav-icon[data-motion="hop"] {
+  animation-name: nav-hop;
+}
+a:hover > .nav-icon[data-motion="pop"],
+a[aria-current="page"] > .nav-icon[data-motion="pop"] {
+  animation-name: nav-pop;
+}
+a:hover > .nav-icon[data-motion="wiggle"],
+a[aria-current="page"] > .nav-icon[data-motion="wiggle"] {
+  animation-name: nav-wiggle;
+}
+a:hover > .nav-icon[data-motion="tilt"],
+a[aria-current="page"] > .nav-icon[data-motion="tilt"] {
+  animation-name: nav-tilt;
+}
+a:hover > .nav-icon[data-motion="slide"],
+a[aria-current="page"] > .nav-icon[data-motion="slide"] {
+  animation-name: nav-slide;
+}
+a:hover > .nav-icon[data-motion="pulse"],
+a[aria-current="page"] > .nav-icon[data-motion="pulse"] {
+  animation-name: nav-pulse;
+}
+a:hover > .nav-icon[data-motion="twinkle"],
+a[aria-current="page"] > .nav-icon[data-motion="twinkle"] {
+  animation-name: nav-twinkle;
+}
+a:hover > .nav-icon[data-motion="back"] {
+  animation-name: nav-back;
+}
+@keyframes nav-turn {
+  0% {
+    transform: rotate(0deg);
+  }
+  45% {
+    transform: rotate(-80deg);
+  }
+  70% {
+    transform: rotate(-70deg);
+  }
+  100% {
+    transform: rotate(0deg);
+  }
+}
+@keyframes nav-launch {
+  0% {
+    transform: translate(0, 0);
+  }
+  40% {
+    transform: translate(3px, -3px);
+  }
+  60% {
+    transform: translate(3px, -3px) scale(0.92);
+  }
+  100% {
+    transform: translate(0, 0);
+  }
+}
+@keyframes nav-spin {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(180deg);
+  }
+}
+@keyframes nav-hop {
+  0%,
+  100% {
+    transform: translateY(0);
+  }
+  40% {
+    transform: translateY(-3px);
+  }
+  70% {
+    transform: translateY(1px);
+  }
+}
+@keyframes nav-pop {
+  0%,
+  100% {
+    transform: scale(1);
+  }
+  45% {
+    transform: scale(1.18);
+  }
+}
+@keyframes nav-wiggle {
+  0%,
+  100% {
+    transform: rotate(0deg);
+  }
+  25% {
+    transform: rotate(-12deg);
+  }
+  60% {
+    transform: rotate(10deg);
+  }
+}
+@keyframes nav-tilt {
+  0%,
+  100% {
+    transform: rotate(0deg);
+  }
+  40% {
+    transform: rotate(-14deg) translateY(-1px);
+  }
+  70% {
+    transform: rotate(6deg);
+  }
+}
+@keyframes nav-slide {
+  0%,
+  100% {
+    transform: translateX(0);
+  }
+  45% {
+    transform: translateX(3px);
+  }
+}
+@keyframes nav-pulse {
+  0%,
+  100% {
+    transform: scale(1);
+    opacity: 1;
+  }
+  45% {
+    transform: scale(1.12);
+    opacity: 0.8;
+  }
+}
+@keyframes nav-twinkle {
+  0%,
+  100% {
+    transform: rotate(0deg) scale(1);
+  }
+  50% {
+    transform: rotate(20deg) scale(1.2);
+  }
+}
+@keyframes nav-back {
+  0%,
+  100% {
+    transform: translateX(0);
+  }
+  45% {
+    transform: translateX(-3px);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .nav-icon {
+    animation: none !important;
+  }
+}

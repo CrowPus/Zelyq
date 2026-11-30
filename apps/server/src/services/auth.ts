@@ -21,6 +21,7 @@ import {
 import type { Store } from "@zelyq/db";
 import type { ProductActivity } from "./product-activity.js";
 import type { SecretBox } from "./secrets.js";
+import { freeAddress } from "./team-address.js";
 import {
   generateRecoveryCodes,
   generateTotpSecret,
@@ -1077,12 +1078,9 @@ export class AuthService {
     return token;
   }
 
+  /** A free team address from a name (Zelyq's own pages and other teams' addresses skipped). */
   private async uniqueSlug(base: string): Promise<string> {
-    let slug = base;
-    for (let attempt = 2; await this.store.teams.findBySlug(slug); attempt++) {
-      slug = `${base}-${attempt}`;
-    }
-    return slug;
+    return freeAddress(this.store, base);
   }
 }
 
