@@ -230,6 +230,30 @@ export class AgentClient {
     );
   }
 
+  /** A message for a running Ops turn: true when it will take it in before its next step. */
+  async steerOps(turnId: string, text: string): Promise<boolean> {
+    const response = await fetch(`${this.baseUrl}/ops-turns/${encodeURIComponent(turnId)}/steer`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ text }),
+    }).catch(() => null);
+    if (!response?.ok) return false;
+    const answer = (await response.json().catch(() => ({}))) as { accepted?: boolean };
+    return answer.accepted === true;
+  }
+
+  /** A message while the session works: true when its running turn will take it in. */
+  async steer(sessionId: string, text: string): Promise<boolean> {
+    const response = await fetch(`${this.baseUrl}/sessions/${sessionId}/steer`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ text }),
+    }).catch(() => null);
+    if (!response?.ok) return false;
+    const answer = (await response.json().catch(() => ({}))) as { accepted?: boolean };
+    return answer.accepted === true;
+  }
+
   async abort(sessionId: string): Promise<void> {
     await fetch(`${this.baseUrl}/sessions/${sessionId}/abort`, { method: "POST" }).catch(
       () => undefined,
@@ -319,6 +343,8 @@ export interface OpsTurnRequest {
   tools: { name: string; description: string; input_schema: Record<string, unknown> }[];
   bridge: { url: string; token: string };
   limits: { rounds: number; tokens: number; minutes: number };
+  /** Names the turn, so a message sent meanwhile can reach it (steerOps). */
+  turnId?: string;
 }
 
 export interface OpsTurnResult {
@@ -328,6 +354,8 @@ export interface OpsTurnResult {
   /** Why it stopped early, in plain words; null when it finished. */
   stopped: string | null;
   model: string;
+  /** Said too late for the turn (it was ending); the next turn answers it. */
+  unread?: string[];
 }
 
 /**

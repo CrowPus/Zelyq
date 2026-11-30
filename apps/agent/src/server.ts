@@ -14,7 +14,7 @@ import Fastify, { type FastifyInstance, LogController } from "fastify";
 import { ZodError } from "zod";
 import { assetSessionOptions } from "./assets.js";
 import type { AgentConfig } from "./config.js";
-import { opsTurnSchema, runOpsTurn } from "./ops-turn.js";
+import { opsTurnSchema, runOpsTurn, steerOpsTurn } from "./ops-turn.js";
 import {
   apiKeyFromEnv,
   baseUrlFor,
@@ -162,6 +162,15 @@ export function buildAgentServer(config: AgentConfig, deps: AgentServerDeps = {}
   }));
 
   /** One turn of Ops, the DevOps engineer: the model only; tools run on the Zelyq server. */
+  /** A message for a running Ops turn, taken in before its next step (false: not running). */
+  app.post<{ Params: { id: string }; Body: { text?: unknown } }>(
+    "/ops-turns/:id/steer",
+    async (request) => {
+      const text = typeof request.body?.text === "string" ? request.body.text.trim() : "";
+      return { accepted: text ? steerOpsTurn(request.params.id, text) : false };
+    },
+  );
+
   // A turn can last longer than an HTTP client waits for an answer to start (Node's fetch gives
   // up after five minutes), so the answer starts at once, a space is sent every 20 seconds, and
   // the result (or the error) comes at the end. Leading spaces are valid JSON.
@@ -422,6 +431,16 @@ export function buildAgentServer(config: AgentConfig, deps: AgentServerDeps = {}
     return { aborted: true };
   });
 
+  /** A message while the session works: taken in before its next step (false: not running). */
+  app.post<{ Params: { id: string }; Body: { text?: unknown } }>(
+    "/sessions/:id/steer",
+    async (request) => {
+      const text = typeof request.body?.text === "string" ? request.body.text.trim() : "";
+      if (!text) return { accepted: false };
+      return { accepted: requireSession(sessions, request.params.id).steer(text) };
+    },
+  );
+
   // The orchestration kill switch. Stops any further builder dispatch on
   // this session and aborts the current turn; a stopped run does not resume
   // on its own.
@@ -508,6 +527,7 @@ export function buildAgentServer(config: AgentConfig, deps: AgentServerDeps = {}
         );
       }
     } finally {
+      if (!reply.raw.writableEnded) session.handBackSteering(emit);
       session.endRequest();
       reply.raw.end();
     }

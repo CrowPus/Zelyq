@@ -31,6 +31,7 @@ const TABLES = [
   "users",
   "teams",
   "teamMembers",
+  "teamSlugRedirects",
   "authSessions",
   "oidcIdentities",
   "projects",

@@ -546,11 +546,9 @@ export function ChatPanel({
       selectedAgents.length === 0;
     if (nothingToSend || uploading > 0 || voiceState !== "idle") return;
     if (chat.busy) {
-      // The one case a message goes out while the turn is still "busy": the
-      // agent has finished its message and is waiting on the user, and a slow
-      // tool is all that's keeping the turn open. A plain typed reply stops
-      // that step and sends once the turn clears. Anything with attachments or
-      // a `/` pick needs a clean fresh turn, so those still wait.
+      // While the turn runs: a reply to an agent that is waiting on the person (only a slow
+      // tool keeps the turn open) stops that step and goes as a fresh turn; any other plain
+      // message goes to the agent as it works. Attachments or a `/` pick need a fresh turn.
       const plainReply =
         awaitingReplyWord &&
         message &&
@@ -560,8 +558,24 @@ export function ChatPanel({
         selectedSkills.length === 0 &&
         selectedPlugins.length === 0 &&
         selectedAgents.length === 0;
+      // Any plain message goes to the agent as it works (taken in before its next step, like
+      // talking to a colleague mid-task). Attachments or a `/` pick need a fresh turn: they wait.
+      const plain =
+        message &&
+        attachments.length === 0 &&
+        !pointedElement &&
+        !parseCloneCommand(draft) &&
+        selectedSkills.length === 0 &&
+        selectedPlugins.length === 0 &&
+        selectedAgents.length === 0;
       if (plainReply) {
+        // The agent finished its message and waits for the person; only a slow tool keeps the
+        // turn open: the reply stops that step and goes as a fresh turn.
         replyWhileBusy(message);
+        setDraft("");
+        setCursor(0);
+      } else if (plain) {
+        chat.send(message, turnFlags());
         setDraft("");
         setCursor(0);
       }
@@ -955,6 +969,23 @@ export function ChatPanel({
                 }}
               />
             )}
+
+            {/* Said while the agent works: it takes each in before its next step. */}
+            {chat.addedMidTurn.map((message) => (
+              <div key={message.id} className="flex flex-col items-end">
+                <MessageRow
+                  message={message}
+                  nextSnapshotId={null}
+                  projectId={projectId}
+                  canEdit={canEdit}
+                  onReverted={onReverted}
+                  onOpenDiff={onOpenDiff}
+                />
+                <p className="-mt-1 mr-3 mb-2 text-2xs text-fg-muted">
+                  {t("Added while the agent works: it takes it in at its next step.")}
+                </p>
+              </div>
+            ))}
           </div>
 
           {queuedReply && (
@@ -1353,11 +1384,13 @@ export function ChatPanel({
             placeholder={
               awaitingReplyWord
                 ? t("Reply to the agent…")
-                : /^\/clone\b/i.test(draft.trimStart())
-                  ? "/clone https://the-site-to-rebuild.com"
-                  : /^\/figma\b/i.test(draft.trimStart())
-                    ? t("/figma  — paste a Figma frame’s share link")
-                    : t("Describe a change…")
+                : chat.busy
+                  ? t("Add to what the agent is doing…")
+                  : /^\/clone\b/i.test(draft.trimStart())
+                    ? "/clone https://the-site-to-rebuild.com"
+                    : /^\/figma\b/i.test(draft.trimStart())
+                      ? t("/figma  — paste a Figma frame’s share link")
+                      : t("Describe a change…")
             }
             aria-label={t("Message the agent")}
             style={{ height: COMPOSER_HEIGHT }}
@@ -1550,7 +1583,7 @@ export function ChatPanel({
               )}
               <div className="shrink-0" ref={shortcutsBtnRef} />
             </div>
-            {chat.busy ? (
+            {chat.busy && (
               <IconButton
                 size="sm"
                 variant="secondary"
@@ -1560,7 +1593,18 @@ export function ChatPanel({
               >
                 <Square size={11} strokeWidth={2.5} className="fill-current" />
               </IconButton>
-            ) : (
+            )}
+            {chat.busy && draft.trim() ? (
+              <IconButton
+                size="sm"
+                variant="primary"
+                label={t("Send to the agent as it works")}
+                type="submit"
+                className="shrink-0"
+              >
+                <ArrowUp size={13} strokeWidth={2.5} />
+              </IconButton>
+            ) : chat.busy ? null : (
               <IconButton
                 size="sm"
                 variant="primary"

@@ -1,4 +1,4 @@
-import type { TeamMembership } from "@zelyq/core";
+import { RESERVED_TEAM_ADDRESSES, type TeamMembership } from "@zelyq/core";
 import { useMemo } from "react";
 import { useParams } from "react-router-dom";
 import { useActiveTeam } from "../hooks/useActiveTeam";
@@ -17,29 +17,7 @@ import { useSession } from "../hooks/useSession";
  */
 
 /** First path segments the app itself uses; a team with one of these as its slug is addressed by id. */
-export const RESERVED = new Set([
-  "signin",
-  "reset-password",
-  "invite",
-  "account",
-  "admin",
-  "settings",
-  "docs",
-  "dev",
-  "projects",
-  "teams",
-  "studio",
-  "image-studio",
-  "video-studio",
-  "vault",
-  "agents",
-  "pipelines",
-  "deployments",
-  "ops",
-  "api",
-  "assets",
-  "agent-gateway",
-]);
+export const RESERVED = new Set(RESERVED_TEAM_ADDRESSES);
 
 /** The path segment for a team: its slug, or its id when the slug is taken by the app. */
 export function teamKey(team: Pick<TeamMembership, "id" | "slug">): string {

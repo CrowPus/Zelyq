@@ -38,6 +38,8 @@ export const opsTurnSchema = z.object({
     }),
   ),
   bridge: z.object({ url: z.string().url(), token: z.string().min(16) }),
+  /** Names this turn, so a message the person sends meanwhile can reach it (POST …/steer). */
+  turnId: z.string().min(8).max(80).optional(),
   limits: z.object({
     rounds: z.number().int().min(1).max(200),
     tokens: z.number().int().min(1000),
@@ -46,12 +48,25 @@ export const opsTurnSchema = z.object({
 });
 export type OpsTurnInput = z.infer<typeof opsTurnSchema>;
 
+/** Running Ops turns by id, and what the person said to each while it ran. */
+const steering = new Map<string, string[]>();
+
+/** A message for a running Ops turn: true when it will take it in before its next step. */
+export function steerOpsTurn(turnId: string, text: string): boolean {
+  const waiting = steering.get(turnId);
+  if (!waiting) return false;
+  waiting.push(text.slice(0, 20_000));
+  return true;
+}
+
 export interface OpsTurnOutput {
   text: string;
   usage: { inputTokens: number; outputTokens: number };
   rounds: number;
   stopped: string | null;
   model: string;
+  /** Said by the person too late for this turn (it was ending): the next turn answers it. */
+  unread: string[];
 }
 
 type Fetch = typeof fetch;
@@ -100,6 +115,20 @@ export async function runOpsTurn(
   const said: string[] = [];
   let rounds = 0;
   let stopped: string | null = null;
+  let unread: string[] = [];
+  if (input.turnId) steering.set(input.turnId, []);
+  /** What the person said meanwhile, into the conversation; whether there was any. */
+  const takeSteering = (): boolean => {
+    const waiting = input.turnId ? steering.get(input.turnId) : undefined;
+    if (!waiting || waiting.length === 0) return false;
+    const heard = waiting.splice(0);
+    conversation.addUserMessage(
+      `While you were working, the person added:\n\n${heard.join("\n\n")}\n\n` +
+        "Take it into account from now on: if it changes what to do, change course; if it is a " +
+        "question, answer it in your reply. Then carry on.",
+    );
+    return true;
+  };
   try {
     for (;;) {
       rounds += 1;
@@ -123,7 +152,11 @@ export async function runOpsTurn(
         (result.usage.cacheCreationInputTokens ?? 0);
       usage.outputTokens += result.usage.outputTokens;
       if (text.trim()) said.push(text.trim());
-      if (result.toolCalls.length === 0) break;
+      if (result.toolCalls.length === 0) {
+        // About to answer, but the person said something meanwhile: take it in first.
+        if (takeSteering()) continue;
+        break;
+      }
 
       const results: ToolResult[] = [];
       for (const call of result.toolCalls) {
@@ -169,9 +202,16 @@ export async function runOpsTurn(
         stopped = `Ops stopped after ${input.limits.minutes} minutes, its limit for a single turn. Say "go on" to continue.`;
         break;
       }
+      // Another step follows: what the person said meanwhile is heard before it.
+      takeSteering();
     }
   } finally {
     clearTimeout(timer);
+    // What came too late (or before a failure) goes back with the answer; the turn is forgotten.
+    if (input.turnId) {
+      unread = (steering.get(input.turnId) ?? []).splice(0);
+      steering.delete(input.turnId);
+    }
   }
-  return { text: said.at(-1) ?? "", usage, rounds, stopped, model };
+  return { text: said.at(-1) ?? "", usage, rounds, stopped, model, unread };
 }

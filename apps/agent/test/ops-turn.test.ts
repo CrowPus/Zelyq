@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import http from "node:http";
 import { test } from "node:test";
-import { runOpsTurn } from "../src/ops-turn.js";
+import { runOpsTurn, steerOpsTurn } from "../src/ops-turn.js";
 import type {
   Conversation,
   ModelProvider,
@@ -139,4 +139,75 @@ test("a model known to be too small for operations work is refused before anythi
     ),
     /too small for Ops/,
   );
+});
+
+/** A model that records what it is told, and runs a hook as each step starts. */
+function listening(script: Step[], told: string[], onStep: (index: number) => void) {
+  let i = 0;
+  return (): ModelProvider => ({
+    id: "anthropic",
+    model: "scripted",
+    createConversation(): Conversation {
+      return {
+        addUserMessage: (text: string) => {
+          told.push(text);
+        },
+        addToolResults: () => undefined,
+        async *stream() {
+          const index = i++;
+          onStep(index);
+          const step = script[Math.min(index, script.length - 1)] as Step;
+          for (const event of step.events) yield event;
+          return step.result;
+        },
+      };
+    },
+  });
+}
+
+test("a message sent while Ops works reaches the running turn before its next step", async () => {
+  const turnId = "turn-steer-1";
+  const server = await bridge(() => {
+    // The person writes while the tool runs.
+    assert.equal(steerOpsTurn(turnId, "Also check production, please"), true);
+    return { output: "staging is fine", isError: false };
+  });
+  const told: string[] = [];
+  try {
+    const result = await runOpsTurn(
+      { ...base, turnId, bridge: { url: server.url, token: "t".repeat(32) } },
+      fetch,
+      listening(
+        [call("list_environments"), say("Staging is fine; production too.")],
+        told,
+        () => undefined,
+      ),
+    );
+    assert.equal(result.text, "Staging is fine; production too.");
+    assert.ok(told.some((text) => /While you were working[\s\S]*Also check production/.test(text)));
+    assert.deepEqual(result.unread, []);
+    assert.equal(steerOpsTurn(turnId, "too late"), false, "a finished turn takes nothing");
+  } finally {
+    server.close();
+  }
+});
+
+test("said while Ops gives its answer: it carries on and answers that too", async () => {
+  const turnId = "turn-steer-2";
+  const told: string[] = [];
+  const server = await bridge(() => ({ output: "ok", isError: false }));
+  try {
+    const result = await runOpsTurn(
+      { ...base, turnId, bridge: { url: server.url, token: "t".repeat(32) } },
+      fetch,
+      listening([say("All done."), say("And yes, the shop is backed up.")], told, (index) => {
+        if (index === 0) steerOpsTurn(turnId, "Is the shop backed up?");
+      }),
+    );
+    assert.equal(result.rounds, 2, "one more step to answer it");
+    assert.equal(result.text, "And yes, the shop is backed up.");
+    assert.ok(told.some((text) => text.includes("Is the shop backed up?")));
+  } finally {
+    server.close();
+  }
 });

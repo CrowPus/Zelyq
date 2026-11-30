@@ -258,7 +258,7 @@ test("two editors on one project do not lock each other out of the preview", asy
   assert.deepEqual(probeResults, [400, 400, 400], "accepted every time (401 would be refused)");
 });
 
-test("two editors pressing send together: one turn runs, the other is refused first", async () => {
+test("two editors pressing send together: one turn at a time, the second answered after the first", async () => {
   // Found in review: both prompts got through the gateway's check before
   // either had set its turn, both minted tokens, and the second person's
   // tokens cut off the first one's running turn.
@@ -293,11 +293,13 @@ test("two editors pressing send together: one turn runs, the other is refused fi
   const a = await connect(cookie);
   const b = await connect(cookieB);
   const conflicts: string[] = [];
+  let ends = 0;
   const ended = new Promise<void>((resolve) => {
     a.on("message", (raw) => {
       const msg = JSON.parse(raw.toString());
       if (msg.type === "error" && msg.code === "conflict") conflicts.push(msg.message);
-      if (msg.type === "turn.end") setTimeout(resolve, 300);
+      // B's message is said while A's turn runs: it gets a turn of its own straight after.
+      if (msg.type === "turn.end" && ++ends === 2) setTimeout(resolve, 300);
     });
   });
 
@@ -307,8 +309,12 @@ test("two editors pressing send together: one turn runs, the other is refused fi
   await ended;
   a.close();
   b.close();
-  assert.equal(conflicts.length, 1, "the second prompt is refused at the gateway");
-  assert.deepEqual(probeResults, [400], "only one turn reached the agent, and its token works");
+  assert.equal(conflicts.length, 0, "nobody is refused");
+  assert.deepEqual(
+    probeResults,
+    [400, 400],
+    "two turns, one after the other, each with a token that works (never cut off by the other)",
+  );
 });
 
 test("the Backend panel is told why a database host is refused", async () => {

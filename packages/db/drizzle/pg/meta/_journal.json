@@ -463,6 +463,13 @@
       "when": 1795692192125,
       "tag": "0065_project_model",
       "breakpoints": true
+    },
+    {
+      "idx": 66,
+      "version": "7",
+      "when": 1795998941559,
+      "tag": "0066_team_slug_redirects",
+      "breakpoints": true
     }
   ]
 }

@@ -117,6 +117,24 @@ export const teams = sqliteTable(
   }),
 );
 
+/**
+ * A team's earlier addresses (its slug before a rename): a link to one still opens the team.
+ * An address here is not given to another team while it points somewhere.
+ */
+export const teamSlugRedirects = sqliteTable(
+  "team_slug_redirects",
+  {
+    slug: text("slug").primaryKey(),
+    teamId: text("team_id")
+      .notNull()
+      .references(() => teams.id, { onDelete: "cascade" }),
+    createdAt: text("created_at").notNull(),
+  },
+  (table) => ({
+    teamIdx: index("team_slug_redirects_team_idx").on(table.teamId),
+  }),
+);
+
 export const teamMembers = sqliteTable(
   "team_members",
   {
@@ -2091,6 +2109,7 @@ export const schema = {
   users,
   teams,
   teamMembers,
+  teamSlugRedirects,
   authSessions,
   emailLinks,
   oidcIdentities,

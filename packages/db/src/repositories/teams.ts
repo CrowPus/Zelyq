@@ -1,7 +1,7 @@
 import type { Role, Team, TeamMember, TeamMembership, TeamStatus } from "@zelyq/core";
 import { and, asc, eq, gt, ne, or } from "drizzle-orm";
 import type { ZelyqDb } from "../client.js";
-import { teamMembers, teams, users } from "../schema/sqlite.js";
+import { teamMembers, teamSlugRedirects, teams, users } from "../schema/sqlite.js";
 
 /** What a team is to the rest of the server: never its private status reason. */
 const teamColumns = {
@@ -15,6 +15,19 @@ const teamColumns = {
 
 function toTeam(row: { status: string } & Omit<Team, "status">): Team {
   return { ...row, status: row.status as TeamStatus };
+}
+
+/** One write transaction at a time per handle — see `pipelines.ts`. */
+const writeQueues = new WeakMap<ZelyqDb, Promise<unknown>>();
+function inTransaction<T>(db: ZelyqDb, work: (tx: ZelyqDb) => Promise<T>): Promise<T> {
+  const previous = writeQueues.get(db) ?? Promise.resolve();
+  const run = () => db.transaction((transaction) => work(transaction as unknown as ZelyqDb));
+  const next = previous.then(run, run);
+  writeQueues.set(
+    db,
+    next.catch(() => undefined),
+  );
+  return next;
 }
 
 export function teamRepository(db: ZelyqDb) {
@@ -105,6 +118,47 @@ export function teamRepository(db: ZelyqDb) {
     async findBySlug(slug: string): Promise<Team | null> {
       const rows = await db.select(teamColumns).from(teams).where(eq(teams.slug, slug)).limit(1);
       return rows[0] ? toTeam(rows[0]) : null;
+    },
+
+    /** The team an earlier address of a team now points to. */
+    async findByOldSlug(slug: string): Promise<Team | null> {
+      const rows = await db
+        .select(teamColumns)
+        .from(teamSlugRedirects)
+        .innerJoin(teams, eq(teams.id, teamSlugRedirects.teamId))
+        .where(eq(teamSlugRedirects.slug, slug))
+        .limit(1);
+      return rows[0] ? toTeam(rows[0]) : null;
+    },
+
+    /**
+     * A new name and/or address. The old address keeps pointing to the team; taking back one of
+     * its own old addresses removes that pointer.
+     */
+    async rename(id: string, input: { name?: string; slug?: string }): Promise<void> {
+      // One transaction: no moment where the old address belongs to nobody.
+      await inTransaction(db, async (tx) => {
+        const current = await tx.select({ slug: teams.slug }).from(teams).where(eq(teams.id, id));
+        const before = current[0]?.slug;
+        if (input.slug !== undefined && before && before !== input.slug) {
+          // Taking back one of its own old addresses: that pointer goes.
+          await tx
+            .delete(teamSlugRedirects)
+            .where(and(eq(teamSlugRedirects.slug, input.slug), eq(teamSlugRedirects.teamId, id)));
+        }
+        await tx
+          .update(teams)
+          .set({
+            ...(input.name !== undefined ? { name: input.name } : {}),
+            ...(input.slug !== undefined ? { slug: input.slug } : {}),
+          })
+          .where(eq(teams.id, id));
+        if (input.slug !== undefined && before && before !== input.slug) {
+          await tx
+            .insert(teamSlugRedirects)
+            .values({ slug: before, teamId: id, createdAt: new Date().toISOString() });
+        }
+      });
     },
 
     async addMember(teamId: string, userId: string, role: Role): Promise<void> {

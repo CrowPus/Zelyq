@@ -32,6 +32,11 @@ export interface ChatState {
     activity: AgentActivity[];
   } | null;
   busy: boolean;
+  /**
+   * What the person said while the turn runs (the agent takes each in before its next step):
+   * shown under the live reply, and joined to the conversation after it when the turn ends.
+   */
+  addedMidTurn: Message[];
   error: string | null;
   /**
    * Something worth knowing that is not a failure — a collaborator's commits
@@ -70,6 +75,7 @@ export const INITIAL: ChatState = {
   messages: [],
   streaming: null,
   busy: false,
+  addedMidTurn: [],
   error: null,
   notice: null,
   tokensIn: 0,
@@ -196,36 +202,61 @@ export function useChatSocket(projectId: string, onFilesChanged?: (paths: string
           ...(override?.notifyWhenDone ? { notifyWhenDone: true } : {}),
         }),
       );
-      setState((previous) => ({
-        ...previous,
-        busy: true,
-        error: null,
-        messages: [
-          ...previous.messages,
-          {
-            id: `local_${Date.now()}`,
-            sessionId: "",
-            role: "user",
-            content: message,
-            thinking: null,
-            toolCalls: [],
-            attachments: override?.attachments ?? [],
-            // Mirror what the server will persist, so the sent bubble shows
-            // its `/` mentions the moment it appears, not only after reload.
-            mentions:
-              override?.skills?.length || override?.agents?.length || override?.plugins?.length
-                ? {
-                    skills: override.skills ?? [],
-                    agents: override.agents ?? [],
-                    plugins: override.plugins ?? [],
-                  }
-                : null,
-            tokensIn: 0,
-            tokensOut: 0,
-            createdAt: new Date().toISOString(),
-          },
-        ],
-      }));
+      setState((previous) => {
+        // Said while the agent works: it takes it in before its next step; shown under its
+        // live reply until the turn ends.
+        if (previous.busy) {
+          return {
+            ...previous,
+            addedMidTurn: [
+              ...previous.addedMidTurn,
+              {
+                id: `local_${Date.now()}`,
+                sessionId: "",
+                role: "user" as const,
+                content: message,
+                thinking: null,
+                toolCalls: [],
+                attachments: [],
+                mentions: null,
+                tokensIn: 0,
+                tokensOut: 0,
+                createdAt: new Date().toISOString(),
+              },
+            ],
+          };
+        }
+        return {
+          ...previous,
+          busy: true,
+          error: null,
+          messages: [
+            ...previous.messages,
+            {
+              id: `local_${Date.now()}`,
+              sessionId: "",
+              role: "user",
+              content: message,
+              thinking: null,
+              toolCalls: [],
+              attachments: override?.attachments ?? [],
+              // Mirror what the server will persist, so the sent bubble shows
+              // its `/` mentions the moment it appears, not only after reload.
+              mentions:
+                override?.skills?.length || override?.agents?.length || override?.plugins?.length
+                  ? {
+                      skills: override.skills ?? [],
+                      agents: override.agents ?? [],
+                      plugins: override.plugins ?? [],
+                    }
+                  : null,
+              tokensIn: 0,
+              tokensOut: 0,
+              createdAt: new Date().toISOString(),
+            },
+          ],
+        };
+      });
     },
     [],
   );
@@ -255,6 +286,8 @@ export function reduce(
         browser: null,
         body: RESTING,
         messages: message.history,
+        // The server's history already holds what was added mid-turn.
+        addedMidTurn: [],
       };
 
     case "pong":
@@ -395,7 +428,12 @@ export function reduce(
         streaming: null,
         browser: null,
         body: onRest(state.body, Date.now()),
-        messages: [...state.messages, { ...finished, toolCalls: state.streaming?.toolCalls ?? [] }],
+        messages: [
+          ...state.messages,
+          { ...finished, toolCalls: state.streaming?.toolCalls ?? [] },
+          ...state.addedMidTurn,
+        ],
+        addedMidTurn: [],
       };
     }
 
@@ -421,8 +459,10 @@ export function reduce(
                 tokensOut: 0,
                 createdAt: new Date().toISOString(),
               },
+              ...state.addedMidTurn,
             ]
-          : state.messages,
+          : [...state.messages, ...state.addedMidTurn],
+        addedMidTurn: [],
       };
 
     case "notice":
@@ -437,6 +477,10 @@ export function reduce(
         // look the same as one that ended cleanly.
         body: { ...onRest(state.body, Date.now()), tension: Math.max(0.5, state.body.tension) },
         error: message.message,
+        // What was added mid-turn stays in the conversation, as it was said.
+        ...(state.addedMidTurn.length > 0
+          ? { messages: [...state.messages, ...state.addedMidTurn], addedMidTurn: [] }
+          : {}),
       };
 
     default:

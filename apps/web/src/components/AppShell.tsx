@@ -49,6 +49,7 @@ import { api } from "../lib/api";
 import { t } from "../lib/i18n";
 import { roleName } from "../lib/roles";
 import { globalPaths, type TeamPaths, teamKey, teamPaths, useTeamPaths } from "../lib/routes";
+import { AgentConnectCard } from "./AgentConnect";
 import { AnnouncementBanner } from "./AnnouncementBanner";
 import { BackgroundField } from "./BackgroundField";
 import { openCommandPalette, openShortcuts } from "./command-palette-store";
@@ -500,6 +501,9 @@ function SidebarContent({
         })}
       </nav>
 
+      {/* Bring your AI agent: for admins (they make agents), in the open sidebar, until dismissed. */}
+      {open && isAdmin && !app && !hidden.agents && <AgentConnectCard to={p.agents} />}
+
       <div
         className={`flex shrink-0 flex-col gap-0.5 border-t border-border-default py-2 ${open ? "px-3" : "items-center px-2"}`}
       >
@@ -548,6 +552,32 @@ function SidebarContent({
   );
 }
 
+/**
+ * Each sidebar icon moves its own way when its link is hovered or opened (index.css,
+ * `.nav-icon`): the Vault's key turns, the rocket lifts off, the gears spin. Nothing moves
+ * for someone who asked for less motion.
+ */
+const NAV_MOTION = new Map<unknown, string>([
+  [House, "hop"],
+  [LayoutGrid, "pop"],
+  [Palette, "wiggle"],
+  [Bot, "tilt"],
+  [Workflow, "slide"],
+  [Rocket, "launch"],
+  [ServerCog, "spin"],
+  [KeyRound, "turn"],
+  [Users, "pop"],
+  [SlidersHorizontal, "slide"],
+  [Shield, "pulse"],
+  [LayoutDashboard, "pop"],
+  [Sparkles, "twinkle"],
+  [Variable, "wiggle"],
+  [GitBranch, "slide"],
+  [Camera, "pop"],
+  [Settings, "spin"],
+  [ArrowLeft, "back"],
+]);
+
 function SideLink({
   to,
   label,
@@ -584,7 +614,12 @@ function SideLink({
           className="absolute top-1.5 bottom-1.5 left-0 w-[3px] rounded-full bg-accent"
         />
       )}
-      <Icon size={16} strokeWidth={1.75} className={`shrink-0 ${active ? "text-accent" : ""}`} />
+      <Icon
+        size={16}
+        strokeWidth={1.75}
+        data-motion={NAV_MOTION.get(Icon) ?? "pop"}
+        className={`nav-icon shrink-0 ${active ? "text-accent" : ""}`}
+      />
       {open && <span className="truncate">{label}</span>}
     </Link>
   );

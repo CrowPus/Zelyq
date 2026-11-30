@@ -20,6 +20,8 @@ import { INTERRUPTED_NOTE } from "../src/ws/gateway.js";
 /** Resolved by the test to let the fake agent finish its turn. */
 let release: () => void = () => undefined;
 let prompts = 0;
+/** What was sent to the running turn (a message while the agent works). */
+const steered: string[] = [];
 
 function fakeAgent() {
   return http.createServer((req, res) => {
@@ -66,6 +68,18 @@ function fakeAgent() {
           tokensIn: 0,
           tokensOut: 0,
         });
+      });
+      return;
+    }
+    if (req.method === "POST" && req.url?.match(/^\/sessions\/.+\/steer$/)) {
+      let body = "";
+      req.on("data", (chunk) => {
+        body += chunk;
+      });
+      req.on("end", () => {
+        steered.push(JSON.parse(body).text);
+        res.writeHead(200, { "content-type": "application/json" });
+        res.end(JSON.stringify({ accepted: true }));
       });
       return;
     }
@@ -195,8 +209,8 @@ test("a tab that reconnects mid-turn is caught up, and a second prompt waits its
   });
   await new Promise((r) => setTimeout(r, 100));
 
-  // Second tab: replayed what it missed, refused a second prompt, then sees
-  // the end of the same turn.
+  // Second tab: replayed what it missed, sends a message to the running turn (it goes to the
+  // agent as it works, not refused), then sees the end of the same turn.
   const second = open(project.id);
   const seen: Array<{ type: string; [k: string]: unknown }> = [];
   await new Promise<void>((resolve, reject) => {
@@ -207,7 +221,15 @@ test("a tab that reconnects mid-turn is caught up, and a second prompt waits its
       if (msg.type === "text.delta" && msg.text === "First half. ") {
         second.send(JSON.stringify({ type: "prompt", message: "and also this" }));
       }
-      if (msg.type === "error" && msg.code === "conflict") release();
+      if (msg.type === "text.delta" && msg.text === "First half. ") {
+        // Once the running turn has the message, let it finish.
+        const wait = setInterval(() => {
+          if (steered.length > 0) {
+            clearInterval(wait);
+            release();
+          }
+        }, 20);
+      }
       if (msg.type === "turn.end") {
         second.close();
         resolve();
@@ -222,10 +244,8 @@ test("a tab that reconnects mid-turn is caught up, and a second prompt waits its
   const history = (seen[0] as { history?: Array<{ role: string }> }).history ?? [];
   assert.equal(history.filter((m) => m.role === "assistant").length, 0);
   assert.ok(types.includes("turn.start"), "the reconnected tab knows a turn is running");
-  assert.ok(
-    seen.some((m) => m.type === "error" && m.code === "conflict"),
-    "the second prompt is refused while the first turn runs",
-  );
+  assert.deepEqual(steered, ["and also this"], "the second message went to the running turn");
+  assert.ok(!seen.some((m) => m.type === "error"), "nothing was refused");
   const text = seen
     .filter((m) => m.type === "text.delta")
     .map((m) => m.text)

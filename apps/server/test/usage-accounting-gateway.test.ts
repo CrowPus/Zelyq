@@ -220,9 +220,8 @@ test("two turns leave the session total at their sum, not at a compounded runnin
         turnsSeen += 1;
         if (turnsSeen === 1) {
           // `turn.end` is broadcast before the gateway's own `finally` has
-          // released the room, so a prompt sent on this tick comes back as a
-          // conflict. Retry until it is accepted — the same thing the real UI
-          // does when someone types fast.
+          // released the room: a prompt sent on this tick is said "mid-turn"
+          // and gets a turn of its own straight after.
           sendSecond();
         } else {
           ws.close();

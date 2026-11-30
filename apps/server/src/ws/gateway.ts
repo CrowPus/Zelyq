@@ -49,6 +49,22 @@ interface Room {
    * conversation with no sign of the build still going. Cleared when the turn
    * ends; see `LIVE_REPLAY_MAX_BYTES`. */
   live: { events: string[]; bytes: number; full: boolean; messageIds: Set<string> };
+  /**
+   * Said while a turn ran but too late for it (it was ending): each gets a turn of its own,
+   * in order, once the running one is over. Already in the transcript.
+   */
+  queued: Said[];
+  /** Taken by the running turn (so a hand-back is matched to who said it). */
+  steered: Said[];
+  /** The running chat's own settings (mode, model, notify), reused for a queued message's turn. */
+  settings: TurnOverride;
+}
+
+/** A message said while a turn ran: who, what, and its stored row. */
+interface Said {
+  userId: string;
+  text: string;
+  id: string;
 }
 
 /** Above this, a running turn's replay keeps everything except more text. */
@@ -79,6 +95,8 @@ type TurnOverride = {
   autoMode?: boolean;
   /** Tell the person when the turn ends. */
   notifyWhenDone?: boolean;
+  /** The stored messages this prompt is (said mid-turn and saved then): not saved again. */
+  savedIds?: string[];
 };
 
 /** What one connection is allowed to do, decided once at handshake time. */
@@ -252,6 +270,9 @@ export class ChatGateway {
     }
 
     if (message.type === "abort") {
+      // Stop means stop: what was said meanwhile stays in the conversation, unanswered.
+      room.queued = [];
+      room.steered = [];
       room.turn?.abort();
       await this.agent.abort(room.sessionId);
       return;
@@ -279,24 +300,103 @@ export class ChatGateway {
     override: TurnOverride = {},
   ): Promise<void> {
     if (room.turn || room.busy) {
-      this.broadcast(room, {
-        type: "error",
-        sessionId: room.sessionId,
-        code: "conflict",
-        message: "A turn is already running. Stop it before sending another prompt.",
-        fatal: false,
-      });
+      // Files, `/` picks and settings need a turn of their own; only words join a running one.
+      if (
+        override.attachmentIds?.length ||
+        override.skills?.length ||
+        override.plugins?.length ||
+        override.agents?.length
+      ) {
+        this.broadcast(room, {
+          type: "error",
+          sessionId: room.sessionId,
+          code: "conflict",
+          message:
+            "The agent is working. A message with files or a / pick waits until it is done; words can be sent now.",
+          fatal: false,
+        });
+        return;
+      }
+      // Like talking to a colleague mid-task: the running turn takes it in before its next step.
+      await this.steer(room, userId, prompt);
       return;
     }
     room.busy = true;
+    // The chat's settings for this turn, so a message said too late for it is answered the same way.
+    if (!override.savedIds) {
+      room.settings = {
+        provider: override.provider,
+        model: override.model,
+        engineerMode: override.engineerMode,
+        architectMode: override.architectMode,
+        autoMode: override.autoMode,
+        notifyWhenDone: override.notifyWhenDone,
+      };
+    }
     room.live = { events: [], bytes: 0, full: false, messageIds: new Set() };
     try {
       await this.startTurn(room, userId, prompt, override);
     } finally {
       room.busy = false;
       room.live = { events: [], bytes: 0, full: false, messageIds: new Set() };
-      this.releaseIfIdle(room);
+      room.steered = [];
+      this.answerQueued(room);
     }
+  }
+
+  /** What was said too late for the last turn: a turn of its own, now, in the chat's settings. */
+  private answerQueued(room: Room): void {
+    if (room.busy || room.turn) return;
+    const next = room.queued.splice(0);
+    if (next.length === 0) {
+      this.releaseIfIdle(room);
+      return;
+    }
+    const last = next[next.length - 1] as Said;
+    void this.runTurn(room, last.userId, next.map((one) => one.text).join("\n\n"), {
+      ...room.settings,
+      savedIds: next.map((one) => one.id),
+    }).catch((error) => this.log.error(error, "could not answer a message sent mid-turn"));
+  }
+
+  /**
+   * A message while the agent works: saved where it was said, then handed to the running turn
+   * (taken in before its next step). When that turn is already ending, it waits for a turn of
+   * its own, straight after.
+   */
+  private async steer(room: Room, userId: string, prompt: string): Promise<void> {
+    const text = prompt.trim().slice(0, 20_000);
+    if (!text) return;
+    const id = newId("message");
+    await this.store.messages.append({
+      id,
+      sessionId: room.sessionId,
+      role: "user",
+      content: text,
+      thinking: null,
+      toolCalls: [],
+      attachments: [],
+      mentions: null,
+      snapshotId: null,
+      tokensIn: 0,
+      tokensOut: 0,
+      createdAt: new Date().toISOString(),
+    });
+    // Counted as handed over before the agent answers: its hand-back can arrive first.
+    const said: Said = { userId, text, id };
+    room.steered.push(said);
+    const taken = room.turn
+      ? await this.agent.steer(room.sessionId, text).catch(() => false)
+      : false;
+    if (!taken) {
+      const at = room.steered.indexOf(said);
+      if (at >= 0) {
+        room.steered.splice(at, 1);
+        room.queued.push(said);
+      }
+    }
+    // The turn ended while this was on its way: nothing will pick it up, so answer it now.
+    this.answerQueued(room);
   }
 
   private async startTurn(
@@ -439,7 +539,8 @@ export class ChatGateway {
       tokensOut: 0,
       createdAt: new Date().toISOString(),
     };
-    await this.store.messages.append(userMessage);
+    // Said mid-turn and saved then: not saved a second time.
+    if (!override.savedIds?.length) await this.store.messages.append(userMessage);
 
     const history = await this.store.messages.listForSession(room.sessionId);
     // Minted for whoever sent this prompt, and sent with it — see `bridgeTokens`
@@ -629,8 +730,11 @@ export class ChatGateway {
         ...(stackInfo.projectDescription
           ? { projectDescription: stackInfo.projectDescription }
           : {}),
-        // Everything except the message we just stored — that is the prompt.
-        history: history.slice(0, -1),
+        // Everything except the message(s) this prompt is.
+        history: history.filter(
+          (row) =>
+            !(override.savedIds?.length ? override.savedIds : [userMessage.id]).includes(row.id),
+        ),
       });
       // Keeps the stored row an honest record of what actually ran, rather
       // than what it happened to be created with — the same gap that let
@@ -872,6 +976,25 @@ export class ChatGateway {
           continue;
         }
 
+        // How a mid-turn message fared is the gateway's business, not a banner for the page.
+        if (event.type === "notice" && event.code.startsWith("steer_")) {
+          if (event.code === "steer_left") {
+            let left: string[] = [];
+            try {
+              left = JSON.parse(event.message) as string[];
+            } catch {
+              left = [];
+            }
+            // Handed back: answered by a turn of their own, as whoever said each.
+            for (const text of left) {
+              const at = room.steered.findIndex((one) => one.text === text);
+              const said = at >= 0 ? room.steered.splice(at, 1)[0] : undefined;
+              room.queued.push(said ?? { userId, text, id: "" });
+            }
+          }
+          continue;
+        }
+
         this.broadcast(room, event);
 
         switch (event.type) {
@@ -1046,6 +1169,9 @@ export class ChatGateway {
       turn: null,
       busy: false,
       live: { events: [], bytes: 0, full: false, messageIds: new Set() },
+      queued: [],
+      steered: [],
+      settings: {},
     };
     this.rooms.set(projectId, room);
     return room;

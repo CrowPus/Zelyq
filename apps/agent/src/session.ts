@@ -1806,6 +1806,50 @@ export class AgentSession {
     this.abortController?.abort();
   }
 
+  /** What the person said while this turn runs, waiting for the agent's next step. */
+  private steering: string[] = [];
+
+  /**
+   * A message sent while the agent works (like talking to a colleague mid-task): true when the
+   * running turn will take it in before its next step; false when no turn is running (it then
+   * starts a turn of its own).
+   */
+  steer(text: string): boolean {
+    // A request runs (Auto Mode passes included): its next step or pass takes it in.
+    if (!(this.busy || this.requestInFlight) || this.stopRequested) return false;
+    this.steering.push(text.slice(0, 20_000));
+    return true;
+  }
+
+  /**
+   * At the end of a request: what was said too late for it (it was ending), handed back so a
+   * turn of its own answers it. A Stop drops it: the person said to stop.
+   */
+  handBackSteering(emit: Emit): void {
+    if (this.steering.length === 0) return;
+    const left = this.steering.splice(0);
+    if (this.stopRequested) return;
+    emit({ type: "notice", sessionId: this.id, code: "steer_left", message: JSON.stringify(left) });
+  }
+
+  /** Puts what the person said meanwhile into the conversation. Whether there was any. */
+  private takeSteering(emit: Emit): boolean {
+    if (this.steering.length === 0) return false;
+    const said = this.steering.splice(0);
+    this.conversation.addUserMessage(
+      `While you were working, the person added:\n\n${said.join("\n\n")}\n\n` +
+        "Take it into account from now on: if it changes what to do, change course; if it is a " +
+        "question, answer it in your reply. Then carry on with the work.",
+    );
+    emit({
+      type: "notice",
+      sessionId: this.id,
+      code: "steer_taken",
+      message: String(said.length),
+    });
+    return true;
+  }
+
   /**
    * The person sent a request — as opposed to an Auto Mode pass, which carries
    * on the request already running. Returns false while one is in flight: the
@@ -2930,6 +2974,8 @@ export class AgentSession {
     try {
       for (let iteration = 0; iteration < this.options.maxIterations; iteration++) {
         if (signal.aborted) break;
+        // Said while the last step ran: heard before the next one.
+        this.takeSteering(emit);
 
         // Near the step cap, tell the model once so it can wrap up rather
         // than be cut mid-work. Skipped for tiny caps, where there is nothing
@@ -3142,6 +3188,8 @@ export class AgentSession {
           result.toolCalls.length === 0 && assistantText.slice(textBeforeStep).trim().length > 0;
 
         if (result.toolCalls.length === 0) {
+          // About to finish, but the person said something meanwhile: answer it first.
+          if (this.takeSteering(emit)) continue;
           if (verificationNeeded) {
             verificationNeeded = false;
             const check = await this.needsVerification(toolContext);

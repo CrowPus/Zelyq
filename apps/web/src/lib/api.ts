@@ -1113,8 +1113,35 @@ export const api = {
 
   listTeams: () => request<{ teams: TeamMembership[] }>("/teams"),
 
-  createTeam: (name: string) =>
-    request<{ team: TeamMembership }>("/teams", { method: "POST", body: JSON.stringify({ name }) }),
+  createTeam: (name: string, slug?: string) =>
+    request<{ team: TeamMembership }>("/teams", {
+      method: "POST",
+      body: JSON.stringify(slug ? { name, slug } : { name }),
+    }),
+
+  /** Whether a team address is free (for this team), and a free one from the name. */
+  teamAddress: (input: { slug: string; name?: string; team?: string }) =>
+    request<{
+      slug: string;
+      available: boolean;
+      problem: string | null;
+      suggestion: string | null;
+    }>(
+      `/teams/address?${new URLSearchParams(
+        Object.entries(input).filter((entry): entry is [string, string] => Boolean(entry[1])),
+      ).toString()}`,
+    ),
+
+  /** A team's new name and/or address (admins). The old address keeps opening it. */
+  updateTeam: (teamId: string, input: { name?: string; slug?: string }) =>
+    request<{ team: TeamMembership }>(`/teams/${teamId}`, {
+      method: "PATCH",
+      body: JSON.stringify(input),
+    }),
+
+  /** Where one of my teams moved to, from an old address. */
+  teamMoved: (slug: string) =>
+    request<{ id: string; slug: string }>(`/teams/moved/${encodeURIComponent(slug)}`),
 
   listMembers: (teamId: string) => request<{ members: TeamMember[] }>(`/teams/${teamId}/members`),
 
