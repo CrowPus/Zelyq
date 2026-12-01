@@ -83,6 +83,10 @@ export const ID_PREFIXES = {
   opsSheetVersion: "osv",
   agentReference: "arf",
   agentOauthGrant: "aog",
+  oauthApp: "oap",
+  oauthAppAuthorization: "oaa",
+  oauthAppToken: "oat",
+  oauthAppDelivery: "oad",
 } as const;
 
 export type IdKind = keyof typeof ID_PREFIXES;

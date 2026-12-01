@@ -124,6 +124,13 @@ export const AUDIT_ACTION_LABELS: Record<AuditAction, string> = {
   "provider.auth_configured": t("configured Supabase auth"),
   "provider.migration_applied": t("applied a Supabase migration"),
   "provider.function_deployed": t("deployed a Supabase Edge Function"),
+  "oauth_app.created": t("registered an app that connects to Zelyq"),
+  "oauth_app.updated": t("changed an app that connects to Zelyq"),
+  "oauth_app.deleted": t("deleted an app that connects to Zelyq"),
+  "oauth_app.secret_reset": t("made a new secret for an app"),
+  "oauth_app.visibility_changed": t("made an app public or private"),
+  "oauth_app.authorized": t("connected an outside app"),
+  "oauth_app.revoked": t("disconnected an outside app"),
 };
 
 /** A short, human phrase for what `detail` actually says — never the raw JSON. */

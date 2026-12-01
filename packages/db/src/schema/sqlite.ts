@@ -1355,6 +1355,137 @@ export const agentOauthGrants = sqliteTable(
 );
 
 // ---------------------------------------------------------------------------
+// OAuth apps: outside tools a person lets act on a team (docs/oauth-apps.md)
+// ---------------------------------------------------------------------------
+
+/**
+ * An outside tool registered by a team's admin. It reaches only its own team
+ * until its website is proven (a DNS record) and it is made public. Secrets
+ * are kept as SHA-256 fingerprints; the events signing secret is encrypted,
+ * since Zelyq signs with it.
+ */
+export const oauthApps = sqliteTable(
+  "oauth_apps",
+  {
+    id: text("id").primaryKey(),
+    teamId: text("team_id")
+      .notNull()
+      .references(() => teams.id, { onDelete: "cascade" }),
+    clientId: text("client_id").notNull(),
+    name: text("name").notNull(),
+    description: text("description").notNull().default(""),
+    website: text("website").notNull(),
+    logoUrl: text("logo_url"),
+    /** JSON array of the exact addresses a sign-in may return to. */
+    redirectUris: text("redirect_uris").notNull().default("[]"),
+    /** JSON array of the scopes the app may ask for. */
+    scopes: text("scopes").notNull().default("[]"),
+    /** Null: a public client (a phone or desktop app), which must use PKCE. */
+    secretHash: text("secret_hash"),
+    secretHint: text("secret_hint"),
+    /** "private" (its own team only) or "public" (anyone, once verified). */
+    visibility: text("visibility").notNull().default("private"),
+    verifyToken: text("verify_token").notNull(),
+    verifiedHost: text("verified_host"),
+    verifiedAt: text("verified_at"),
+    eventsUrl: text("events_url"),
+    /** JSON array of the event types sent to `eventsUrl`. */
+    events: text("events").notNull().default("[]"),
+    eventsSecret: text("events_secret"),
+    createdBy: text("created_by"),
+    createdAt: text("created_at").notNull(),
+    updatedAt: text("updated_at").notNull(),
+  },
+  (table) => ({
+    clientIdx: uniqueIndex("oauth_apps_client_idx").on(table.clientId),
+    teamIdx: index("oauth_apps_team_idx").on(table.teamId),
+  }),
+);
+
+/** A person's yes: this app may act as them on this team, within these scopes. */
+export const oauthAppAuthorizations = sqliteTable(
+  "oauth_app_authorizations",
+  {
+    id: text("id").primaryKey(),
+    appId: text("app_id")
+      .notNull()
+      .references(() => oauthApps.id, { onDelete: "cascade" }),
+    userId: text("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    teamId: text("team_id")
+      .notNull()
+      .references(() => teams.id, { onDelete: "cascade" }),
+    scopes: text("scopes").notNull().default("[]"),
+    createdAt: text("created_at").notNull(),
+    lastUsedAt: text("last_used_at"),
+  },
+  (table) => ({
+    uniqueIdx: uniqueIndex("oauth_app_authorizations_unique_idx").on(
+      table.appId,
+      table.userId,
+      table.teamId,
+    ),
+    userIdx: index("oauth_app_authorizations_user_idx").on(table.userId),
+    teamIdx: index("oauth_app_authorizations_team_idx").on(table.teamId),
+  }),
+);
+
+/**
+ * The one-time code, then access and refresh tokens, of an authorization.
+ * Only fingerprints are stored. A refresh token is used once; using one
+ * twice ends its whole family (it was stolen, or the app has a bug).
+ */
+export const oauthAppTokens = sqliteTable(
+  "oauth_app_tokens",
+  {
+    id: text("id").primaryKey(),
+    authorizationId: text("authorization_id")
+      .notNull()
+      .references(() => oauthAppAuthorizations.id, { onDelete: "cascade" }),
+    kind: text("kind").notNull(),
+    tokenHash: text("token_hash").notNull(),
+    familyId: text("family_id").notNull(),
+    scopes: text("scopes").notNull().default("[]"),
+    redirectUri: text("redirect_uri"),
+    codeChallenge: text("code_challenge"),
+    expiresAt: text("expires_at").notNull(),
+    usedAt: text("used_at"),
+    createdAt: text("created_at").notNull(),
+  },
+  (table) => ({
+    tokenIdx: uniqueIndex("oauth_app_tokens_token_idx").on(table.tokenHash),
+    authorizationIdx: index("oauth_app_tokens_authorization_idx").on(table.authorizationId),
+    familyIdx: index("oauth_app_tokens_family_idx").on(table.familyId),
+  }),
+);
+
+/** Events for an app's events address: written first, then sent, retried for a day. */
+export const oauthAppDeliveries = sqliteTable(
+  "oauth_app_deliveries",
+  {
+    id: text("id").primaryKey(),
+    appId: text("app_id")
+      .notNull()
+      .references(() => oauthApps.id, { onDelete: "cascade" }),
+    teamId: text("team_id").notNull(),
+    type: text("type").notNull(),
+    data: text("data").notNull().default("{}"),
+    /** "pending", "delivered" or "failed". */
+    status: text("status").notNull().default("pending"),
+    attempts: integer("attempts").notNull().default(0),
+    nextAttemptAt: text("next_attempt_at").notNull(),
+    deliveredAt: text("delivered_at"),
+    lastError: text("last_error"),
+    createdAt: text("created_at").notNull(),
+  },
+  (table) => ({
+    appIdx: index("oauth_app_deliveries_app_idx").on(table.appId, table.createdAt),
+    dueIdx: index("oauth_app_deliveries_due_idx").on(table.status, table.nextAttemptAt),
+  }),
+);
+
+// ---------------------------------------------------------------------------
 // Ops: the team's DevOps engineer (docs: co-founders 072/073)
 // ---------------------------------------------------------------------------
 
@@ -2110,6 +2241,10 @@ export const schema = {
   teams,
   teamMembers,
   teamSlugRedirects,
+  oauthApps,
+  oauthAppAuthorizations,
+  oauthAppTokens,
+  oauthAppDeliveries,
   authSessions,
   emailLinks,
   oidcIdentities,

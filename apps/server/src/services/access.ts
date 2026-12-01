@@ -32,7 +32,12 @@ export class AccessControl {
   /** Told about every recorded change (events to an account service). */
   onChange?: (
     action: AuditAction,
-    entry: { userId: string; teamId: string | null; detail: Record<string, unknown> },
+    entry: {
+      userId: string;
+      teamId: string | null;
+      projectId?: string | null;
+      detail: Record<string, unknown>;
+    },
   ) => void;
 
   /** Managed mode: the account service's name; server-wide changes are refused here. */
@@ -151,6 +156,7 @@ export class AccessControl {
     this.onChange?.(entry.action, {
       userId: user.id,
       teamId: entry.teamId,
+      projectId: entry.projectId ?? null,
       detail: entry.detail ?? {},
     });
     this.activity?.fromAudit(entry.action, {

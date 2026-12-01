@@ -21,6 +21,7 @@ import { registerAgentConnectionRoutes } from "./routes/agent-connections.js";
 import { registerAgentOAuthRoutes } from "./routes/agent-oauth.js";
 import { registerAgentPlatformRoutes } from "./routes/agent-platform.js";
 import { registerAgentRoutes } from "./routes/agents.js";
+import { registerApiV1Routes } from "./routes/api-v1.js";
 import { registerAttachmentRoutes } from "./routes/attachments.js";
 import { registerAuthRoutes, SESSION_COOKIE } from "./routes/auth.js";
 import { registerConnectorRoutes } from "./routes/connectors.js";
@@ -32,6 +33,7 @@ import { registerGuideRoutes } from "./routes/guide.js";
 import { registerImageBridgeRoutes } from "./routes/image-bridge.js";
 import { registerImageRoutes } from "./routes/images.js";
 import { registerMessageRoutes } from "./routes/messages.js";
+import { registerOAuthAppRoutes } from "./routes/oauth-apps.js";
 import { registerOpsRoutes } from "./routes/ops.js";
 import { registerPipelineRoutes } from "./routes/pipelines.js";
 import { registerPlanRoutes } from "./routes/plans.js";
@@ -83,6 +85,7 @@ import { ImageGenerationService } from "./services/image-generation.js";
 import { ensureInspectorScript } from "./services/inspector-script.js";
 import { MailService } from "./services/mail.js";
 import { MessagesToPeople } from "./services/messages-to-people.js";
+import { OAuthAppService } from "./services/oauth-apps.js";
 import { deepHealth, ErrorTracker, HealthWatch, RequestStats } from "./services/observability.js";
 import { missingAccess } from "./services/ops/access.js";
 import { ActionList } from "./services/ops/actions.js";
@@ -168,6 +171,8 @@ export interface ZelyqServer {
   opsChannels: ChannelService;
   /** Team connections (Integrations): exposed so tests can stand in for the services. */
   connectors: ConnectorService;
+  /** Outside tools connected with OAuth: exposed so tests can stand in for DNS and the network. */
+  oauthApps: OAuthAppService;
   /** Moves tokens pasted in Ops → Alerts before into Integrations (run at start; exposed for tests). */
   moveChannelTokens: () => Promise<void>;
   /** The editor's chat: exposed so tests can reach what happens when a turn ends. */
@@ -322,7 +327,19 @@ export async function buildServer(config: ServerConfig): Promise<ZelyqServer> {
       });
     }
   };
+  // Outside tools connected with OAuth: their tokens, and the events they asked for.
+  const oauthApps = new OAuthAppService(store, access, secrets, {
+    publicUrl: config.publicUrl ?? null,
+    log: (error, message) => app.log.warn({ err: error }, message),
+    // Set once the switches exist (below).
+  });
   access.onChange = (action, entry) => {
+    if (entry.teamId && (action === "project.created" || action === "project.deleted")) {
+      oauthApps.emit(entry.teamId, action === "project.created" ? "app.created" : "app.deleted", {
+        app_id: entry.projectId ?? null,
+        name: entry.detail.name ?? null,
+      });
+    }
     if (action === "team.member_added") {
       eventsOut.emit("team.member_added", {
         teamId: entry.teamId,
@@ -836,6 +853,13 @@ export async function buildServer(config: ServerConfig): Promise<ZelyqServer> {
     // missing asset would turn a broken `<img src>` or a stale bundle
     // reference into a silent 200 that no log or monitor ever flags.
     if (config.webDir && isNavigation(request.url, request.headers.accept)) {
+      // The yes-or-no page for outside tools is never shown inside another site's frame,
+      // where a hidden "Allow" could be clicked.
+      if (request.url.startsWith("/oauth/")) {
+        reply
+          .header("x-frame-options", "DENY")
+          .header("content-security-policy", "frame-ancestors 'none'");
+      }
       reply
         .type("text/html")
         .header("cache-control", "no-cache")
@@ -1115,6 +1139,29 @@ export async function buildServer(config: ServerConfig): Promise<ZelyqServer> {
   });
   registerVaultKeyRoutes(app, { keys: vaultKeys, access });
   registerDeployRoutes(app, { access, deploys });
+  deploys.finished = (deployment) =>
+    oauthApps.emit(deployment.teamId, "deployment.finished", {
+      deployment_id: deployment.id,
+      environment_id: deployment.environmentId,
+      app: deployment.app,
+      number: deployment.number,
+      status: deployment.status,
+      kind: deployment.kind,
+      url: deployment.url,
+    });
+  oauthApps.options.featureOn = (userId, teamId) => support.enabled("oauth_apps", userId, teamId);
+  registerOAuthAppRoutes(app, { apps: oauthApps, access });
+  registerApiV1Routes(app, {
+    apps: oauthApps,
+    access,
+    store,
+    projects,
+    pipelines,
+    deploys,
+    support,
+    teamStatus,
+    limits: usage,
+  });
   const opsBrain = new OpsBrain(ops, settings, agent, config.serverInternalUrl);
   const opsVoice = new OpsVoice(ops, opsBrain, settings);
   registerOpsRoutes(app, {
@@ -1147,6 +1194,7 @@ export async function buildServer(config: ServerConfig): Promise<ZelyqServer> {
     triggers: pipelineTriggers,
     serviceKeys: vaultKeys,
     plugins: pipelinePlugins,
+    appApi: { apps: oauthApps, access, support, teamStatus },
   });
   registerProjectVariableRoutes(app, {
     variables,
@@ -1218,6 +1266,7 @@ export async function buildServer(config: ServerConfig): Promise<ZelyqServer> {
     activity.start();
     errors.start();
     eventsOut.start();
+    oauthApps.start();
     healthWatch.start();
     await deploys.recover();
     await usage.loadRunsAtOnce();
@@ -1236,6 +1285,7 @@ export async function buildServer(config: ServerConfig): Promise<ZelyqServer> {
   });
   app.addHook("onClose", async () => {
     previewIdle.stop();
+    oauthApps.stop();
     usage.stop();
     watch.stop();
     opsChannels.stop();
@@ -1403,6 +1453,15 @@ export async function buildServer(config: ServerConfig): Promise<ZelyqServer> {
               : undefined,
         },
       });
+      oauthApps.emit(run.teamId, "pipeline_run.finished", {
+        run_id: run.id,
+        pipeline_id: run.pipelineId,
+        number: run.number,
+        status: run.status,
+        trigger: run.trigger,
+        started_at: run.startedAt,
+        finished_at: run.finishedAt,
+      });
       // The watch hears every finished run: a deploying pipeline that failed is an alert.
       await watch
         .runFinished(run.teamId, run.pipelineId, run.status, `#${run.number}`)
@@ -1543,6 +1602,7 @@ export async function buildServer(config: ServerConfig): Promise<ZelyqServer> {
     watch,
     opsChannels,
     connectors,
+    oauthApps,
     moveChannelTokens,
     chatGateway: gateway,
     store,

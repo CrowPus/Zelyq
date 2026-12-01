@@ -56,6 +56,10 @@ export const SWITCHABLE_FEATURES = {
     label: "Deployments",
     routes: ["/api/teams/:teamId/environments", "/api/teams/:teamId/deployments"],
   },
+  oauth_apps: {
+    label: "Apps that connect to Zelyq (OAuth and the public API)",
+    routes: ["/api/teams/:teamId/oauth-apps", "/api/oauth/"],
+  },
   figma: { label: "Figma", routes: ["/api/integrations/figma"] },
   supabase: {
     label: "Supabase",

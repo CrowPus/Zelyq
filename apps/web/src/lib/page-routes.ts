@@ -21,6 +21,8 @@ export const PAGE_ROUTES: ReadonlyArray<
   ["^/account/?$", "ProfilePage"],
   ["^/admin/?$", "SettingsPage"],
   ["^/docs/?$", "DocsPage"],
+  ["^/docs/api/?$", "ApiDocsPage"],
+  ["^/oauth/authorize/?$", "OAuthAuthorizePage"],
   ["^/[^/]*/?$", "HomePage", ["/projects"]],
   ["^/[^/]+/apps/?$", "ProjectListPage", ["/projects"]],
   ["^/[^/]+/apps/[^/]+/(overview|settings)/?$", "AppDetailPage"],

@@ -14,6 +14,7 @@ and test, build and deploy them on your own machines. These pages follow the sid
 | [Configuration](./configuration.md) | Every setting and environment variable |
 | [Managed mode](./managed-mode.md) | Running Zelyq for other people: one login through your own account service, plans, and everything that service can do |
 | [Admin API](./admin-api.md) | How your own systems run a server: people and teams, plans, product numbers, health and errors, events, announcements, support |
+| [Connect your app to Zelyq](./oauth-apps.md) | For developers: OAuth sign-in, the public API (`/api/v1`) and signed events, so outside tools work with a person's team |
 
 ## Build
 

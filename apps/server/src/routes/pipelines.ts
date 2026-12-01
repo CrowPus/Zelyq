@@ -18,6 +18,7 @@ import type { RunnerService } from "../services/pipelines/runners.js";
 import type { PipelineService } from "../services/pipelines/service.js";
 import type { PipelineTriggerService } from "../services/pipelines/triggers.js";
 import type { VaultKeyService } from "../services/vault-keys.js";
+import { type AppApiDeps, isAppToken, startRunForApp } from "./api-v1.js";
 
 const sourceBody = z.object({ source: z.string().max(200_000) }).strict();
 const rerunBody = z.object({ fromStage: z.number().int().min(0).nullable().optional() }).strict();
@@ -44,6 +45,8 @@ export function registerPipelineRoutes(
     triggers: PipelineTriggerService;
     serviceKeys: VaultKeyService;
     plugins: PipelinePluginService;
+    /** Outside tools' tokens on the run API's address. */
+    appApi?: AppApiDeps;
   },
 ): void {
   const { access, pipelines, runners, keys, triggers, serviceKeys, plugins } = deps;
@@ -457,6 +460,10 @@ export function registerPipelineRoutes(
   app.post<{ Params: { pipelineId: string } }>("/api/v1/pipelines/:pipelineId/runs", {
     config: { rateLimit: { max: 60, timeWindow: "1 minute" } },
     handler: async (request, reply) => {
+      // An outside tool's OAuth token on the same address (docs/oauth-apps.md).
+      if (deps.appApi && isAppToken(request.headers.authorization)) {
+        return await startRunForApp(request, reply, { ...deps.appApi, pipelines });
+      }
       const context = await serviceKeys.authenticate(request.headers.authorization, request.ip);
       serviceKeys.requireScope(context, "pipelines");
       const body = runStartSchema.parse(request.body ?? {});

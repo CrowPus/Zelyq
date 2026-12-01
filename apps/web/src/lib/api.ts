@@ -17,6 +17,7 @@ import type {
   BackendConfiguration,
   BackendConfigurationInput,
   ChangePasswordInput,
+  ConnectedApp,
   CreatedAdminKey,
   CreateProjectInput,
   CreatePullRequestRequest,
@@ -39,6 +40,12 @@ import type {
   ImageHistory,
   InstanceStatus,
   LocalRunnerStatus,
+  OAuthAppCreate,
+  OAuthAppDeliverySummary,
+  OAuthAppSecrets,
+  OAuthAppSummary,
+  OAuthAppUpdate,
+  OAuthConsentView,
   OpsAccessChange,
   OpsAccessItem,
   OpsChannelKind,
@@ -1224,6 +1231,64 @@ export const api = {
       method: "PUT",
       body: JSON.stringify(changes),
     }),
+  /** Outside tools the team registered (OAuth), and the yes people gave tools. */
+  oauthApps: {
+    list: (teamId: string) => request<{ apps: OAuthAppSummary[] }>(`/teams/${teamId}/oauth-apps`),
+    create: (teamId: string, input: OAuthAppCreate) =>
+      request<{ app: OAuthAppSummary; secrets: OAuthAppSecrets }>(`/teams/${teamId}/oauth-apps`, {
+        method: "POST",
+        body: JSON.stringify(input),
+      }),
+    update: (teamId: string, appId: string, input: OAuthAppUpdate) =>
+      request<{ app: OAuthAppSummary; secrets: OAuthAppSecrets }>(
+        `/teams/${teamId}/oauth-apps/${appId}`,
+        { method: "PATCH", body: JSON.stringify(input) },
+      ),
+    remove: (teamId: string, appId: string) =>
+      request<void>(`/teams/${teamId}/oauth-apps/${appId}`, { method: "DELETE" }),
+    newSecret: (teamId: string, appId: string) =>
+      request<{ app: OAuthAppSummary; secrets: OAuthAppSecrets }>(
+        `/teams/${teamId}/oauth-apps/${appId}/secret`,
+        { method: "POST" },
+      ),
+    newEventsSecret: (teamId: string, appId: string) =>
+      request<{ app: OAuthAppSummary; secrets: OAuthAppSecrets }>(
+        `/teams/${teamId}/oauth-apps/${appId}/events-secret`,
+        { method: "POST" },
+      ),
+    verify: (teamId: string, appId: string) =>
+      request<{ app: OAuthAppSummary }>(`/teams/${teamId}/oauth-apps/${appId}/verify`, {
+        method: "POST",
+      }),
+    setVisibility: (teamId: string, appId: string, visibility: "private" | "public") =>
+      request<{ app: OAuthAppSummary }>(`/teams/${teamId}/oauth-apps/${appId}/visibility`, {
+        method: "PUT",
+        body: JSON.stringify({ visibility }),
+      }),
+    deliveries: (teamId: string, appId: string) =>
+      request<{ deliveries: OAuthAppDeliverySummary[] }>(
+        `/teams/${teamId}/oauth-apps/${appId}/deliveries`,
+      ),
+    sendTest: (teamId: string, appId: string) =>
+      request<{ deliveries: OAuthAppDeliverySummary[] }>(
+        `/teams/${teamId}/oauth-apps/${appId}/test-event`,
+        { method: "POST" },
+      ),
+    connectedForMe: () => request<{ connections: ConnectedApp[] }>("/account/connected-apps"),
+    disconnectMine: (id: string) =>
+      request<void>(`/account/connected-apps/${id}`, { method: "DELETE" }),
+    connectedForTeam: (teamId: string) =>
+      request<{ connections: ConnectedApp[] }>(`/teams/${teamId}/connected-apps`),
+    disconnectForTeam: (teamId: string, id: string) =>
+      request<void>(`/teams/${teamId}/connected-apps/${id}`, { method: "DELETE" }),
+    consent: (query: string) =>
+      request<{ view: OAuthConsentView } | { redirect: string }>(`/oauth/authorize${query}`),
+    decide: (input: Record<string, string | boolean>) =>
+      request<{ redirect: string }>("/oauth/authorize", {
+        method: "POST",
+        body: JSON.stringify(input),
+      }),
+  },
   teamKeys: (teamId: string) =>
     request<{
       keys: Array<{
