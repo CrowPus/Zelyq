@@ -264,8 +264,10 @@ export function ChatPanel({
   const scrollerRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const formRef = useRef<HTMLFormElement>(null);
-  /** The first message of an app started from the Apps page: sent once the chat is open. */
-  const [firstMessage, setFirstMessage] = useState(() => peekPending(projectId));
+  /** The first message of an app started from the Apps page: sent once the chat is ready. */
+  const [firstMessage] = useState(() => peekPending(projectId));
+  /** It is in the box and goes by itself, unless the person changes it first. */
+  const [autoSend, setAutoSend] = useState(false);
   const firstSent = useRef(false);
   /**
    * Follow the stream, unless the reader has scrolled up to look at something.
@@ -716,25 +718,25 @@ export function ChatPanel({
     if (queuedReply && chat.error) setQueuedReply(null);
   }, [queuedReply, chat.error]);
 
-  // Started from the Apps page: the message and its files are put in the box, then sent as soon
-  // as the chat is open — the same send as typing it here (commands, files and all).
+  // Started from the Apps page: the message, its files and its mode are put in the box, then
+  // sent once the server has the conversation ready — the same send as typing it here. The stored
+  // copy goes at once, so a refresh or a later visit never puts it back or sends it twice.
   useEffect(() => {
     if (!firstMessage) return;
+    clearPending(projectId);
     setDraft(firstMessage.text);
     setAttachments(firstMessage.attachments);
-    // The mode picked on the Apps page carries over, so the first message goes as it was asked.
     setEngineerMode(Boolean(firstMessage.modes?.engineer));
     setArchitectMode(Boolean(firstMessage.modes?.architect));
     setAutoMode(Boolean(firstMessage.modes?.auto));
-  }, [firstMessage]);
+    setAutoSend(true);
+  }, [firstMessage, projectId]);
   useEffect(() => {
-    if (!firstMessage || firstSent.current || chat.status !== "open" || chat.busy) return;
-    if (draft !== firstMessage.text) return;
+    if (!autoSend || firstSent.current || !chat.ready || chat.busy) return;
     firstSent.current = true;
-    clearPending(projectId);
-    setFirstMessage(null);
+    setAutoSend(false);
     formRef.current?.requestSubmit();
-  }, [firstMessage, chat.status, chat.busy, draft, projectId]);
+  }, [autoSend, chat.ready, chat.busy]);
 
   async function attachFiles(fileList: FileList | null) {
     if (!fileList || fileList.length === 0) return;
@@ -1393,6 +1395,8 @@ export function ChatPanel({
             }}
             onChange={(event) => {
               setDraft(event.target.value);
+              // Changed before it went: theirs to send now.
+              if (autoSend) setAutoSend(false);
               setCursor(event.target.selectionStart ?? event.target.value.length);
               if (commandError) setCommandError(null);
             }}

@@ -623,6 +623,57 @@ test("engineer mode picked from the chat reaches the agent", async () => {
   assert.equal(agent.created[0]?.engineerMode, true);
 });
 
+test("a prompt sent the moment the socket opens is heard, not dropped while the chat is set up", async () => {
+  // An app started from the Apps page sends its first message by itself, at once; the server
+  // is still loading the conversation then, and used to drop it unheard.
+  const { cookie } = await register("early-prompt-test@example.com");
+  const project = (
+    await server.app.inject({
+      method: "POST",
+      url: "/api/projects",
+      headers: { cookie },
+      payload: { name: "Early prompt test" },
+    })
+  ).json().project;
+
+  agent.prompts.length = 0;
+  // Setting the conversation up takes a moment on a busy server; here it is made to.
+  const messages = server.store.messages;
+  const listForSession = messages.listForSession.bind(messages);
+  messages.listForSession = async (...args: Parameters<typeof listForSession>) => {
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    return listForSession(...args);
+  };
+  after(() => {
+    messages.listForSession = listForSession;
+  });
+  const address = server.app.server.address();
+  const port = typeof address === "object" && address ? address.port : 0;
+  const ws = new WebSocket(`ws://127.0.0.1:${port}/ws/projects/${project.id}`, {
+    headers: { cookie },
+  });
+  ws.on("open", () => {
+    ws.send(JSON.stringify({ type: "prompt", message: "sent before connected" }));
+  });
+
+  await new Promise<void>((resolve, reject) => {
+    const unheard = setTimeout(() => {
+      ws.close();
+      reject(new Error("the prompt was never answered: it was dropped"));
+    }, 15_000);
+    ws.on("error", reject);
+    ws.on("close", () => clearTimeout(unheard));
+    ws.on("message", (raw) => {
+      if (JSON.parse(raw.toString()).type === "turn.end") {
+        ws.close();
+        resolve();
+      }
+    });
+  });
+
+  assert.ok(agent.prompts.some((prompt) => prompt.message.includes("sent before connected")));
+});
+
 test("engineer mode omitted from the chat leaves the default session unaffected", async () => {
   const { cookie } = await register("engineer-mode-off-test@example.com");
   const project = (

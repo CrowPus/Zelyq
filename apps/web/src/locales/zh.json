@@ -3556,5 +3556,6 @@
   "What will you build today?": "今天你要构建什么？",
   "Your apps": "你的应用",
   "or start from": "或从以下开始",
-  "{count} lines": "{count} 行"
+  "{count} lines": "{count} 行",
+  "{name} is larger than 8 MB.": "{name} 超过 8 MB。"
 }

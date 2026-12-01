@@ -3556,5 +3556,6 @@
   "What will you build today?": "आज आप क्या बनाएँगे?",
   "Your apps": "आपके ऐप",
   "or start from": "या यहाँ से शुरू करें",
-  "{count} lines": "{count} पंक्तियाँ"
+  "{count} lines": "{count} पंक्तियाँ",
+  "{name} is larger than 8 MB.": "{name} 8 MB से बड़ी है।"
 }

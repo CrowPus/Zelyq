@@ -90,7 +90,17 @@ export class ProjectService {
         // can never start a preview.
         const manifest = await templateManifest(this.config.templatesDir, input.template);
         if (manifest?.requiresCapability) {
-          const health = await this.runtime.health();
+          let health = await this.runtime.health();
+          // A host still fetching its toolchain answers health before it is done; this is
+          // the one place that needs the answer, so it waits (the download is capped at
+          // two minutes) rather than refuse a stack that is about to work.
+          for (
+            const until = Date.now() + 150_000;
+            health.provisioning && Date.now() < until;
+            health = await this.runtime.health()
+          ) {
+            await new Promise((resolve) => setTimeout(resolve, 3_000));
+          }
           if (!health.capabilities?.includes(manifest.requiresCapability)) {
             throw ZelyqError.badRequest(
               `The "${manifest.title}" stack needs a runtime that supports ` +

@@ -189,6 +189,11 @@ export class ChatGateway {
    * conversation; only an editor may start one.
    */
   async handleConnection(socket: WebSocket, projectId: string, user: User): Promise<void> {
+    // Listening starts now, before the awaits below: a message that arrives while the
+    // conversation is being set up waits here instead of being dropped unheard.
+    const early: Buffer[] = [];
+    const hold = (raw: Buffer) => early.push(raw);
+    socket.on("message", hold);
     const { project, role } = await this.access.requireProject(user, projectId, "viewer");
     const connection: Connection = { user, role };
     const session = await this.projects.ensureSession(project.id);
@@ -209,7 +214,7 @@ export class ChatGateway {
       }
     }
 
-    socket.on("message", (raw: Buffer) => {
+    const onMessage = (raw: Buffer) => {
       void this.handleMessage(socket, room, raw, connection).catch((error) => {
         this.log.error(error, "websocket message failed");
         send(socket, {
@@ -220,7 +225,10 @@ export class ChatGateway {
           fatal: false,
         });
       });
-    });
+    };
+    socket.off("message", hold);
+    socket.on("message", onMessage);
+    for (const raw of early.splice(0)) onMessage(raw);
 
     socket.on("close", () => {
       room.sockets.delete(socket);

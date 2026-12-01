@@ -3556,5 +3556,6 @@
   "What will you build today?": "Que allez-vous construire aujourd’hui ?",
   "Your apps": "Vos applications",
   "or start from": "ou commencer depuis",
-  "{count} lines": "{count} lignes"
+  "{count} lines": "{count} lignes",
+  "{name} is larger than 8 MB.": "{name} dépasse 8 Mo."
 }

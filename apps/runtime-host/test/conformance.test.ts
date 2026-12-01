@@ -41,6 +41,7 @@ before(async () => {
   await fs.mkdir(containerWorkspace, { recursive: true });
 
   host = buildHost({
+    warmUp: false,
     host: "127.0.0.1",
     port: 0,
     logLevel: "silent",

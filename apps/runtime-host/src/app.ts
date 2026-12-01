@@ -54,6 +54,9 @@ const previewSchema = z.object({
 
 const snapshotSchema = z.object({ label: z.string().min(1).max(200).default("Snapshot") });
 
+/** How long health waits on the host's own setup before answering "still provisioning". */
+const HEALTH_ANSWER_MS = 10_000;
+
 export interface HostConfig {
   host: string;
   port: number;
@@ -62,6 +65,8 @@ export interface HostConfig {
   token: string | undefined;
   runtime: RuntimeConfig;
   version?: string;
+  /** Start setting up the toolchain at boot (default). Tests turn it off. */
+  warmUp?: boolean;
 }
 
 export interface RuntimeHost {
@@ -95,8 +100,8 @@ export function buildHost(config: HostConfig): RuntimeHost {
   );
   const runtime = createRuntimeDriver(config.runtime);
   // Set up the toolchain now, while nobody waits, rather than at the first
-  // health check: that check then answers at once instead of after a download.
-  void runtime.health().catch(() => undefined);
+  // health check.
+  if (config.warmUp !== false) void runtime.health().catch(() => undefined);
 
   app.setErrorHandler((error, _request, reply) => {
     if (isZelyqError(error)) {
@@ -126,10 +131,21 @@ export function buildHost(config: HostConfig): RuntimeHost {
   // constant: a host advertising Python support it does not have lets a client
   // create a project that can only fail at its first preview, which is exactly
   // what the capability check exists to prevent.
-  app.get("/v1/health", async () => ({
-    version: config.version ?? "0.1.0",
-    capabilities: (await runtime.health()).capabilities ?? [],
-  }));
+  //
+  // On a machine without uv the first answer includes downloading it. Health
+  // is also how a client learns the host is up, so it is not held for that:
+  // after a short wait the host says it is still provisioning, and only what
+  // needs the capability (creating a Python app) waits for it.
+  app.get("/v1/health", async () => {
+    const health = runtime.health();
+    const settled = await Promise.race([
+      health.then((value) => ({ value })),
+      new Promise<null>((resolve) => setTimeout(() => resolve(null), HEALTH_ANSWER_MS).unref()),
+    ]);
+    return settled
+      ? { version: config.version ?? "0.1.0", capabilities: settled.value.capabilities ?? [] }
+      : { version: config.version ?? "0.1.0", capabilities: [], provisioning: true };
+  });
 
   type Id = { Params: { id: string } };
   type IdPath = { Params: { id: string; "*": string } };

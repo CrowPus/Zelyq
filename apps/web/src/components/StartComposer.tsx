@@ -1,7 +1,6 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import {
   ArrowUp,
-  Check,
   ChevronDown,
   Compass,
   FileText,
@@ -40,7 +39,6 @@ import {
   IconButton,
   Menu,
   MenuCheckItem,
-  MenuItem,
   MenuLabel,
   MenuSeparator,
   Pressable,
@@ -58,6 +56,11 @@ const KINDS = [
 ] as const;
 
 const MAX_FILES = 10;
+/** The server's limit for one attachment. */
+const MAX_FILE_BYTES = 8 * 1024 * 1024;
+/** Phones have no Shift+Enter: there, Enter is a new line and the arrow sends. */
+const touchFirst = () =>
+  typeof window !== "undefined" && window.matchMedia?.("(pointer: coarse)").matches;
 
 /**
  * "What will you build today?" — the Apps page starts here, as other builders do: type what you
@@ -111,6 +114,8 @@ export function StartComposer({
       : { label: t("Default"), icon: Sparkles };
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  /** Made already on a try whose files then failed: the retry uses it rather than a second app. */
+  const madeRef = useRef<{ id: string; template: string } | null>(null);
 
   const known = new Set(templates.map((option) => option.name));
   const kinds = KINDS.filter((kind) => known.size === 0 || known.has(kind.template));
@@ -134,14 +139,26 @@ export function StartComposer({
           template,
           ...(teamId ? { teamId } : {}),
         });
+      // Checked before anything is made, so a file that cannot go leaves no app behind.
+      const tooBig = files.find((file) => file.size > MAX_FILE_BYTES);
+      if (tooBig) {
+        throw new Error(t("{name} is larger than 8 MB.", { name: tooBig.name }));
+      }
       const name = nameFromPrompt(prompt || files[0]?.name.replace(/\.[^.]+$/, "") || "");
+      const made = madeRef.current?.template === template ? madeRef.current : null;
       // Nobody picked this name, so a clash is not theirs to solve: take the
       // free one the server suggests ("Todo app 2").
-      const { project } = await create(name).catch((caught: unknown) => {
-        const suggestion = caught instanceof ApiError ? caught.details?.suggestion : undefined;
-        if (typeof suggestion !== "string") throw caught;
-        return create(suggestion);
-      });
+      const project = made
+        ? made
+        : (
+            await create(name).catch((caught: unknown) => {
+              const suggestion =
+                caught instanceof ApiError ? caught.details?.suggestion : undefined;
+              if (typeof suggestion !== "string") throw caught;
+              return create(suggestion);
+            })
+          ).project;
+      madeRef.current = { id: project.id, template };
       const attachments = [];
       for (const file of files) {
         const { attachment } = await api.uploadAttachment(project.id, {
@@ -157,10 +174,11 @@ export function StartComposer({
         attachments,
         ...(modes.engineer || modes.architect ? { modes } : {}),
       });
+      madeRef.current = null;
       return project;
     },
-    onSuccess: async (project) => {
-      await queryClient.invalidateQueries({ queryKey: ["projects"] });
+    onSuccess: (project) => {
+      void queryClient.invalidateQueries({ queryKey: ["projects"] });
       navigate(p.app(project.id));
     },
     onError: (caught) =>
@@ -248,7 +266,12 @@ export function StartComposer({
             }
           }}
           onKeyDown={(event) => {
-            if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
+            if (
+              event.key === "Enter" &&
+              !event.shiftKey &&
+              !event.nativeEvent.isComposing &&
+              !touchFirst()
+            ) {
               event.preventDefault();
               submit();
             }
@@ -288,16 +311,15 @@ export function StartComposer({
             }
           >
             {kinds.map((kind) => (
-              <MenuItem
+              <MenuCheckItem
                 key={kind.template}
-                icon={<kind.icon size={14} />}
+                checked={kind.template === template}
                 onSelect={() => setTemplate(kind.template)}
               >
                 <span className="flex items-center gap-2">
-                  {kind.label()}
-                  {kind.template === template && <Check size={13} className="text-primary" />}
+                  <kind.icon size={14} className="text-fg-muted" /> {kind.label()}
                 </span>
-              </MenuItem>
+              </MenuCheckItem>
             ))}
           </Menu>
           <Menu
@@ -412,18 +434,14 @@ export function StartComposer({
         </p>
       )}
 
-      <div
-        role="radiogroup"
-        aria-label={t("Kind of app")}
-        className="mt-6 flex flex-wrap justify-center gap-3"
-      >
+      <fieldset className="mt-6 flex flex-wrap justify-center gap-3 border-0 p-0">
+        <legend className="sr-only">{t("Kind of app")}</legend>
         {kinds.map((kind) => {
           const active = kind.template === template;
           return (
             <Pressable
               key={kind.template}
-              role="radio"
-              aria-checked={active}
+              aria-pressed={active}
               onClick={() => {
                 setTemplate(kind.template);
                 textareaRef.current?.focus();
@@ -443,7 +461,7 @@ export function StartComposer({
             </Pressable>
           );
         })}
-      </div>
+      </fieldset>
 
       <div className="mt-6 flex flex-wrap items-center justify-center gap-2 text-sm text-fg-secondary">
         <span>{t("or start from")}</span>

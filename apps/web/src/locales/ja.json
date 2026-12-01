@@ -3556,5 +3556,6 @@
   "What will you build today?": "今日は何を作りますか？",
   "Your apps": "あなたのアプリ",
   "or start from": "または次から始める",
-  "{count} lines": "{count} 行"
+  "{count} lines": "{count} 行",
+  "{name} is larger than 8 MB.": "{name} は 8 MB を超えています。"
 }

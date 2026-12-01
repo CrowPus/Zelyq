@@ -22,6 +22,11 @@ export interface AgentActivity {
 
 export interface ChatState {
   status: "connecting" | "open" | "closed";
+  /**
+   * The server has set this conversation up and sent its history: from here a message sent is
+   * heard. "open" alone is the socket, which comes first.
+   */
+  ready: boolean;
   messages: Message[];
   /** The assistant turn currently streaming, if any. */
   streaming: {
@@ -72,6 +77,7 @@ export interface ChatState {
 
 export const INITIAL: ChatState = {
   status: "connecting",
+  ready: false,
   messages: [],
   streaming: null,
   busy: false,
@@ -124,7 +130,7 @@ export function useChatSocket(projectId: string, onFilesChanged?: (paths: string
       socket.onclose = () => {
         window.clearInterval(heartbeat);
         if (disposed) return;
-        setState((previous) => ({ ...previous, status: "connecting", busy: false }));
+        setState((previous) => ({ ...previous, status: "connecting", ready: false, busy: false }));
         const delay = Math.min(1000 * 2 ** attempt, 15_000) + Math.random() * 1000;
         attempt += 1;
         reconnectTimer = window.setTimeout(connect, delay);
@@ -280,6 +286,7 @@ export function reduce(
       return {
         ...state,
         status: "open",
+        ready: true,
         error: null,
         busy: false,
         streaming: null,
