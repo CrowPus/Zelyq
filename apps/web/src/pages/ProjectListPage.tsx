@@ -29,6 +29,7 @@ import {
   SearchBox,
   useListParams,
 } from "../components/ListControls";
+import { StartComposer } from "../components/StartComposer";
 import {
   Button,
   Card,
@@ -45,7 +46,6 @@ import {
   MenuItem,
   MenuSeparator,
   PageBody,
-  PageHeader,
   RelativeTime,
   SegmentedControl,
   Skeleton,
@@ -72,12 +72,14 @@ export function ProjectListPage() {
   const queryClient = useQueryClient();
   const p = useTeamPaths();
   const [params, setParams] = useSearchParams();
-  const creating = params.get("new") === "1";
-  const setCreating = (open: boolean) =>
+  // ?new=1 opens the dialog on a stack, ?new=git on importing a repository.
+  const creating = params.get("new") === "1" || params.get("new") === "git";
+  const importing = params.get("new") === "git";
+  const setCreating = (open: boolean | "git") =>
     setParams(
       (current) => {
         const copy = new URLSearchParams(current);
-        if (open) copy.set("new", "1");
+        if (open) copy.set("new", open === "git" ? "git" : "1");
         else copy.delete("new");
         return copy;
       },
@@ -253,21 +255,28 @@ export function ProjectListPage() {
   return (
     <AppShell crumbs={[{ label: t("Apps") }]}>
       <PageBody>
-        <PageHeader
-          title={t("Apps")}
-          description={t(
-            "Describe an app and the agent builds it. Each one is a real folder of files you can open, edit, and take with you.",
-          )}
-          actions={
+        <StartComposer
+          teamId={team?.id}
+          templates={templates.data?.templates ?? []}
+          onImport={() => setCreating("git")}
+          onBlank={() => setCreating(true)}
+        />
+
+        {all.length > 0 && (
+          <div className="mb-4 flex items-center gap-2">
+            <h2 className="text-base font-semibold text-fg">{t("Your apps")}</h2>
+            <span className="text-xs text-fg-muted">{all.length}</span>
             <Button
-              variant="primary"
-              icon={<Plus size={15} strokeWidth={2} />}
+              variant="secondary"
+              size="sm"
+              icon={<Plus size={14} strokeWidth={2} />}
               onClick={() => setCreating(true)}
+              className="ml-auto"
             >
               {t("New app")}
             </Button>
-          }
-        />
+          </div>
+        )}
 
         {all.length > 0 && (
           <div className="mb-5 flex flex-wrap items-center gap-2">
@@ -434,6 +443,7 @@ export function ProjectListPage() {
 
       <NewAppDialog
         open={creating}
+        initialSource={importing ? "git" : "stack"}
         onOpenChange={setCreating}
         templates={templates.data?.templates ?? []}
         teamId={team?.id}
@@ -452,12 +462,15 @@ export function ProjectListPage() {
  */
 function NewAppDialog({
   open,
+  initialSource = "stack",
   onOpenChange,
   templates,
   teamId,
   onCreated,
 }: {
   open: boolean;
+  /** Where it opens: on the stacks, or on importing a repository ("Start from GitHub"). */
+  initialSource?: "stack" | "git";
   onOpenChange(open: boolean): void;
   templates: Template[];
   teamId?: string;
@@ -473,6 +486,10 @@ function NewAppDialog({
   const [tokenSource, setTokenSource] = useState<"paste" | "vault">("paste");
   const [tokenVault, setTokenVault] = useState("");
   const github = useTeamGitHub(teamId);
+
+  useEffect(() => {
+    if (open) setSource(initialSource);
+  }, [open, initialSource]);
 
   useEffect(() => {
     if (!open) {

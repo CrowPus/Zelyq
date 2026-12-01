@@ -64,6 +64,7 @@ import {
   type SlashMenuCommand,
 } from "../lib/slash-menu";
 import { SPECIALISTS, type Specialist } from "../lib/specialists";
+import { clearPending, PASTE_AS_FILE_CHARS, pastedFile, peekPending } from "../lib/start-prompt";
 import {
   buildCinematicDirective,
   buildVideoDirective,
@@ -262,6 +263,10 @@ export function ChatPanel({
   const fileInputRef = useRef<HTMLInputElement>(null);
   const scrollerRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const formRef = useRef<HTMLFormElement>(null);
+  /** The first message of an app started from the Apps page: sent once the chat is open. */
+  const [firstMessage, setFirstMessage] = useState(() => peekPending(projectId));
+  const firstSent = useRef(false);
   /**
    * Follow the stream, unless the reader has scrolled up to look at something.
    * Yanking somebody back to the bottom while they are reading is worse than
@@ -711,6 +716,26 @@ export function ChatPanel({
     if (queuedReply && chat.error) setQueuedReply(null);
   }, [queuedReply, chat.error]);
 
+  // Started from the Apps page: the message and its files are put in the box, then sent as soon
+  // as the chat is open — the same send as typing it here (commands, files and all).
+  useEffect(() => {
+    if (!firstMessage) return;
+    setDraft(firstMessage.text);
+    setAttachments(firstMessage.attachments);
+    // The mode picked on the Apps page carries over, so the first message goes as it was asked.
+    setEngineerMode(Boolean(firstMessage.modes?.engineer));
+    setArchitectMode(Boolean(firstMessage.modes?.architect));
+    setAutoMode(Boolean(firstMessage.modes?.auto));
+  }, [firstMessage]);
+  useEffect(() => {
+    if (!firstMessage || firstSent.current || chat.status !== "open" || chat.busy) return;
+    if (draft !== firstMessage.text) return;
+    firstSent.current = true;
+    clearPending(projectId);
+    setFirstMessage(null);
+    formRef.current?.requestSubmit();
+  }, [firstMessage, chat.status, chat.busy, draft, projectId]);
+
   async function attachFiles(fileList: FileList | null) {
     if (!fileList || fileList.length === 0) return;
     setUploadError(null);
@@ -1046,7 +1071,11 @@ export function ChatPanel({
 
       <AgentPresence body={chat.body} active={Boolean(chat.streaming)} />
 
-      <form onSubmit={submit} className="relative shrink-0 border-t border-border-default p-2.5">
+      <form
+        ref={formRef}
+        onSubmit={submit}
+        className="relative shrink-0 border-t border-border-default p-2.5"
+      >
         {showSlashMenu && (
           <div
             role="listbox"
@@ -1348,6 +1377,20 @@ export function ChatPanel({
           <textarea
             ref={textareaRef}
             value={draft}
+            onPaste={(event) => {
+              // A long paste goes as a file next to the message, as chat tools do.
+              const text = event.clipboardData.getData("text/plain");
+              if (text.length <= PASTE_AS_FILE_CHARS) return;
+              event.preventDefault();
+              const transfer = new DataTransfer();
+              transfer.items.add(
+                pastedFile(
+                  text,
+                  attachments.map((attachment) => attachment.filename),
+                ),
+              );
+              void attachFiles(transfer.files);
+            }}
             onChange={(event) => {
               setDraft(event.target.value);
               setCursor(event.target.selectionStart ?? event.target.value.length);

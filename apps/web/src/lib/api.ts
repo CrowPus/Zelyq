@@ -1704,6 +1704,13 @@ export const api = {
       body: JSON.stringify(input),
     }),
 
+  /** Before there is an app (the Apps page's box), the team's address writes speech out. */
+  transcribeTeamVoice: (teamId: string, input: { mimeType: string; data: string }) =>
+    request<{ text: string }>(`/teams/${teamId}/voice/transcriptions`, {
+      method: "POST",
+      body: JSON.stringify(input),
+    }),
+
   transcribeVoice: (projectId: string, input: { mimeType: string; data: string }) =>
     request<{ text: string }>(`/projects/${projectId}/voice/transcriptions`, {
       method: "POST",
