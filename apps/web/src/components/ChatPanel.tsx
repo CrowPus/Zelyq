@@ -30,6 +30,7 @@ import { type FormEvent, lazy, Suspense, useEffect, useRef, useState } from "rea
 import { createPortal } from "react-dom";
 import { useActiveTeam } from "../hooks/useActiveTeam";
 import type { AgentActivity, ChatState } from "../hooks/useChatSocket";
+import { hasNoAiKey } from "../lib/ai-keys";
 import { api } from "../lib/api";
 import {
   buildCloneDirective,
@@ -77,6 +78,7 @@ import {
 import { insertTranscript, preferredRecordingMimeType } from "../lib/voice";
 import { AgentPresence } from "./AgentPresence";
 import { type ModelChoice, ModelPicker, modelChoiceLabel, teamDefaultLabel } from "./ModelPicker";
+import { NoAiKeyNotice } from "./NoAiKeyNotice";
 import {
   Chip,
   IconButton,
@@ -269,6 +271,8 @@ export function ChatPanel({
   /** It is in the box and goes by itself, unless the person changes it first. */
   const [autoSend, setAutoSend] = useState(false);
   const firstSent = useRef(false);
+  /** Tried to send with no AI key: the notice says where to add one. */
+  const [keyAsked, setKeyAsked] = useState(false);
   /**
    * Follow the stream, unless the reader has scrolled up to look at something.
    * Yanking somebody back to the bottom while they are reading is worse than
@@ -552,6 +556,11 @@ export function ChatPanel({
       selectedPlugins.length === 0 &&
       selectedAgents.length === 0;
     if (nothingToSend || uploading > 0 || voiceState !== "idle") return;
+    // No key, no agent: say where to add one instead of sending into an error.
+    if (hasNoAiKey(providers)) {
+      setKeyAsked(true);
+      return;
+    }
     if (chat.busy) {
       // While the turn runs: a reply to an agent that is waiting on the person (only a slow
       // tool keeps the turn open) stops that step and goes as a fresh turn; any other plain
@@ -1352,6 +1361,7 @@ export function ChatPanel({
               )}
             </div>
           )}
+          {keyAsked && hasNoAiKey(providers) && <NoAiKeyNotice className="mx-2.5 mt-2" />}
           {uploadError && <p className="px-2.5 pt-2 text-2xs text-danger">{uploadError}</p>}
           {commandError && <p className="px-2.5 pt-2 text-2xs text-danger">{commandError}</p>}
           {voiceError && <p className="px-2.5 pt-2 text-2xs text-danger">{voiceError}</p>}
@@ -1579,31 +1589,6 @@ export function ChatPanel({
                   {t("Keyboard shortcuts")}
                 </MenuItem>
               </Menu>
-              <IconButton
-                size="sm"
-                variant={voiceState === "recording" ? "danger" : "ghost"}
-                label={
-                  voiceState === "recording"
-                    ? t("Stop voice recording")
-                    : voiceState === "requesting"
-                      ? t("Requesting microphone access")
-                      : voiceState === "transcribing"
-                        ? t("Transcribing voice")
-                        : t("Start voice input")
-                }
-                aria-pressed={voiceState === "recording"}
-                disabled={chat.busy || voiceState === "requesting" || voiceState === "transcribing"}
-                onClick={
-                  voiceState === "recording" ? stopVoiceRecording : () => void startVoiceRecording()
-                }
-                className="shrink-0"
-              >
-                {voiceState === "recording" ? (
-                  <Square size={11} strokeWidth={2.5} className="fill-current" />
-                ) : (
-                  <Mic size={13} strokeWidth={2} />
-                )}
-              </IconButton>
               <ModelPicker value={modelChoice} onChange={setModelChoice} />
               {/* What is on, said in words, each one a click from off. */}
               {engineerMode && (
@@ -1630,6 +1615,33 @@ export function ChatPanel({
               )}
               <div className="shrink-0" ref={shortcutsBtnRef} />
             </div>
+            {/* Beside Send, as in other chats: the mic is the far-right control until there is
+                something to send, then Send takes that place and the mic steps left. */}
+            <IconButton
+              size="sm"
+              variant={voiceState === "recording" ? "danger" : "ghost"}
+              label={
+                voiceState === "recording"
+                  ? t("Stop voice recording")
+                  : voiceState === "requesting"
+                    ? t("Requesting microphone access")
+                    : voiceState === "transcribing"
+                      ? t("Transcribing voice")
+                      : t("Start voice input")
+              }
+              aria-pressed={voiceState === "recording"}
+              disabled={chat.busy || voiceState === "requesting" || voiceState === "transcribing"}
+              onClick={
+                voiceState === "recording" ? stopVoiceRecording : () => void startVoiceRecording()
+              }
+              className="shrink-0"
+            >
+              {voiceState === "recording" ? (
+                <Square size={11} strokeWidth={2.5} className="fill-current" />
+              ) : (
+                <Mic size={13} strokeWidth={2} />
+              )}
+            </IconButton>
             {chat.busy && (
               <IconButton
                 size="sm"
@@ -1651,17 +1663,15 @@ export function ChatPanel({
               >
                 <ArrowUp size={13} strokeWidth={2.5} />
               </IconButton>
-            ) : chat.busy ? null : (
+            ) : chat.busy ||
+              (!draft.trim() && attachments.length === 0 && !pointedElement) ? null : (
               <IconButton
                 size="sm"
                 variant="primary"
                 label={t("Send message")}
                 type="submit"
-                disabled={
-                  voiceState !== "idle" ||
-                  (!draft.trim() && attachments.length === 0 && !pointedElement)
-                }
-                className="shrink-0"
+                disabled={voiceState !== "idle"}
+                className="shrink-0 motion-safe:animate-[ui-fade-in_120ms_ease-out]"
               >
                 <ArrowUp size={13} strokeWidth={2.5} />
               </IconButton>

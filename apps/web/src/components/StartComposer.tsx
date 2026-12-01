@@ -1,4 +1,4 @@
-import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   ArrowUp,
   ChevronDown,
@@ -19,6 +19,7 @@ import {
 } from "lucide-react";
 import { type DragEvent, type FormEvent, useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
+import { hasNoAiKey } from "../lib/ai-keys";
 import { ApiError, api } from "../lib/api";
 import { fileToBase64 } from "../lib/files";
 import { t } from "../lib/i18n";
@@ -35,6 +36,8 @@ import {
 import { useVoiceInput } from "../lib/use-voice-input";
 import { insertTranscript } from "../lib/voice";
 import { BrandIcon } from "./BrandIcon";
+import { type ModelChoice, ModelPicker } from "./ModelPicker";
+import { NoAiKeyNotice } from "./NoAiKeyNotice";
 import {
   IconButton,
   Menu,
@@ -89,6 +92,15 @@ export function StartComposer({
   const [error, setError] = useState<string | null>(null);
   const [dragging, setDragging] = useState(false);
   const [modes, setModes] = useState<StartModes>({});
+  /** The model for this app, from the team's providers that have a key; none: the team default. */
+  const [model, setModel] = useState<ModelChoice | null>(null);
+  const providers = useQuery({
+    queryKey: ["providers", teamId],
+    queryFn: () => api.getProviders(teamId),
+    staleTime: 60_000,
+  });
+  const noKey = hasNoAiKey(providers);
+  const [keyAsked, setKeyAsked] = useState(false);
   const voice = useVoiceInput({
     transcribe: (input) => api.transcribeTeamVoice(teamId!, input),
     onText: (spoken) => {
@@ -111,7 +123,7 @@ export function StartComposer({
     ? { label: t("Architect"), icon: Compass }
     : modes.engineer
       ? { label: t("Engineer"), icon: HardHat }
-      : { label: t("Default"), icon: Sparkles };
+      : { label: t("Mode"), icon: Sparkles };
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   /** Made already on a try whose files then failed: the retry uses it rather than a second app. */
@@ -159,6 +171,12 @@ export function StartComposer({
             })
           ).project;
       madeRef.current = { id: project.id, template };
+      if (model) {
+        await api.updateProject(project.id, {
+          modelProvider: model.provider,
+          model: model.model ?? null,
+        });
+      }
       const attachments = [];
       for (const file of files) {
         const { attachment } = await api.uploadAttachment(project.id, {
@@ -185,13 +203,18 @@ export function StartComposer({
       setError(caught instanceof Error ? caught.message : t("The app could not be started.")),
   });
 
-  const canSend =
-    (text.trim().length > 0 || files.length > 0) && !start.isPending && !recording && !listening;
+  const hasContent = text.trim().length > 0 || files.length > 0;
+  const canSend = hasContent && !start.isPending && !recording && !listening;
 
   function submit(event?: FormEvent) {
     event?.preventDefault();
     if (!canSend) return;
     setError(null);
+    // No key, no agent: say where to add one rather than make an app that cannot answer.
+    if (noKey) {
+      setKeyAsked(true);
+      return;
+    }
     start.mutate();
   }
 
@@ -384,50 +407,55 @@ export function StartComposer({
               </span>
             </MenuCheckItem>
           </Menu>
-          {teamId && (
-            <IconButton
-              variant={recording ? "danger" : "ghost"}
-              label={
-                recording
-                  ? t("Stop voice recording")
-                  : voice.state === "requesting"
-                    ? t("Requesting microphone access")
-                    : voice.state === "transcribing"
-                      ? t("Transcribing voice")
-                      : t("Start voice input")
-              }
-              aria-pressed={recording}
-              disabled={start.isPending || listening}
-              onClick={recording ? voice.stop : () => void voice.start()}
-              className={
-                recording
-                  ? "rounded-full !bg-danger/10 !text-danger ring-2 ring-danger/30 motion-safe:animate-pulse"
-                  : ""
-              }
-            >
-              {listening ? (
-                <Spinner />
-              ) : recording ? (
-                <Square size={12} strokeWidth={2.5} className="fill-current" />
-              ) : (
-                <Mic size={16} />
-              )}
-            </IconButton>
-          )}
-          <span className="ml-auto hidden text-2xs text-fg-muted sm:inline">
-            {t("Enter to send · Shift+Enter for a new line")}
-          </span>
-          <IconButton
-            type="submit"
-            variant="primary"
-            label={t("Start building")}
-            disabled={!canSend}
-            className="ml-auto rounded-full sm:ml-1"
-          >
-            {start.isPending ? <Spinner /> : <ArrowUp size={16} strokeWidth={2.25} />}
-          </IconButton>
+          <ModelPicker value={model} onChange={setModel} />
+          {/* The far right is the mic; once there is something to send, Send takes that place
+              and the mic steps left. */}
+          <div className="ml-auto flex shrink-0 items-center gap-1.5">
+            {teamId && (
+              <IconButton
+                variant={recording ? "danger" : "ghost"}
+                label={
+                  recording
+                    ? t("Stop voice recording")
+                    : voice.state === "requesting"
+                      ? t("Requesting microphone access")
+                      : voice.state === "transcribing"
+                        ? t("Transcribing voice")
+                        : t("Start voice input")
+                }
+                aria-pressed={recording}
+                disabled={start.isPending || listening}
+                onClick={recording ? voice.stop : () => void voice.start()}
+                className={
+                  recording
+                    ? "rounded-full !bg-danger/10 !text-danger ring-2 ring-danger/30 motion-safe:animate-pulse"
+                    : ""
+                }
+              >
+                {listening ? (
+                  <Spinner />
+                ) : recording ? (
+                  <Square size={12} strokeWidth={2.5} className="fill-current" />
+                ) : (
+                  <Mic size={16} />
+                )}
+              </IconButton>
+            )}
+            {hasContent && (
+              <IconButton
+                type="submit"
+                variant="primary"
+                label={t("Start building")}
+                disabled={!canSend}
+                className="rounded-full motion-safe:animate-[ui-fade-in_120ms_ease-out]"
+              >
+                {start.isPending ? <Spinner /> : <ArrowUp size={16} strokeWidth={2.25} />}
+              </IconButton>
+            )}
+          </div>
         </div>
       </form>
+      {keyAsked && noKey && <NoAiKeyNotice className="mt-3" />}
       {(error || voice.error) && (
         <p role="alert" className="mt-2 text-center text-xs text-danger">
           {error ?? voice.error}

@@ -3542,7 +3542,6 @@
   "Blank app": "空のアプリ",
   "Describe it and send. The agent builds it in its own app, with files you keep.": "説明して送信するだけ。エージェントが専用のアプリで作り、ファイルはあなたのものです。",
   "Describe the app you want, e.g. a booking page for a hair salon…": "作りたいアプリを説明してください（例：美容院の予約ページ）…",
-  "Enter to send · Shift+Enter for a new line": "Enter で送信 · Shift+Enter で改行",
   "Full-stack app": "フルスタックアプリ",
   "Kind of app": "アプリの種類",
   "Kind of app: {kind}": "アプリの種類: {kind}",
@@ -3557,5 +3556,8 @@
   "Your apps": "あなたのアプリ",
   "or start from": "または次から始める",
   "{count} lines": "{count} 行",
-  "{name} is larger than 8 MB.": "{name} は 8 MB を超えています。"
+  "{name} is larger than 8 MB.": "{name} は 8 MB を超えています。",
+  "Add an AI key to send: the agent needs at least one (Claude, Gemini, OpenAI…).": "送信するには AI キーを追加してください。エージェントには少なくとも 1 つ必要です（Claude、Gemini、OpenAI…）。",
+  "Add an AI key": "AI キーを追加",
+  "Mode": "モード"
 }

@@ -3542,7 +3542,6 @@
   "Blank app": "Leere App",
   "Describe it and send. The agent builds it in its own app, with files you keep.": "Beschreib sie und sende. Der Agent baut sie in einer eigenen App, mit Dateien, die dir gehören.",
   "Describe the app you want, e.g. a booking page for a hair salon…": "Beschreib die App, z. B. eine Buchungsseite für einen Friseursalon …",
-  "Enter to send · Shift+Enter for a new line": "Enter zum Senden · Umschalt+Enter für eine neue Zeile",
   "Full-stack app": "Full-Stack-App",
   "Kind of app": "Art der App",
   "Kind of app: {kind}": "Art der App: {kind}",
@@ -3557,5 +3556,8 @@
   "Your apps": "Deine Apps",
   "or start from": "oder starte mit",
   "{count} lines": "{count} Zeilen",
-  "{name} is larger than 8 MB.": "{name} ist größer als 8 MB."
+  "{name} is larger than 8 MB.": "{name} ist größer als 8 MB.",
+  "Add an AI key to send: the agent needs at least one (Claude, Gemini, OpenAI…).": "Fügen Sie einen KI-Schlüssel hinzu, um zu senden: Der Agent braucht mindestens einen (Claude, Gemini, OpenAI…).",
+  "Add an AI key": "KI-Schlüssel hinzufügen",
+  "Mode": "Modus"
 }

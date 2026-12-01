@@ -3542,7 +3542,6 @@
   "Blank app": "空白应用",
   "Describe it and send. The agent builds it in its own app, with files you keep.": "描述后发送。代理会在独立的应用中构建，文件归你所有。",
   "Describe the app you want, e.g. a booking page for a hair salon…": "描述你想要的应用，例如：理发店的预约页面…",
-  "Enter to send · Shift+Enter for a new line": "Enter 发送 · Shift+Enter 换行",
   "Full-stack app": "全栈应用",
   "Kind of app": "应用类型",
   "Kind of app: {kind}": "应用类型：{kind}",
@@ -3557,5 +3556,8 @@
   "Your apps": "你的应用",
   "or start from": "或从以下开始",
   "{count} lines": "{count} 行",
-  "{name} is larger than 8 MB.": "{name} 超过 8 MB。"
+  "{name} is larger than 8 MB.": "{name} 超过 8 MB。",
+  "Add an AI key to send: the agent needs at least one (Claude, Gemini, OpenAI…).": "请先添加 AI 密钥再发送：智能体至少需要一个（Claude、Gemini、OpenAI…）。",
+  "Add an AI key": "添加 AI 密钥",
+  "Mode": "模式"
 }
