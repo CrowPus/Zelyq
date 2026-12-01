@@ -1704,6 +1704,13 @@ export const api = {
       body: JSON.stringify(input),
     }),
 
+  /** A model names a new app from what was asked for (best effort: the app as it ends up). */
+  nameAppFromRequest: (projectId: string, input: { request: string; provisional: string }) =>
+    request<{ project: Project }>(`/projects/${projectId}/name-from-request`, {
+      method: "POST",
+      body: JSON.stringify(input),
+    }),
+
   /** Before there is an app (the Apps page's box), the team's address writes speech out. */
   transcribeTeamVoice: (teamId: string, input: { mimeType: string; data: string }) =>
     request<{ text: string }>(`/teams/${teamId}/voice/transcriptions`, {

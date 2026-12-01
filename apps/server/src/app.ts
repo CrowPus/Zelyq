@@ -66,6 +66,7 @@ import { AgentOAuthService } from "./services/agent-oauth.js";
 import { AgentPlatform } from "./services/agent-platform.js";
 import { AgentReferenceStore } from "./services/agent-references.js";
 import { AgentService } from "./services/agents.js";
+import { AppNamer } from "./services/app-namer.js";
 import { AttachmentService } from "./services/attachments.js";
 import { AuthService } from "./services/auth.js";
 import { CommunityStars, ZELYQ_REPOSITORY } from "./services/community.js";
@@ -1028,6 +1029,7 @@ export async function buildServer(config: ServerConfig): Promise<ZelyqServer> {
     thumbnails,
     // GitHub, GitLab or Bitbucket: whichever the repository is on.
     github: gitHosts,
+    namer: new AppNamer({ settings, agent, projects }),
   });
   registerGitHubRoutes(app, {
     github,

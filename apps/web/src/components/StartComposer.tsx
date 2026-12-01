@@ -129,7 +129,7 @@ export function StartComposer({
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   /** Made already on a try whose files then failed: the retry uses it rather than a second app. */
-  const madeRef = useRef<{ id: string; template: string } | null>(null);
+  const madeRef = useRef<{ id: string; template: string; name: string } | null>(null);
 
   const known = new Set(templates.map((option) => option.name));
   const kinds = KINDS.filter((kind) => known.size === 0 || known.has(kind.template));
@@ -160,12 +160,10 @@ export function StartComposer({
       }
       // With nothing typed, a pasted brief names the app by its first line, not "Pasted text".
       const pasted = files.find((file) => file.name.startsWith("Pasted text"));
-      const name = nameFromPrompt(
-        prompt ||
-          (pasted ? await pasted.text() : "") ||
-          files[0]?.name.replace(/\.[^.]+$/, "") ||
-          "",
-      );
+      // What the app is about: the words typed, or else the brief that was pasted.
+      const request = prompt || (pasted ? await pasted.text() : "");
+      // A name at once, from the words; the model's better one replaces it moments later.
+      const name = nameFromPrompt(request || files[0]?.name.replace(/\.[^.]+$/, "") || "");
       const made = madeRef.current?.template === template ? madeRef.current : null;
       // Nobody picked this name, so a clash is not theirs to solve: take the
       // free one the server suggests ("Todo app 2").
@@ -179,7 +177,7 @@ export function StartComposer({
               return create(suggestion);
             })
           ).project;
-      madeRef.current = { id: project.id, template };
+      madeRef.current = { id: project.id, template, name: project.name };
       if (model) {
         await api.updateProject(project.id, {
           modelProvider: model.provider,
@@ -204,11 +202,26 @@ export function StartComposer({
         ...(modes.engineer || modes.architect ? { modes } : {}),
       });
       madeRef.current = null;
-      return project;
+      return { project, request };
     },
-    onSuccess: (project) => {
+    onSuccess: ({ project, request }) => {
       void queryClient.invalidateQueries({ queryKey: ["projects"] });
       navigate(p.app(project.id));
+      // Named from what it is about, the way other builders do; the title updates when it lands.
+      if (request.trim() && !request.trim().startsWith("/")) {
+        void api
+          .nameAppFromRequest(project.id, {
+            request: request.slice(0, 20_000),
+            provisional: project.name,
+          })
+          .then(() =>
+            Promise.all([
+              queryClient.invalidateQueries({ queryKey: ["project", project.id] }),
+              queryClient.invalidateQueries({ queryKey: ["projects"] }),
+            ]),
+          )
+          .catch(() => undefined);
+      }
     },
     onError: (caught) =>
       setError(caught instanceof Error ? caught.message : t("The app could not be started.")),

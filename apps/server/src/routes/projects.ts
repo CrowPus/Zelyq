@@ -13,7 +13,9 @@ import {
 } from "@zelyq/core";
 import type { RuntimeDriver } from "@zelyq/runtime";
 import type { FastifyInstance } from "fastify";
+import { z } from "zod";
 import type { AccessControl } from "../services/access.js";
+import type { AppNamer } from "../services/app-namer.js";
 import type { GitHosts } from "../services/git-hosts.js";
 import type { ProjectService } from "../services/projects.js";
 import { listTemplates } from "../services/templates.js";
@@ -28,6 +30,8 @@ export function registerProjectRoutes(
     limits?: Pick<UsageService, "check" | "touch">;
     projects: ProjectService;
     access: AccessControl;
+    /** Names an app started from a prompt; absent: apps keep the name from the words. */
+    namer?: Pick<AppNamer, "name">;
     templatesDir: string;
     runtime: RuntimeDriver;
     vault: VaultService;
@@ -147,6 +151,35 @@ export function registerProjectRoutes(
     deps.limits?.touch(request.params.id);
     return { project };
   });
+
+  /**
+   * Started from a prompt: a model names the app from what was asked for. Best effort; the app
+   * keeps the name it has when naming cannot be done.
+   */
+  app.post<{ Params: { id: string } }>(
+    "/api/projects/:id/name-from-request",
+    { config: { rateLimit: { max: 30, timeWindow: "1 minute" } } },
+    async (request) => {
+      const user = access.requireUser(request);
+      const { project } = await access.requireProject(user, request.params.id, "editor");
+      const body = z
+        .object({ request: z.string().max(20_000), provisional: z.string().min(1).max(120) })
+        .parse(request.body);
+      if (!deps.namer) return { project };
+      const named = await deps.namer
+        .name(project, body.request, body.provisional)
+        .catch(() => project);
+      if (named.name !== project.name) {
+        await access.recordChange(user, {
+          teamId: project.teamId,
+          projectId: project.id,
+          action: "project.updated",
+          detail: { fields: ["name"], by: "naming from the request" },
+        });
+      }
+      return { project: named };
+    },
+  );
 
   app.patch<{ Params: { id: string } }>("/api/projects/:id", async (request) => {
     const user = access.requireUser(request);
