@@ -1,22 +1,10 @@
 import { maxProjectUploadBytes } from "@zelyq/core";
 
-/**
- * A `File`'s bytes as base64 — shared between the chat composer's
- * attachments and the Settings page's skill upload, rather than kept as
- * ChatPanel's own local helper once a second real caller needed it.
- *
- * Chunked rather than one `String.fromCharCode(...bytes)` call: spreading
- * every byte of a large file into that call at once blows the call stack.
- */
-export async function fileToBase64(file: Blob): Promise<string> {
-  const bytes = new Uint8Array(await file.arrayBuffer());
-  let binary = "";
-  const chunkSize = 0x8000;
-  for (let i = 0; i < bytes.length; i += chunkSize) {
-    binary += String.fromCharCode(...bytes.subarray(i, i + chunkSize));
-  }
-  return btoa(binary);
-}
+// Kept in its own module, with no imports, so a page that only uploads (the Apps page's box)
+// does not load the schemas this file needs.
+import { fileToBase64 } from "./base64";
+
+export { fileToBase64 };
 
 /**
  * Turns a folder's picked files into the `{ path, data }[]` a skill upload

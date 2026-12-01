@@ -21,7 +21,7 @@ import { type DragEvent, type FormEvent, useEffect, useRef, useState } from "rea
 import { useNavigate } from "react-router-dom";
 import { hasNoAiKey } from "../lib/ai-keys";
 import { ApiError, api } from "../lib/api";
-import { fileToBase64 } from "../lib/files";
+import { fileToBase64 } from "../lib/base64";
 import { t } from "../lib/i18n";
 import { useTeamPaths } from "../lib/routes";
 import {
@@ -348,7 +348,7 @@ export function StartComposer({
           <Menu
             trigger={
               <Pressable
-                aria-label={t("How the agent works")}
+                aria-label={`${mode.label}: ${t("How the agent works")}`}
                 className={`inline-flex h-8 items-center gap-1.5 rounded-full border px-3 text-xs transition-colors hover:bg-surface-subtle hover:text-fg ${
                   modes.engineer || modes.architect
                     ? "border-primary/40 bg-primary/5 text-primary"

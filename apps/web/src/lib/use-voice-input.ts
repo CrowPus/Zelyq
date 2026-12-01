@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { fileToBase64 } from "./files";
+import { fileToBase64 } from "./base64";
 import { t } from "./i18n";
 import { preferredRecordingMimeType } from "./voice";
 
