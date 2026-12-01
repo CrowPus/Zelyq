@@ -192,6 +192,24 @@ export interface OpsJobDetail extends OpsJobSummary {
   working: boolean;
   /** What it has been doing in this turn, newest last: "Looked at the app Shop". */
   activity: string[];
+  /** The same, with when, what kind, whether it worked and how long it took (the chat's trail). */
+  trail: OpsTrailEntry[];
+  /** While working: since when, and the action running now (none: it is thinking). */
+  now: { since: string; action: { text: string; since: string } | null } | null;
+}
+
+export type OpsTrailKind = "look" | "plan" | "change" | "finish" | "note";
+
+/** One thing Ops looked at or did, as the conversation shows it. */
+export interface OpsTrailEntry {
+  /** When it started (none: kept before times were). */
+  at: string | null;
+  text: string;
+  kind: OpsTrailKind;
+  /** Whether it worked (none: not known). */
+  ok: boolean | null;
+  /** How long it took, in milliseconds. */
+  ms: number | null;
 }
 
 /** Talking to Ops: a new job, or more in an existing one. */

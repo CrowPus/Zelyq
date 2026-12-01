@@ -511,3 +511,180 @@ test("what Ops looked at is kept with the job, so an answer can be traced afterw
   assert.ok(view.activity.includes("Look at the team's machines"), JSON.stringify(view.activity));
   assert.ok(view.activity.includes("Look at the team's environments"));
 });
+
+test("pressing Approve sets Ops going: it carries the plan out without being asked again", async () => {
+  script.push(async (request) => {
+    const plan = await tool(request, "propose_plan", {
+      steps: [{ action: "create_environment", inputs: { name: "approved-env", machine: "box" } }],
+    });
+    assert.equal(plan.isError, false, plan.output);
+    return answer("The plan is ready. Press Approve when you have read it.");
+  });
+  const started = await brain.talk(owner, teamId, { text: "Make approved-env on box." });
+  const waiting = await idle(started.id);
+  assert.equal(waiting.stage, "approve");
+
+  script.push(async (request) => {
+    // What it was asked: the approval, with the whole conversation as history.
+    assert.match(request.message, /I approved the plan/);
+    assert.equal(request.history.at(-1)?.role, "assistant");
+    const ran = await tool(request, "run_step", { step: 1 });
+    assert.equal(ran.isError, false, ran.output);
+    await tool(request, "finish_job", { outcome: "approved-env exists on box; checked." });
+    return answer("Done: approved-env exists on box, and I checked it.");
+  });
+  await server.ops.decidePlan(owner, teamId, started.id, {
+    decision: "approve",
+    planHash: waiting.planHash as string,
+  });
+  brain.continueApproved(started.id);
+  const done = await idle(started.id);
+  assert.equal(done.stage, "done");
+  assert.equal(done.steps[0]?.status, "done");
+  // No message from the person was needed after Approve.
+  assert.deepEqual(
+    done.messages.filter((message) => message.role === "person").map((message) => message.text),
+    ["Make approved-env on box."],
+  );
+  assert.equal(done.messages.at(-1)?.text, "Done: approved-env exists on box, and I checked it.");
+});
+
+test("Approve on the page wakes Ops (the route, with no model behind it here)", async () => {
+  const job = await server.ops.startJob(owner, teamId, { request: "Make page-env on box." });
+  await server.ops.proposePlan(job.id, {
+    steps: [{ action: "create_environment", inputs: { name: "page-env", machine: "box" } }],
+  });
+  const waiting = await server.ops.engineerView(job.id);
+  assert.equal(waiting.stage, "approve");
+  const approved = await server.app.inject({
+    method: "POST",
+    url: `/api/teams/${teamId}/ops/jobs/${job.id}/plan`,
+    headers: { cookie },
+    payload: { decision: "approve", planHash: waiting.planHash },
+  });
+  assert.equal(approved.statusCode, 200, approved.body);
+  // The server's own Ops tried a turn at once: its model address is closed in this test.
+  let notes: string[] = [];
+  for (let i = 0; i < 200 && notes.length === 0; i += 1) {
+    await new Promise((resolve) => setTimeout(resolve, 25));
+    notes = (await server.ops.engineerView(job.id)).messages
+      .filter((message) => message.role === "system" && /could not work/.test(message.text))
+      .map((message) => message.text);
+  }
+  assert.equal(notes.length, 1, "approving started a turn");
+});
+
+test("a finished job shows Ops's answer, not its note about having answered", async () => {
+  script.push(async (request) => {
+    await tool(request, "finish_job", {
+      outcome: "Explained to the user how I use their Supabase.",
+    });
+    return answer(
+      "With your Supabase I can check whether its database is up or paused, pass its connection address to your environments from the Vault, and run database migrations during a deploy.",
+    );
+  });
+  const job = await brain.talk(owner, teamId, { text: "What can you do with my Supabase?" });
+  const done = await idle(job.id);
+  const said = done.messages.filter((message) => message.role === "ops").map((m) => m.text);
+  assert.equal(said.length, 1);
+  assert.match(said[0] ?? "", /^With your Supabase I can check/);
+});
+
+test("the trail says when each thing started, what kind it was, whether it worked and how long it took", async () => {
+  let during: OpsJobDetail["now"] = null;
+  let jobId = "";
+  script.push(async (request) => {
+    // Between tools: thinking (no action), with the time it started working.
+    while (!jobId) await new Promise((resolve) => setTimeout(resolve, 5));
+    during = (await server.ops.engineerView(jobId)).now;
+    await tool(request, "list_machines");
+    await tool(request, "propose_plan", {
+      steps: [{ action: "create_environment", inputs: { name: "trail-env", machine: "box" } }],
+    });
+    return answer("The plan is ready. Press Approve when you have read it.");
+  });
+  const job = await brain.talk(owner, teamId, { text: "Make trail-env on box." });
+  jobId = job.id;
+  const waiting = await idle(job.id);
+  await new Promise((resolve) => setTimeout(resolve, 100));
+  assert.ok(during, "while working, the job says since when");
+  assert.equal((during as NonNullable<OpsJobDetail["now"]>).action, null, "thinking: no action");
+  assert.equal(waiting.now, null, "not working: nothing now");
+  const view = await server.ops.engineerView(job.id);
+  const looked = view.trail.find((entry) => entry.text === "Look at the team's machines");
+  assert.ok(looked, JSON.stringify(view.trail));
+  assert.equal(looked.kind, "look");
+  assert.equal(looked.ok, true);
+  assert.ok(typeof looked.ms === "number" && looked.ms >= 0);
+  assert.ok(looked.at && looked.at >= job.createdAt);
+  const planned = view.trail.find((entry) => entry.kind === "plan");
+  assert.equal(planned?.text, "Proposed a plan of 1 step");
+  // The plain list stays as it was, for everything that already reads it.
+  assert.ok(view.activity.includes("Look at the team's machines"));
+});
+
+test("approving while Ops is paused says so once, and never loops", async () => {
+  script.push(async (request) => {
+    await tool(request, "propose_plan", {
+      steps: [{ action: "create_environment", inputs: { name: "paused-env", machine: "box" } }],
+    });
+    return answer("The plan is ready. Press Approve when you have read it.");
+  });
+  const started = await brain.talk(owner, teamId, { text: "Make paused-env on box." });
+  const waiting = await idle(started.id);
+  await server.ops.engineers.update(owner, teamId, { paused: true });
+  try {
+    await server.ops.decidePlan(owner, teamId, started.id, {
+      decision: "approve",
+      planHash: waiting.planHash as string,
+    });
+    brain.continueApproved(started.id);
+    await idle(started.id);
+    // Timers still fire: the server is not stuck in a loop.
+    await new Promise((resolve) => setTimeout(resolve, 150));
+    const notes = (await server.ops.engineerView(started.id)).messages.filter((message) =>
+      /^Ops is paused/.test(message.text),
+    );
+    assert.equal(notes.length, 1, JSON.stringify(notes.map((note) => note.text)));
+  } finally {
+    await server.ops.engineers.update(owner, teamId, { paused: false });
+  }
+});
+
+test("a job that failed shows why, even after a cheerful last line", async () => {
+  script.push(async (request) => {
+    await tool(request, "finish_job", {
+      outcome: "Could not finish: the certificate check failed.",
+      failed: true,
+      noLessonBecause: "Nothing ran.",
+    });
+    return answer(
+      "I worked through everything I could on this one and wrapped it all up for you, thanks for your patience!",
+    );
+  });
+  const job = await brain.talk(owner, teamId, { text: "Put shop on its domain." });
+  const done = await idle(job.id);
+  const said = done.messages.filter((message) => message.role === "ops").map((m) => m.text);
+  assert.match(said.at(-1) ?? "", /the certificate check failed/);
+});
+
+test("a step waiting for a person is not counted as a failure in the trail", async () => {
+  const { replyOf } = await import("../src/services/ops/brain.js");
+  assert.equal(
+    replyOf("Done!", "The domain is live and checked."),
+    "The domain is live and checked.",
+  );
+  script.push(async (request) => {
+    // A change outside any approved plan waits for a person.
+    const early = await tool(request, "create_environment", { name: "wait-env", machine: "box" });
+    assert.equal(early.isError, true);
+    return answer("That needs a plan you approve first.");
+  });
+  const job = await brain.talk(owner, teamId, { text: "Make wait-env now." });
+  await idle(job.id);
+  await new Promise((resolve) => setTimeout(resolve, 100));
+  const view = await server.ops.engineerView(job.id);
+  const entry = view.trail.find((line) => line.kind === "change");
+  assert.ok(entry, JSON.stringify(view.trail));
+  assert.notEqual(entry.ok, true);
+});

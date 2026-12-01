@@ -100,20 +100,28 @@ export function opsRepository(db: ZelyqDb) {
         return row ?? null;
       },
       /** Adds a line to what Ops looked at and did in the job (the latest 300 are kept). */
-      async appendActivity(id: string, line: string): Promise<void> {
+      async appendActivity(
+        id: string,
+        line: string | { text: string; [key: string]: unknown },
+      ): Promise<void> {
         const [row] = await db
           .select({ activity: opsJobs.activity })
           .from(opsJobs)
           .where(eq(opsJobs.id, id))
           .limit(1);
         if (!row) return;
-        let list: string[] = [];
+        let list: unknown[] = [];
         try {
-          list = JSON.parse(row.activity) as string[];
+          const parsed = JSON.parse(row.activity) as unknown;
+          list = Array.isArray(parsed) ? parsed : [];
         } catch {
           list = [];
         }
-        list.push(line.slice(0, 300));
+        list.push(
+          typeof line === "string"
+            ? line.slice(0, 300)
+            : { ...line, text: line.text.slice(0, 300) },
+        );
         await db
           .update(opsJobs)
           .set({ activity: JSON.stringify(list.slice(-300)) })
