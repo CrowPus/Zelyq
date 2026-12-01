@@ -22,10 +22,12 @@ export const oneShotSchema = z.object({
   message: z.string().min(1).max(20_000),
   /** The answer is cut off here: a small job wants a small answer. */
   maxChars: z.number().int().min(1).max(2_000).default(200),
-  timeoutMs: z.number().int().min(1_000).max(60_000).default(20_000),
   /** A small job: the provider's cheap model when it lists one, not the one the app builds with. */
   cheap: z.boolean().default(false),
 });
+
+/** A small job is quick or not worth waiting for; fixed, so no caller can hold a timer open. */
+const ONE_SHOT_TIMEOUT_MS = 20_000;
 
 export type OneShotInput = z.infer<typeof oneShotSchema>;
 type ProviderFactory = typeof createProvider;
@@ -62,7 +64,7 @@ export async function runOneShot(
   });
   conversation.addUserMessage(input.message);
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), input.timeoutMs);
+  const timer = setTimeout(() => controller.abort(), ONE_SHOT_TIMEOUT_MS);
   let text = "";
   try {
     const stream = conversation.stream(controller.signal);

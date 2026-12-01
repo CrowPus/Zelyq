@@ -63,7 +63,6 @@ export class AppNamer {
         maxChars: 80,
         // Three words do not need the strongest model.
         cheap: true,
-        timeoutMs: 20_000,
       });
     });
     const name = answer ? cleanName(answer.text) : null;

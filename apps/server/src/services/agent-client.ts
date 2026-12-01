@@ -64,14 +64,13 @@ export class AgentClient {
     systemPrompt: string;
     message: string;
     maxChars?: number;
-    timeoutMs?: number;
     cheap?: boolean;
   }): Promise<{ text: string }> {
     const response = await fetch(`${this.baseUrl}/one-shot`, {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify(input),
-      signal: AbortSignal.timeout((input.timeoutMs ?? 20_000) + 5_000),
+      signal: AbortSignal.timeout(25_000),
     });
     const body = (await response.json().catch(() => ({}))) as {
       text?: string;
