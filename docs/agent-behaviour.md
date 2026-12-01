@@ -18,7 +18,7 @@ prompt
                           └─ no  → turn ends
 ```
 
-Bounded by `ZELYQ_MAX_TURN_ITERATIONS` (default 50). Hitting the cap ends the turn cleanly rather
+Bounded by `ZELYQ_MAX_TURN_ITERATIONS` (default 200). Hitting the cap ends the turn cleanly rather
 than looping forever — a verification round-trip counts against this cap the same as any other tool
 call.
 
