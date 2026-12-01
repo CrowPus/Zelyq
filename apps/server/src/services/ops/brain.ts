@@ -59,6 +59,8 @@ export class OpsBrain {
   private readonly reviewed = new Set<string>();
   /** Jobs live conversations are working in, and how many (two tabs can talk at once). */
   private readonly voices = new Map<string, number>();
+  /** Jobs whose plan a person just approved: the next turn carries it out. */
+  private readonly approved = new Set<string>();
 
   constructor(
     private readonly ops: OpsService,
@@ -93,6 +95,16 @@ export class OpsBrain {
     return this.ops.getJob(user, teamId, jobId);
   }
 
+  /**
+   * A person approved the plan: Ops carries it out now, as a colleague would, without
+   * waiting to be asked again. A turn already running takes it in before it ends.
+   */
+  continueApproved(jobId: string): void {
+    if (this.voices.has(jobId)) return; // the live conversation hears it and goes on
+    this.approved.add(jobId);
+    void this.run(jobId).catch(() => undefined);
+  }
+
   /** Runs turns until the person's last message has an answer. */
   private async run(jobId: string): Promise<void> {
     if (this.working.has(jobId)) return; // the running turn picks the new message up after
@@ -103,7 +115,7 @@ export class OpsBrain {
       for (let turn = 0; turn < FOLLOW_UPS; turn += 1) {
         const unread = await this.turn(jobId);
         const heard = this.heard.delete(jobId);
-        const unanswered = unread || heard;
+        const unanswered = unread || heard || this.approved.has(jobId);
         const view = await this.ops.engineerView(jobId);
         const last = view.messages.at(-1);
         // Said while it worked and not taken in: answered even when the job just finished.
@@ -119,7 +131,8 @@ export class OpsBrain {
     } finally {
       this.working.delete(jobId);
       // Heard during the review after the job: answered now, by a run of its own.
-      if (this.heard.delete(jobId)) void this.run(jobId).catch(() => undefined);
+      if (this.heard.delete(jobId) || this.approved.has(jobId))
+        void this.run(jobId).catch(() => undefined);
     }
   }
 
@@ -180,19 +193,25 @@ export class OpsBrain {
       }
     }
     const conversation = view.messages.filter((message) => message.role !== "system");
+    // Approved since the last turn: the whole conversation is the history, and the approval is
+    // what it is asked now (the person's last message was already answered with the plan).
+    const goOn = this.approved.delete(jobId) && view.stage === "act";
     const lastPerson = [...conversation].reverse().find((message) => message.role === "person");
-    if (!lastPerson) return false;
+    if (!lastPerson && !goOn) return false;
     // Said while Ops was working and its reply already came after: the whole conversation is the
     // history (its own reply included), and that message is asked again.
-    const answeredAfter = conversation.at(-1) !== lastPerson;
-    const cut = answeredAfter ? conversation.length : conversation.lastIndexOf(lastPerson);
+    const answeredAfter = goOn || conversation.at(-1) !== lastPerson;
+    const cut =
+      answeredAfter || !lastPerson ? conversation.length : conversation.lastIndexOf(lastPerson);
     const history = conversation.slice(0, cut).map((message) => ({
       role: message.role === "person" ? ("user" as const) : ("assistant" as const),
       content: message.text,
     }));
-    const asked = answeredAfter
-      ? `(Sent while you were working; answer it now if your last reply did not.) ${lastPerson.text}`
-      : lastPerson.text;
+    const asked = goOn
+      ? "(Zelyq) I approved the plan. Carry it out now with run_step, step by step, then tell me what was done and what the checks showed."
+      : answeredAfter
+        ? `(Sent while you were working; answer it now if your last reply did not.) ${lastPerson?.text ?? ""}`
+        : (lastPerson?.text ?? "");
 
     const token = randomBytes(32).toString("hex");
     this.tokens.set(token, { teamId, jobId, expires: Date.now() + TOKEN_MS });
@@ -211,12 +230,11 @@ export class OpsBrain {
         turnId,
       });
       await this.ops.addTokens(jobId, result.usage.inputTokens, result.usage.outputTokens);
-      // A job it finished in this turn is answered with its outcome (the real answer, as
-      // recorded); last words such as "The job is complete!" say nothing. Otherwise its
-      // own last words are the reply.
       const after = await this.ops.engineerView(jobId);
       const finishedNow = Boolean(after.finishedAt && after.outcome && !view.finishedAt);
-      const reply = finishedNow ? (after.outcome as string) : result.text.trim();
+      const reply = finishedNow
+        ? replyOf(result.text, after.outcome as string)
+        : result.text.trim();
       if (reply) await this.ops.say(jobId, reply);
       if (result.stopped) await this.ops.systemNote(jobId, result.stopped);
       return (result.unread?.length ?? 0) > 0;
@@ -366,7 +384,7 @@ ${steps}`;
       {
         name: "finish_job",
         description:
-          "End the job: what is live, what was proven, what is left for the person. Done only if every planned step is checked; otherwise failed: true.",
+          'End the job: what is live, what was proven, what is left for the person. Done only if every planned step is checked; otherwise failed: true. The person may read the outcome as your reply: write it to them ("you", "your"), never about "the user". For a question, the outcome is the answer itself, not a note that you answered.',
         input_schema: z.toJSONSchema(finishInput, { io: "input" }) as Record<string, unknown>,
       },
       ...list,
@@ -563,4 +581,15 @@ You are talking aloud now, live:
       return out((error as Error).message, true);
     }
   }
+}
+
+/**
+ * What the person reads when a turn finished the job: Ops's own words or the outcome it
+ * recorded, whichever says more. Last words such as "The job is complete!" say nothing, and an
+ * outcome such as "Explained to the user how…" is a note about the answer, not the answer.
+ */
+export function replyOf(text: string, outcome: string): string {
+  const said = text.trim();
+  const recorded = outcome.trim();
+  return said.length > recorded.length ? said : recorded;
 }

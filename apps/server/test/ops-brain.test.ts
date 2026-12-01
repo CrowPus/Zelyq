@@ -511,3 +511,81 @@ test("what Ops looked at is kept with the job, so an answer can be traced afterw
   assert.ok(view.activity.includes("Look at the team's machines"), JSON.stringify(view.activity));
   assert.ok(view.activity.includes("Look at the team's environments"));
 });
+
+test("pressing Approve sets Ops going: it carries the plan out without being asked again", async () => {
+  script.push(async (request) => {
+    const plan = await tool(request, "propose_plan", {
+      steps: [{ action: "create_environment", inputs: { name: "approved-env", machine: "box" } }],
+    });
+    assert.equal(plan.isError, false, plan.output);
+    return answer("The plan is ready. Press Approve when you have read it.");
+  });
+  const started = await brain.talk(owner, teamId, { text: "Make approved-env on box." });
+  const waiting = await idle(started.id);
+  assert.equal(waiting.stage, "approve");
+
+  script.push(async (request) => {
+    // What it was asked: the approval, with the whole conversation as history.
+    assert.match(request.message, /I approved the plan/);
+    assert.equal(request.history.at(-1)?.role, "assistant");
+    const ran = await tool(request, "run_step", { step: 1 });
+    assert.equal(ran.isError, false, ran.output);
+    await tool(request, "finish_job", { outcome: "approved-env exists on box; checked." });
+    return answer("Done: approved-env exists on box, and I checked it.");
+  });
+  await server.ops.decidePlan(owner, teamId, started.id, {
+    decision: "approve",
+    planHash: waiting.planHash as string,
+  });
+  brain.continueApproved(started.id);
+  const done = await idle(started.id);
+  assert.equal(done.stage, "done");
+  assert.equal(done.steps[0]?.status, "done");
+  // No message from the person was needed after Approve.
+  assert.deepEqual(
+    done.messages.filter((message) => message.role === "person").map((message) => message.text),
+    ["Make approved-env on box."],
+  );
+  assert.equal(done.messages.at(-1)?.text, "Done: approved-env exists on box, and I checked it.");
+});
+
+test("Approve on the page wakes Ops (the route, with no model behind it here)", async () => {
+  const job = await server.ops.startJob(owner, teamId, { request: "Make page-env on box." });
+  await server.ops.proposePlan(job.id, {
+    steps: [{ action: "create_environment", inputs: { name: "page-env", machine: "box" } }],
+  });
+  const waiting = await server.ops.engineerView(job.id);
+  assert.equal(waiting.stage, "approve");
+  const approved = await server.app.inject({
+    method: "POST",
+    url: `/api/teams/${teamId}/ops/jobs/${job.id}/plan`,
+    headers: { cookie },
+    payload: { decision: "approve", planHash: waiting.planHash },
+  });
+  assert.equal(approved.statusCode, 200, approved.body);
+  // The server's own Ops tried a turn at once: its model address is closed in this test.
+  let notes: string[] = [];
+  for (let i = 0; i < 200 && notes.length === 0; i += 1) {
+    await new Promise((resolve) => setTimeout(resolve, 25));
+    notes = (await server.ops.engineerView(job.id)).messages
+      .filter((message) => message.role === "system" && /could not work/.test(message.text))
+      .map((message) => message.text);
+  }
+  assert.equal(notes.length, 1, "approving started a turn");
+});
+
+test("a finished job shows Ops's answer, not its note about having answered", async () => {
+  script.push(async (request) => {
+    await tool(request, "finish_job", {
+      outcome: "Explained to the user how I use their Supabase.",
+    });
+    return answer(
+      "With your Supabase I can check whether its database is up or paused, pass its connection address to your environments from the Vault, and run database migrations during a deploy.",
+    );
+  });
+  const job = await brain.talk(owner, teamId, { text: "What can you do with my Supabase?" });
+  const done = await idle(job.id);
+  const said = done.messages.filter((message) => message.role === "ops").map((m) => m.text);
+  assert.equal(said.length, 1);
+  assert.match(said[0] ?? "", /^With your Supabase I can check/);
+});
