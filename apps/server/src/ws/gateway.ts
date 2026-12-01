@@ -1078,7 +1078,9 @@ export class ChatGateway {
 
         switch (event.type) {
           case "text.delta":
-            assistant.content += event.text;
+            // A part after a split starts at its first words, not at a paragraph break.
+            assistant.content +=
+              afterSplit && !assistant.content ? event.text.trimStart() : event.text;
             break;
           case "thinking.delta":
             assistant.thinking = (assistant.thinking ?? "") + event.text;

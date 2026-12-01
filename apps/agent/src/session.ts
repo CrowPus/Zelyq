@@ -1476,6 +1476,12 @@ export function wrapUntrusted(output: string, via: string, source: string): stri
   );
 }
 
+/** `next` as a new paragraph when it follows earlier prose of the same reply. */
+export function paragraphAfter(before: string, next: string): string {
+  if (!before.trim() || /\n\s*$/.test(before) || /^\s*\n/.test(next)) return next;
+  return `\n\n${next.replace(/^[ \t]+/, "")}`;
+}
+
 export class AgentSession {
   readonly id: string;
   readonly projectId: string;
@@ -2749,6 +2755,8 @@ export class AgentSession {
     // been continued. Bounded: an output that will not converge in two extra
     // rounds is genuinely too large for one response, and the user is told so.
     let maxTokensContinuations = 0;
+    // Set when the last step was cut off mid-answer: the next one continues the same sentence.
+    let resumingCutOff = false;
     // One warning as the step budget runs low, so the model lands its work
     // instead of discovering the cap by hitting it (the whole
     // `synthesizeFallbackSummary` path exists to clean up after that). A
@@ -2976,8 +2984,9 @@ export class AgentSession {
     try {
       for (let iteration = 0; iteration < this.options.maxIterations; iteration++) {
         if (signal.aborted) break;
-        // Said while the last step ran: heard before the next one.
-        this.takeSteering(emit);
+        // Said while the last step ran: heard before the next one. A new message in between
+        // means the next words are an answer, not the rest of a cut-off sentence.
+        if (this.takeSteering(emit)) resumingCutOff = false;
 
         // Near the step cap, tell the model once so it can wrap up rather
         // than be cut mid-work. Skipped for tiny caps, where there is nothing
@@ -3064,9 +3073,15 @@ export class AgentSession {
               while (!next.done) {
                 const event = next.value;
                 if (event.type === "text") {
+                  // Prose after tool steps starts a paragraph of its own; it used to run on from
+                  // the last words ("…lands exactly at 1.Purpose: …").
+                  const text =
+                    textThisAttempt || resumingCutOff
+                      ? event.text
+                      : paragraphAfter(assistantText, event.text);
                   textThisAttempt = true;
-                  assistantText += event.text;
-                  emit({ type: "text.delta", sessionId: this.id, messageId, text: event.text });
+                  assistantText += text;
+                  emit({ type: "text.delta", sessionId: this.id, messageId, text });
                 } else {
                   thinkingText += event.text;
                   emit({ type: "thinking.delta", sessionId: this.id, messageId, text: event.text });
@@ -3095,6 +3110,8 @@ export class AgentSession {
             }
           }
         })();
+        // The next step is a fresh one unless this one was cut off too (set further down).
+        resumingCutOff = false;
         this.tokensIn += result.usage.inputTokens;
         this.tokensOut += result.usage.outputTokens;
         this.cacheReadTokens += result.usage.cacheReadInputTokens ?? 0;
@@ -3127,6 +3144,7 @@ export class AgentSession {
         if (result.stopReason === "max_tokens" && result.toolCalls.length === 0) {
           if (maxTokensContinuations < 2) {
             maxTokensContinuations += 1;
+            resumingCutOff = true;
             this.conversation.addUserMessage(
               "Your previous response was cut off at the output length limit before it finished. " +
                 "Continue from exactly where you stopped — do not repeat anything you already wrote " +
@@ -4029,8 +4047,9 @@ export class AgentSession {
       // A turn that ended cleanly (did not hit the cap) resets the streak.
       if (!hitIterationCap) this.cappedBrokenStreak = 0;
       if (addition) {
-        emit({ type: "text.delta", sessionId: this.id, messageId, text: addition });
-        assistantText += addition;
+        const text = paragraphAfter(assistantText, addition);
+        emit({ type: "text.delta", sessionId: this.id, messageId, text });
+        assistantText += text;
       }
 
       // Record the turn on which the Architect first declared the package

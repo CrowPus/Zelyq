@@ -110,6 +110,16 @@ const schema = z.object({
     .describe('Where to start, relative to the preview root. Default "/".'),
   steps: z.array(stepSchema).min(1).max(30),
   width: z.number().int().min(320).max(2560).optional().describe("Viewport width (default 1280)."),
+  height: z
+    .number()
+    .int()
+    .min(320)
+    .max(2000)
+    .optional()
+    .describe(
+      "Viewport height (default 800). Set it to check short screens (a laptop is often 650-720 " +
+        "tall): what sits above the fold and where scroll-driven pieces land depends on it.",
+    ),
   screenshot: z
     .boolean()
     .optional()
@@ -507,8 +517,10 @@ export const drivePreviewTool = defineTool({
     'role+name ({role:"button", name:"Add"}) where you can. Needs the preview running.',
   schema,
   async run(context, input): Promise<ToolResult> {
-    return withPage(context, { path: input.path, width: input.width ?? 1280 }, (page, telemetry) =>
-      drive(context, page, telemetry, input),
+    return withPage(
+      context,
+      { path: input.path, width: input.width ?? 1280, height: input.height ?? 800 },
+      (page, telemetry) => drive(context, page, telemetry, input),
     );
   },
 });

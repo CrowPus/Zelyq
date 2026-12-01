@@ -16,6 +16,8 @@ const pages: Record<string, string> = {
   "/crash": `<!doctype html><html lang="en"><body><div id="root"></div>
     <script>throw new Error("Cannot read properties of undefined (reading 'map')")</script></body></html>`,
   "/missing": `<!doctype html><html><body><p>x</p><img src="/nope.png"></body></html>`,
+  "/size": `<!doctype html><html lang="en"><body><main><p id="size"></p></main>
+    <script>document.getElementById("size").textContent = "height " + innerHeight</script></body></html>`,
   "/wide": `<!doctype html><html lang="en"><body style="margin:0"><div style="width:900px">wide</div></body></html>`,
 };
 
@@ -98,6 +100,27 @@ describe("built-in browser checks", () => {
     );
     assert.equal(report[0].horizontalOverflow, true);
     assert.equal(report[1].horizontalOverflow, false);
+  });
+
+  it("the preview tools can be asked for a short screen, not only a width", async () => {
+    // Found on production: a scroll-driven page went untested on short laptop screens because
+    // the agent could not set the height of drive_preview, test_responsive_layout or walk_preview.
+    const driven = await executeTool(context(), "drive_preview", {
+      path: "/size",
+      height: 600,
+      steps: [{ action: "expect_text", text: "height 600" }],
+    });
+    assert.equal(driven.isError, undefined, driven.output);
+    const report = JSON.parse(
+      (
+        await executeTool(context(), "test_responsive_layout", {
+          path: "/size",
+          widths: [1280],
+          height: 600,
+        })
+      ).output,
+    );
+    assert.equal(report[0].height, 600);
   });
 
   it("a stopped preview is a clear error", async () => {

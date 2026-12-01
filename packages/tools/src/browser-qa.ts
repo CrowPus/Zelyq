@@ -236,9 +236,17 @@ export const testResponsiveLayoutTool = defineTool({
   name: "test_responsive_layout",
   description:
     "Check the running preview at common widths (phone 375, tablet 768, desktop 1280 by default) " +
-    "for sideways scrolling and elements extending past the screen. Pass `path` for another route.",
+    "for sideways scrolling and elements extending past the screen. Pass `path` for another route, " +
+    "and `height` to check a short screen (default 800).",
   schema: z.object({
     widths: z.array(z.number().int().min(240).max(2560)).max(8).optional(),
+    height: z
+      .number()
+      .int()
+      .min(320)
+      .max(2000)
+      .optional()
+      .describe("Viewport height for every width (default 800)."),
     ...pathField,
   }),
   async run(context, input) {
@@ -246,11 +254,11 @@ export const testResponsiveLayoutTool = defineTool({
     for (const width of input.widths ?? [375, 768, 1280]) {
       const result = await withPage(
         context,
-        { width, height: 800, path: input.path },
+        { width, height: input.height ?? 800, path: input.path },
         async (page) => json(await page.evaluate(OVERFLOW_CHECK)),
       );
       if (result.isError) return result;
-      results.push({ width, ...JSON.parse(result.output) });
+      results.push({ width, height: input.height ?? 800, ...JSON.parse(result.output) });
     }
     return json(results);
   },
