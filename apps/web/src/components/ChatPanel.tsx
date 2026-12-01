@@ -649,7 +649,8 @@ export function ChatPanel({
             : pointedElement
               ? withPointedElement(message, pointedElement)
               : message;
-    chat.send(finalMessage, {
+    // A message needs words: files sent on their own go with a plain line saying so.
+    chat.send(finalMessage.trim() || t("Please use the attached files."), {
       ...(modelChoice ? { provider: modelChoice.provider, model: modelChoice.model } : {}),
       ...(attachments.length ? { attachments } : {}),
       // Names only — the guaranteed weaving happens agent-side, from a

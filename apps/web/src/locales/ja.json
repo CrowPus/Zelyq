@@ -3559,5 +3559,7 @@
   "{name} is larger than 8 MB.": "{name} は 8 MB を超えています。",
   "Add an AI key to send: the agent needs at least one (Claude, Gemini, OpenAI…).": "送信するには AI キーを追加してください。エージェントには少なくとも 1 つ必要です（Claude、Gemini、OpenAI…）。",
   "Add an AI key": "AI キーを追加",
-  "Mode": "モード"
+  "Mode": "モード",
+  "Build the app described in the attached files.": "添付ファイルに書かれたアプリを作ってください。",
+  "Please use the attached files.": "添付ファイルを使ってください。"
 }

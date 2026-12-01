@@ -3559,5 +3559,7 @@
   "{name} is larger than 8 MB.": "{name} 8 MB से बड़ी है।",
   "Add an AI key to send: the agent needs at least one (Claude, Gemini, OpenAI…).": "भेजने के लिए एक AI कुंजी जोड़ें: एजेंट को कम से कम एक चाहिए (Claude, Gemini, OpenAI…)।",
   "Add an AI key": "AI कुंजी जोड़ें",
-  "Mode": "मोड"
+  "Mode": "मोड",
+  "Build the app described in the attached files.": "संलग्न फ़ाइलों में बताए गए ऐप को बनाओ।",
+  "Please use the attached files.": "कृपया संलग्न फ़ाइलों का उपयोग करो।"
 }

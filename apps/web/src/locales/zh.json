@@ -3559,5 +3559,7 @@
   "{name} is larger than 8 MB.": "{name} 超过 8 MB。",
   "Add an AI key to send: the agent needs at least one (Claude, Gemini, OpenAI…).": "请先添加 AI 密钥再发送：智能体至少需要一个（Claude、Gemini、OpenAI…）。",
   "Add an AI key": "添加 AI 密钥",
-  "Mode": "模式"
+  "Mode": "模式",
+  "Build the app described in the attached files.": "按照附件中的描述构建这个应用。",
+  "Please use the attached files.": "请使用附件中的文件。"
 }

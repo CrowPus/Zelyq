@@ -251,7 +251,12 @@ export class ChatGateway {
         type: "error",
         sessionId: room.sessionId,
         code: "bad_request",
-        message: parsed.error.issues[0]?.message ?? "Unrecognised message",
+        // Said in words: a schema's own wording ("Too small: expected string…") means
+        // nothing to the person who pressed Send.
+        message:
+          parsed.error.issues[0]?.path[0] === "message"
+            ? "The message was empty, so it was not sent. Write something to go with it."
+            : "The message could not be sent: the app may be out of date. Reload the page and try again.",
         fatal: false,
       });
       return;

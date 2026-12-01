@@ -674,6 +674,36 @@ test("a prompt sent the moment the socket opens is heard, not dropped while the 
   assert.ok(agent.prompts.some((prompt) => prompt.message.includes("sent before connected")));
 });
 
+test("an empty message is refused in words a person can act on", async () => {
+  const { cookie } = await register("empty-prompt-test@example.com");
+  const project = (
+    await server.app.inject({
+      method: "POST",
+      url: "/api/projects",
+      headers: { cookie },
+      payload: { name: "Empty prompt test" },
+    })
+  ).json().project;
+  const address = server.app.server.address();
+  const port = typeof address === "object" && address ? address.port : 0;
+  const ws = new WebSocket(`ws://127.0.0.1:${port}/ws/projects/${project.id}`, {
+    headers: { cookie },
+  });
+  const error = await new Promise<{ message: string }>((resolve, reject) => {
+    ws.on("error", reject);
+    ws.on("message", (raw) => {
+      const msg = JSON.parse(raw.toString());
+      if (msg.type === "connected") ws.send(JSON.stringify({ type: "prompt", message: "" }));
+      if (msg.type === "error") {
+        ws.close();
+        resolve(msg);
+      }
+    });
+  });
+  assert.match(error.message, /message was empty/);
+  assert.doesNotMatch(error.message, /expected string/);
+});
+
 test("engineer mode omitted from the chat leaves the default session unaffected", async () => {
   const { cookie } = await register("engineer-mode-off-test@example.com");
   const project = (

@@ -3559,5 +3559,7 @@
   "{name} is larger than 8 MB.": "{name} dépasse 8 Mo.",
   "Add an AI key to send: the agent needs at least one (Claude, Gemini, OpenAI…).": "Ajoutez une clé IA pour envoyer : l’agent en a besoin d’au moins une (Claude, Gemini, OpenAI…).",
   "Add an AI key": "Ajouter une clé IA",
-  "Mode": "Mode"
+  "Mode": "Mode",
+  "Build the app described in the attached files.": "Construis l’app décrite dans les fichiers joints.",
+  "Please use the attached files.": "Utilise les fichiers joints."
 }

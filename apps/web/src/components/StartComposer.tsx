@@ -158,7 +158,14 @@ export function StartComposer({
       if (tooBig) {
         throw new Error(t("{name} is larger than 8 MB.", { name: tooBig.name }));
       }
-      const name = nameFromPrompt(prompt || files[0]?.name.replace(/\.[^.]+$/, "") || "");
+      // With nothing typed, a pasted brief names the app by its first line, not "Pasted text".
+      const pasted = files.find((file) => file.name.startsWith("Pasted text"));
+      const name = nameFromPrompt(
+        prompt ||
+          (pasted ? await pasted.text() : "") ||
+          files[0]?.name.replace(/\.[^.]+$/, "") ||
+          "",
+      );
       const made = madeRef.current?.template === template ? madeRef.current : null;
       // Nobody picked this name, so a clash is not theirs to solve: take the
       // free one the server suggests ("Todo app 2").
@@ -191,7 +198,8 @@ export function StartComposer({
       }
       // The app's chat sends it as soon as it is connected.
       savePending(project.id, {
-        text: prompt,
+        // Files alone still need words to go with them.
+        text: prompt || t("Build the app described in the attached files."),
         attachments,
         ...(modes.engineer || modes.architect ? { modes } : {}),
       });
