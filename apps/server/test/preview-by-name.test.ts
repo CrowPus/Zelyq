@@ -176,6 +176,29 @@ test("a renamed project keeps answering on the address people already have", asy
   assert.equal(response.statusCode, 200);
 });
 
+test("renaming an app moves its address to the new name; the old one still answers", async () => {
+  const before = previewHostLabel(project);
+  const renamed = await server.app.inject({
+    method: "PATCH",
+    url: `/api/projects/${project.id}`,
+    headers: { cookie },
+    payload: { name: "Salon Booking" },
+  });
+  assert.equal(renamed.statusCode, 200, renamed.body);
+  const shown = await server.app.inject({
+    method: "GET",
+    url: `/api/projects/${project.id}/preview`,
+    headers: { cookie },
+  });
+  assert.match(shown.json().preview.url as string, /^https:\/\/salon-booking-[a-z0-9]{6}\./);
+  const old = await server.app.inject({
+    method: "GET",
+    url: "/",
+    headers: { host: `${before}.${DOMAIN}` },
+  });
+  assert.equal(old.statusCode, 200);
+});
+
 test("an address for a project that does not exist says so in words", async () => {
   const response = await server.app.inject({
     method: "GET",

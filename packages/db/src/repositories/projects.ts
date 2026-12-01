@@ -107,6 +107,7 @@ export function projectRepository(db: ZelyqDb) {
         Pick<
           Project,
           | "name"
+          | "slug"
           | "description"
           | "status"
           | "statusMessage"

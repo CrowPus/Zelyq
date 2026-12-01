@@ -114,6 +114,21 @@ export function slugify(input: string, fallback = "project"): string {
 }
 
 /**
+ * The readable part of an app's address, from its name: `salon-booking` in
+ * `salon-booking-a1b2c3.zelyq.app`. Short, and cut between words, because an address made of a
+ * whole sentence ("personal-portfolio-phase-1-animated") reads like a mistake.
+ */
+export function appSlug(name: string): string {
+  const slug = slugify(name);
+  if (slug.length <= APP_SLUG_MAX) return slug;
+  const cut = slug.slice(0, APP_SLUG_MAX + 1);
+  const atWord = cut.lastIndexOf("-");
+  return (atWord > 0 ? cut.slice(0, atWord) : slug.slice(0, APP_SLUG_MAX)).replace(/-+$/, "");
+}
+
+const APP_SLUG_MAX = 24;
+
+/**
  * First path segments Zelyq itself uses (pages, redirects, the API, the runner script) and a few
  * kept for later. A team may not take one as its address; a team that had one before is
  * addressed by its id.
