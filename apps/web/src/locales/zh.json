@@ -3572,5 +3572,12 @@
   "Add an AI key": "添加 AI 密钥",
   "Mode": "模式",
   "Build the app described in the attached files.": "按照附件中的描述构建这个应用。",
-  "Please use the attached files.": "请使用附件中的文件。"
+  "Please use the attached files.": "请使用附件中的文件。",
+  "A booking page for a hair salon": "一个美发沙龙的预约页面",
+  "A recipe app with a weekly meal planner": "一个带每周膳食计划的食谱应用",
+  "A portfolio for a wedding photographer": "一个婚礼摄影师的作品集网站",
+  "A dashboard to track my shop’s sales": "一个跟踪我店铺销售的仪表板",
+  "A mobile app to log my workouts": "一个记录我健身的手机应用",
+  "A landing page for a coffee subscription": "一个咖啡订阅的落地页",
+  "An inventory tracker for a small bakery": "一个小面包店的库存管理工具"
 }

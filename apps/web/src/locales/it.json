@@ -3572,5 +3572,12 @@
   "Add an AI key": "Aggiungi una chiave IA",
   "Mode": "Modalità",
   "Build the app described in the attached files.": "Crea l’app descritta nei file allegati.",
-  "Please use the attached files.": "Usa i file allegati."
+  "Please use the attached files.": "Usa i file allegati.",
+  "A booking page for a hair salon": "Una pagina di prenotazione per un parrucchiere",
+  "A recipe app with a weekly meal planner": "Un’app di ricette con un planner settimanale dei pasti",
+  "A portfolio for a wedding photographer": "Un portfolio per un fotografo di matrimoni",
+  "A dashboard to track my shop’s sales": "Una dashboard per seguire le vendite del mio negozio",
+  "A mobile app to log my workouts": "Un’app mobile per registrare i miei allenamenti",
+  "A landing page for a coffee subscription": "Una landing page per un abbonamento al caffè",
+  "An inventory tracker for a small bakery": "Un gestionale di magazzino per un piccolo forno"
 }

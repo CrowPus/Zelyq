@@ -103,6 +103,8 @@ for (const theme of ["light", "dark"] as const) {
         ["account", "/account"],
       ];
       for (const [name, path] of pages) {
+        // The Apps page's box types ideas out; asked for less motion, it holds still.
+        await page.emulateMedia({ reducedMotion: name === "apps" ? "reduce" : null });
         await page.goto(path);
         await settle(page);
         await expect(page, name).toHaveScreenshot(`${name}-${theme}.png`, {

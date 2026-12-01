@@ -32,6 +32,7 @@ import {
   type StartModes,
   savePending,
 } from "../lib/start-prompt";
+import { useTypewriter } from "../lib/use-typewriter";
 import { useVoiceInput } from "../lib/use-voice-input";
 import { insertTranscript } from "../lib/voice";
 import { BrandIcon } from "./BrandIcon";
@@ -59,6 +60,17 @@ const KINDS = [
 
 /** Its list arrives with the team's providers, after the page has drawn: its code waits too. */
 const ModelPicker = lazy(async () => ({ default: (await import("./ModelPicker")).ModelPicker }));
+
+/** What the empty box types out: real starts, across the kinds of app Zelyq builds. */
+const EXAMPLES = [
+  () => t("A booking page for a hair salon"),
+  () => t("A recipe app with a weekly meal planner"),
+  () => t("A portfolio for a wedding photographer"),
+  () => t("A dashboard to track my shop’s sales"),
+  () => t("A mobile app to log my workouts"),
+  () => t("A landing page for a coffee subscription"),
+  () => t("An inventory tracker for a small bakery"),
+];
 
 const MAX_FILES = 10;
 /** The server's limit for one attachment. */
@@ -89,6 +101,9 @@ export function StartComposer({
   const p = useTeamPaths();
   const queryClient = useQueryClient();
   const [text, setText] = useState("");
+  // Ideas typed into the empty box, one after another, as other builders do.
+  const examples = useState(() => EXAMPLES.map((example) => example()))[0];
+  const typed = useTypewriter(examples, text.length === 0);
   const [files, setFiles] = useState<File[]>([]);
   const [template, setTemplate] = useState("vite-react");
   const [error, setError] = useState<string | null>(null);
@@ -323,7 +338,11 @@ export function StartComposer({
               submit();
             }
           }}
-          placeholder={t("Describe the app you want, e.g. a booking page for a hair salon…")}
+          placeholder={
+            typed === null
+              ? t("Describe the app you want, e.g. a booking page for a hair salon…")
+              : `${typed}|`
+          }
           className="block max-h-72 min-h-[5.5rem] !rounded-2xl !border-0 !bg-transparent !px-4 !pt-3.5 !pb-1 !text-base !shadow-none focus-visible:!shadow-none focus-visible:!border-0 !outline-none"
         />
         <div className="flex items-center gap-1.5 px-2.5 pb-2.5">

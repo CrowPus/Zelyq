@@ -3572,5 +3572,12 @@
   "Add an AI key": "AI कुंजी जोड़ें",
   "Mode": "मोड",
   "Build the app described in the attached files.": "संलग्न फ़ाइलों में बताए गए ऐप को बनाओ।",
-  "Please use the attached files.": "कृपया संलग्न फ़ाइलों का उपयोग करो।"
+  "Please use the attached files.": "कृपया संलग्न फ़ाइलों का उपयोग करो।",
+  "A booking page for a hair salon": "हेयर सैलून के लिए बुकिंग पेज",
+  "A recipe app with a weekly meal planner": "साप्ताहिक भोजन योजना वाला रेसिपी ऐप",
+  "A portfolio for a wedding photographer": "शादी के फ़ोटोग्राफ़र के लिए पोर्टफ़ोलियो",
+  "A dashboard to track my shop’s sales": "मेरी दुकान की बिक्री ट्रैक करने के लिए डैशबोर्ड",
+  "A mobile app to log my workouts": "मेरे वर्कआउट लॉग करने के लिए मोबाइल ऐप",
+  "A landing page for a coffee subscription": "कॉफ़ी सब्सक्रिप्शन के लिए लैंडिंग पेज",
+  "An inventory tracker for a small bakery": "एक छोटी बेकरी के लिए इन्वेंटरी ट्रैकर"
 }
