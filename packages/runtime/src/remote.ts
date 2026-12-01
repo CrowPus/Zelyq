@@ -63,16 +63,20 @@ export class RemoteRuntimeDriver implements RuntimeDriver {
 
   async health(): Promise<RuntimeHealth> {
     try {
-      const body = await this.request<{ version?: string; capabilities?: string[] }>(
-        "GET",
-        "/v1/health",
-      );
+      const body = await this.request<{
+        version?: string;
+        capabilities?: string[];
+        provisioning?: boolean;
+      }>("GET", "/v1/health");
       return {
         kind: this.kind,
         ok: true,
-        detail: this.baseUrl,
+        detail: body.provisioning
+          ? `${this.baseUrl} (setting up its Python toolchain)`
+          : this.baseUrl,
         version: body.version,
         capabilities: body.capabilities,
+        ...(body.provisioning ? { provisioning: true } : {}),
       };
     } catch (error) {
       return { kind: this.kind, ok: false, detail: (error as Error).message };

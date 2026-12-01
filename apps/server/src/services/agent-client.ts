@@ -53,6 +53,36 @@ export class AgentClient {
     return body;
   }
 
+  /** One short answer, no tools: small jobs beside the build, such as naming an app. */
+  async oneShot(input: {
+    provider: string;
+    model: string;
+    apiKey: string;
+    authMode: string;
+    baseUrl?: string;
+    anthropicWorkspaceId?: string;
+    systemPrompt: string;
+    message: string;
+    maxChars?: number;
+    cheap?: boolean;
+  }): Promise<{ text: string }> {
+    const response = await fetch(`${this.baseUrl}/one-shot`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(input),
+      signal: AbortSignal.timeout(25_000),
+    });
+    const body = (await response.json().catch(() => ({}))) as {
+      text?: string;
+      error?: string | { message?: string };
+    };
+    if (!response.ok || typeof body.text !== "string") {
+      const message = typeof body.error === "string" ? body.error : body.error?.message;
+      throw ZelyqError.badRequest(message ?? `The agent answered ${response.status}.`);
+    }
+    return { text: body.text };
+  }
+
   /** What the chat's model picker offers. */
   async listProviders(): Promise<AvailableProviders> {
     const response = await fetch(`${this.baseUrl}/providers`, {

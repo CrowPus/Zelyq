@@ -89,6 +89,11 @@ export interface RuntimeHealth {
   detail?: string;
   version?: string;
   capabilities?: string[];
+  /**
+   * Still setting itself up (a remote host fetching its Python toolchain the first time): working,
+   * but `capabilities` is not final yet. Whoever needs a capability waits for it; nobody else does.
+   */
+  provisioning?: boolean;
 }
 
 export interface ProjectRuntime {

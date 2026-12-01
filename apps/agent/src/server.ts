@@ -14,6 +14,7 @@ import Fastify, { type FastifyInstance, LogController } from "fastify";
 import { ZodError } from "zod";
 import { assetSessionOptions } from "./assets.js";
 import type { AgentConfig } from "./config.js";
+import { oneShotSchema, runOneShot } from "./one-shot.js";
 import { opsTurnSchema, runOpsTurn, steerOpsTurn } from "./ops-turn.js";
 import {
   apiKeyFromEnv,
@@ -187,6 +188,9 @@ export function buildAgentServer(config: AgentConfig, deps: AgentServerDeps = {}
       clearInterval(alive);
     }
   });
+
+  /** One short answer, no tools (naming an app from its prompt, and the like). */
+  app.post("/one-shot", async (request) => runOneShot(oneShotSchema.parse(request.body)));
 
   app.post("/sessions", async (request, reply) => {
     const input = createAgentSessionSchema.parse(request.body);

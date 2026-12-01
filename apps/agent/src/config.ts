@@ -139,7 +139,9 @@ export async function loadAgentConfig(): Promise<AgentConfig> {
     apiKey: apiKeyFromEnv(provider),
     baseUrl,
     anthropicWorkspaceId: process.env.ANTHROPIC_WORKSPACE_ID || undefined,
-    maxTurnIterations: intFromEnv("ZELYQ_MAX_TURN_ITERATIONS", 50),
+    // Long enough for a real build in one go, as other builders run (it was 50: a new app
+    // stopped every few minutes for "Continue"). Bounded still, and a server may set its own.
+    maxTurnIterations: intFromEnv("ZELYQ_MAX_TURN_ITERATIONS", 200),
     runtime: {
       kind: runtimeKind,
       workspaceDir: resolveFromRepoRoot(process.env.ZELYQ_WORKSPACE_DIR ?? "workspace"),

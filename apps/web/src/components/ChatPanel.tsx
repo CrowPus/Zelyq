@@ -30,6 +30,7 @@ import { type FormEvent, lazy, Suspense, useEffect, useRef, useState } from "rea
 import { createPortal } from "react-dom";
 import { useActiveTeam } from "../hooks/useActiveTeam";
 import type { AgentActivity, ChatState } from "../hooks/useChatSocket";
+import { hasNoAiKey } from "../lib/ai-keys";
 import { api } from "../lib/api";
 import {
   buildCloneDirective,
@@ -64,6 +65,7 @@ import {
   type SlashMenuCommand,
 } from "../lib/slash-menu";
 import { SPECIALISTS, type Specialist } from "../lib/specialists";
+import { clearPending, PASTE_AS_FILE_CHARS, pastedFile, peekPending } from "../lib/start-prompt";
 import {
   buildCinematicDirective,
   buildVideoDirective,
@@ -76,6 +78,7 @@ import {
 import { insertTranscript, preferredRecordingMimeType } from "../lib/voice";
 import { AgentPresence } from "./AgentPresence";
 import { type ModelChoice, ModelPicker, modelChoiceLabel, teamDefaultLabel } from "./ModelPicker";
+import { NoAiKeyNotice } from "./NoAiKeyNotice";
 import {
   Chip,
   IconButton,
@@ -262,6 +265,14 @@ export function ChatPanel({
   const fileInputRef = useRef<HTMLInputElement>(null);
   const scrollerRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const formRef = useRef<HTMLFormElement>(null);
+  /** The first message of an app started from the Apps page: sent once the chat is ready. */
+  const [firstMessage] = useState(() => peekPending(projectId));
+  /** It is in the box and goes by itself, unless the person changes it first. */
+  const [autoSend, setAutoSend] = useState(false);
+  const firstSent = useRef(false);
+  /** Tried to send with no AI key: the notice says where to add one. */
+  const [keyAsked, setKeyAsked] = useState(false);
   /**
    * Follow the stream, unless the reader has scrolled up to look at something.
    * Yanking somebody back to the bottom while they are reading is worse than
@@ -545,6 +556,11 @@ export function ChatPanel({
       selectedPlugins.length === 0 &&
       selectedAgents.length === 0;
     if (nothingToSend || uploading > 0 || voiceState !== "idle") return;
+    // No key, no agent: say where to add one instead of sending into an error.
+    if (hasNoAiKey(providers)) {
+      setKeyAsked(true);
+      return;
+    }
     if (chat.busy) {
       // While the turn runs: a reply to an agent that is waiting on the person (only a slow
       // tool keeps the turn open) stops that step and goes as a fresh turn; any other plain
@@ -633,7 +649,8 @@ export function ChatPanel({
             : pointedElement
               ? withPointedElement(message, pointedElement)
               : message;
-    chat.send(finalMessage, {
+    // A message needs words: files sent on their own go with a plain line saying so.
+    chat.send(finalMessage.trim() || t("Please use the attached files."), {
       ...(modelChoice ? { provider: modelChoice.provider, model: modelChoice.model } : {}),
       ...(attachments.length ? { attachments } : {}),
       // Names only — the guaranteed weaving happens agent-side, from a
@@ -710,6 +727,26 @@ export function ChatPanel({
   useEffect(() => {
     if (queuedReply && chat.error) setQueuedReply(null);
   }, [queuedReply, chat.error]);
+
+  // Started from the Apps page: the message, its files and its mode are put in the box, then
+  // sent once the server has the conversation ready — the same send as typing it here. The stored
+  // copy goes at once, so a refresh or a later visit never puts it back or sends it twice.
+  useEffect(() => {
+    if (!firstMessage) return;
+    clearPending(projectId);
+    setDraft(firstMessage.text);
+    setAttachments(firstMessage.attachments);
+    setEngineerMode(Boolean(firstMessage.modes?.engineer));
+    setArchitectMode(Boolean(firstMessage.modes?.architect));
+    setAutoMode(Boolean(firstMessage.modes?.auto));
+    setAutoSend(true);
+  }, [firstMessage, projectId]);
+  useEffect(() => {
+    if (!autoSend || firstSent.current || !chat.ready || chat.busy) return;
+    firstSent.current = true;
+    setAutoSend(false);
+    formRef.current?.requestSubmit();
+  }, [autoSend, chat.ready, chat.busy]);
 
   async function attachFiles(fileList: FileList | null) {
     if (!fileList || fileList.length === 0) return;
@@ -1046,7 +1083,11 @@ export function ChatPanel({
 
       <AgentPresence body={chat.body} active={Boolean(chat.streaming)} />
 
-      <form onSubmit={submit} className="relative shrink-0 border-t border-border-default p-2.5">
+      <form
+        ref={formRef}
+        onSubmit={submit}
+        className="relative shrink-0 border-t border-border-default p-2.5"
+      >
         {showSlashMenu && (
           <div
             role="listbox"
@@ -1321,6 +1362,7 @@ export function ChatPanel({
               )}
             </div>
           )}
+          {keyAsked && hasNoAiKey(providers) && <NoAiKeyNotice className="mx-2.5 mt-2" />}
           {uploadError && <p className="px-2.5 pt-2 text-2xs text-danger">{uploadError}</p>}
           {commandError && <p className="px-2.5 pt-2 text-2xs text-danger">{commandError}</p>}
           {voiceError && <p className="px-2.5 pt-2 text-2xs text-danger">{voiceError}</p>}
@@ -1348,8 +1390,24 @@ export function ChatPanel({
           <textarea
             ref={textareaRef}
             value={draft}
+            onPaste={(event) => {
+              // A long paste goes as a file next to the message, as chat tools do.
+              const text = event.clipboardData.getData("text/plain");
+              if (text.length <= PASTE_AS_FILE_CHARS) return;
+              event.preventDefault();
+              const transfer = new DataTransfer();
+              transfer.items.add(
+                pastedFile(
+                  text,
+                  attachments.map((attachment) => attachment.filename),
+                ),
+              );
+              void attachFiles(transfer.files);
+            }}
             onChange={(event) => {
               setDraft(event.target.value);
+              // Changed before it went: theirs to send now.
+              if (autoSend) setAutoSend(false);
               setCursor(event.target.selectionStart ?? event.target.value.length);
               if (commandError) setCommandError(null);
             }}
@@ -1532,31 +1590,6 @@ export function ChatPanel({
                   {t("Keyboard shortcuts")}
                 </MenuItem>
               </Menu>
-              <IconButton
-                size="sm"
-                variant={voiceState === "recording" ? "danger" : "ghost"}
-                label={
-                  voiceState === "recording"
-                    ? t("Stop voice recording")
-                    : voiceState === "requesting"
-                      ? t("Requesting microphone access")
-                      : voiceState === "transcribing"
-                        ? t("Transcribing voice")
-                        : t("Start voice input")
-                }
-                aria-pressed={voiceState === "recording"}
-                disabled={chat.busy || voiceState === "requesting" || voiceState === "transcribing"}
-                onClick={
-                  voiceState === "recording" ? stopVoiceRecording : () => void startVoiceRecording()
-                }
-                className="shrink-0"
-              >
-                {voiceState === "recording" ? (
-                  <Square size={11} strokeWidth={2.5} className="fill-current" />
-                ) : (
-                  <Mic size={13} strokeWidth={2} />
-                )}
-              </IconButton>
               <ModelPicker value={modelChoice} onChange={setModelChoice} />
               {/* What is on, said in words, each one a click from off. */}
               {engineerMode && (
@@ -1583,6 +1616,33 @@ export function ChatPanel({
               )}
               <div className="shrink-0" ref={shortcutsBtnRef} />
             </div>
+            {/* Beside Send, as in other chats: the mic is the far-right control until there is
+                something to send, then Send takes that place and the mic steps left. */}
+            <IconButton
+              size="sm"
+              variant={voiceState === "recording" ? "danger" : "ghost"}
+              label={
+                voiceState === "recording"
+                  ? t("Stop voice recording")
+                  : voiceState === "requesting"
+                    ? t("Requesting microphone access")
+                    : voiceState === "transcribing"
+                      ? t("Transcribing voice")
+                      : t("Start voice input")
+              }
+              aria-pressed={voiceState === "recording"}
+              disabled={chat.busy || voiceState === "requesting" || voiceState === "transcribing"}
+              onClick={
+                voiceState === "recording" ? stopVoiceRecording : () => void startVoiceRecording()
+              }
+              className="shrink-0"
+            >
+              {voiceState === "recording" ? (
+                <Square size={11} strokeWidth={2.5} className="fill-current" />
+              ) : (
+                <Mic size={13} strokeWidth={2} />
+              )}
+            </IconButton>
             {chat.busy && (
               <IconButton
                 size="sm"
@@ -1604,17 +1664,15 @@ export function ChatPanel({
               >
                 <ArrowUp size={13} strokeWidth={2.5} />
               </IconButton>
-            ) : chat.busy ? null : (
+            ) : chat.busy ||
+              (!draft.trim() && attachments.length === 0 && !pointedElement) ? null : (
               <IconButton
                 size="sm"
                 variant="primary"
                 label={t("Send message")}
                 type="submit"
-                disabled={
-                  voiceState !== "idle" ||
-                  (!draft.trim() && attachments.length === 0 && !pointedElement)
-                }
-                className="shrink-0"
+                disabled={voiceState !== "idle"}
+                className="shrink-0 motion-safe:animate-[ui-fade-in_120ms_ease-out]"
               >
                 <ArrowUp size={13} strokeWidth={2.5} />
               </IconButton>
