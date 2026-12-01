@@ -189,11 +189,13 @@ function proxyWebSocket(
     headers: { host: `127.0.0.1:${port}` },
   });
 
-  const held: RawData[] = [];
+  // Each frame keeps its kind. Sent on as a plain buffer it becomes binary, and Vite's client,
+  // which reads text, fails on every update: the preview never reloads after an edit.
+  const held: Array<{ data: RawData; binary: boolean }> = [];
   let client: WebSocket | null = null;
-  upstream.on("message", (data: RawData) => {
-    if (client && client.readyState === WebSocket.OPEN) client.send(data);
-    else held.push(data);
+  upstream.on("message", (data: RawData, binary: boolean) => {
+    if (client && client.readyState === WebSocket.OPEN) client.send(data, { binary });
+    else held.push({ data, binary });
   });
 
   upstream.once("error", () => socket.destroy());
@@ -206,14 +208,15 @@ function proxyWebSocket(
     // frame in the same packet as the upgrade has those bytes here.
     server.handleUpgrade(request, socket, head, (accepted: WebSocket) => {
       client = accepted;
-      for (const data of held.splice(0)) accepted.send(data);
+      for (const frame of held.splice(0)) accepted.send(frame.data, { binary: frame.binary });
       const close = () => {
         accepted.close();
         upstream.close();
       };
       accepted.on(
         "message",
-        (data: RawData) => upstream.readyState === WebSocket.OPEN && upstream.send(data),
+        (data: RawData, binary: boolean) =>
+          upstream.readyState === WebSocket.OPEN && upstream.send(data, { binary }),
       );
       accepted.on("close", close);
       upstream.on("close", close);
