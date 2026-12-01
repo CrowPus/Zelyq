@@ -1137,3 +1137,25 @@ a:hover > .nav-icon[data-motion="back"] {
     background: none;
   }
 }
+
+/* Thinking: the brain glows softly. */
+.ops-brain {
+  color: var(--color-primary);
+  animation: ops-brain 1.6s ease-in-out infinite;
+}
+@keyframes ops-brain {
+  0%,
+  100% {
+    opacity: 0.55;
+    transform: scale(0.94);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1.06);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .ops-brain {
+    animation: none;
+  }
+}

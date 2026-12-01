@@ -3,15 +3,19 @@ import {
   AlertTriangle,
   Ban,
   Bot,
+  Brain,
   Check,
   CheckCircle2,
   ChevronRight,
+  Clock,
   Copy,
   Flag,
+  History,
   Info,
   ListChecks,
   Loader2,
   Search,
+  Timer,
   Wrench,
   XCircle,
 } from "lucide-react";
@@ -32,7 +36,7 @@ export function OpsTimeline({ job, plan }: { job: OpsJobDetail; plan: ReactNode 
   const timeline = buildTimeline(job);
   return (
     <>
-      {timeline.earlier && <WorkBlock work={timeline.earlier} label={t("Earlier work")} />}
+      {timeline.earlier && <WorkBlock work={timeline.earlier} earlier />}
       {timeline.items.map((item) => {
         if (item.type === "plan") return plan ? <div key="plan">{plan}</div> : null;
         if (item.type === "work") return <OpsTurn key={item.key} work={item.work} />;
@@ -127,38 +131,81 @@ function CopyButton({ text }: { text: string }) {
   );
 }
 
-function workSummary(work: Work): string {
-  const steps = work.steps === 1 ? t("1 step") : t("{count} steps", { count: work.steps });
-  const took =
-    work.from && work.to ? new Date(work.to).getTime() - new Date(work.from).getTime() : null;
-  return took !== null && took >= 1000
-    ? t("Worked for {duration} · {steps}", { duration: formatDuration(took), steps })
-    : steps;
+/** A number with its icon; the words are for the tooltip and screen readers. */
+function Stat({
+  icon: Icon,
+  value,
+  label,
+  tone = "",
+}: {
+  icon: typeof Clock;
+  value: string | number;
+  label: string;
+  tone?: string;
+}) {
+  return (
+    <span className={`inline-flex items-center gap-1 tabular-nums ${tone}`} title={label}>
+      <Icon size={12} strokeWidth={2} aria-hidden className="shrink-0" />
+      <span aria-hidden>{value}</span>
+      <span className="sr-only">{label}</span>
+    </span>
+  );
 }
 
-/** The work behind an answer, folded until opened (like a build log). */
-function WorkBlock({ work, label }: { work: Work; label?: string }) {
+function tookOf(work: Work): number | null {
+  const took =
+    work.from && work.to ? new Date(work.to).getTime() - new Date(work.from).getTime() : null;
+  return took !== null && took >= 1000 ? took : null;
+}
+
+/** The work behind an answer, folded until opened (like a build log): ⏱ 10 s · ☑ 2 · ✕ 1. */
+function WorkBlock({ work, earlier = false }: { work: Work; earlier?: boolean }) {
   const [open, setOpen] = useState(false);
+  const took = tookOf(work);
+  const steps = work.steps === 1 ? t("1 step") : t("{count} steps", { count: work.steps });
   return (
     <div className="mt-1">
       <Pressable
         aria-expanded={open}
         onClick={() => setOpen((value) => !value)}
-        className="flex items-center gap-1 rounded py-0.5 pr-1 text-xs text-fg-muted transition-colors hover:text-fg-secondary"
+        className="inline-flex items-center gap-2.5 rounded-md border border-transparent py-0.5 pr-1.5 pl-0.5 text-2xs text-fg-muted transition-colors hover:border-border-default hover:bg-surface-subtle hover:text-fg-secondary"
       >
         <ChevronRight
           size={12}
           strokeWidth={2}
+          aria-hidden
           className={`shrink-0 transition-transform ${open ? "rotate-90" : ""}`}
         />
-        <span>{label ?? workSummary(work)}</span>
+        {earlier && <Stat icon={History} value="" label={t("Earlier work")} />}
+        {took !== null && (
+          <Stat
+            icon={Clock}
+            value={formatDuration(took)}
+            label={t("Worked for {duration}", { duration: formatDuration(took) })}
+          />
+        )}
+        <Stat icon={ListChecks} value={work.steps} label={steps} />
         {work.failed > 0 && (
-          <span className="text-danger">· {t("{count} did not work", { count: work.failed })}</span>
+          <Stat
+            icon={XCircle}
+            value={work.failed}
+            label={t("{count} did not work", { count: work.failed })}
+            tone="text-danger"
+          />
         )}
       </Pressable>
       {open && <TrailList lines={work.lines} />}
     </div>
   );
+}
+
+/** What an icon in the work log stands for (its tooltip). */
+function kindWord(kind: OpsTrailKind): string {
+  if (kind === "plan") return t("Planned");
+  if (kind === "change") return t("Changed");
+  if (kind === "finish") return t("Finished");
+  if (kind === "note") return t("Note");
+  return t("Looked");
 }
 
 const KIND_ICON: Record<OpsTrailKind, typeof Search> = {
@@ -177,11 +224,14 @@ function TrailList({ lines, running }: { lines: TrailLine[]; running?: ReactNode
         return (
           // biome-ignore lint/suspicious/noArrayIndexKey: a fixed record, in order
           <li key={index} className="flex items-center gap-2 py-0.5 text-xs">
-            <Icon
-              size={12}
-              strokeWidth={2}
-              className={`shrink-0 ${line.ok === false ? "text-danger" : line.kind === "change" && line.ok ? "text-success" : "text-fg-muted"}`}
-            />
+            <span title={line.ok === false ? t("Did not work") : kindWord(line.kind)}>
+              <Icon
+                size={12}
+                strokeWidth={2}
+                aria-label={line.ok === false ? t("Did not work") : kindWord(line.kind)}
+                className={`shrink-0 ${line.ok === false ? "text-danger" : line.kind === "change" && line.ok ? "text-success" : "text-fg-muted"}`}
+              />
+            </span>
             <span
               className={`min-w-0 flex-1 truncate ${line.ok === false ? "text-danger" : "text-fg-secondary"}`}
               title={line.text}
@@ -226,9 +276,11 @@ function LiveWork({ job, work }: { job: OpsJobDetail; work: Work | null }) {
         <p className="flex items-center gap-1.5 text-2xs text-fg-muted">
           <span className="font-medium text-fg-secondary">{t("Ops")}</span>
           {job.now && (
-            <span className="tabular-nums">
-              {t("Working")} · {formatDuration(elapsed)}
-            </span>
+            <Stat
+              icon={Timer}
+              value={formatDuration(elapsed)}
+              label={t("Working for {duration}", { duration: formatDuration(elapsed) })}
+            />
           )}
         </p>
         {/* What it did so far, then what it is doing now, at the bottom: a log that grows. */}
@@ -237,15 +289,22 @@ function LiveWork({ job, work }: { job: OpsJobDetail; work: Work | null }) {
           running={
             <li className="flex items-center gap-2 py-0.5 text-sm">
               {action ? (
-                <Loader2 size={12} className="shrink-0 animate-spin text-primary" />
+                <>
+                  <Loader2 size={12} aria-hidden className="shrink-0 animate-spin text-primary" />
+                  <span className="ops-shimmer min-w-0 flex-1 truncate">{label}…</span>
+                </>
               ) : (
-                <span className="ops-thinking-dots" aria-hidden>
-                  <span />
-                  <span />
-                  <span />
+                // Thinking: a brain that breathes and three dots, no words (they are for readers).
+                <span className="flex items-center gap-1.5" title={label}>
+                  <Brain size={14} strokeWidth={2} aria-hidden className="ops-brain shrink-0" />
+                  <span className="ops-thinking-dots" aria-hidden>
+                    <span />
+                    <span />
+                    <span />
+                  </span>
+                  <span className="sr-only">{label}</span>
                 </span>
               )}
-              <span className="ops-shimmer min-w-0 flex-1 truncate">{label}…</span>
               {action && step >= 2000 && (
                 <span className="shrink-0 font-mono text-2xs text-fg-muted tabular-nums">
                   {formatDuration(step)}
