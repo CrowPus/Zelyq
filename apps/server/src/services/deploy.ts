@@ -99,6 +99,8 @@ export class DeployService {
   limits?: Pick<UsageService, "check">;
   /** Product activity: every deploy and how it ended. */
   activity?: ProductActivity;
+  /** Told when a deploy ends (outside tools' events). */
+  finished?: (deployment: DeploymentRow) => void;
   /** One deploy at a time per environment and app. */
   private readonly locks = new Map<string, Promise<unknown>>();
   /** A machine's connection, kept for a minute while its app page is open. */
@@ -722,6 +724,7 @@ export class DeployService {
         teamId: request.teamId,
         detail: { ok: result.ok, kind },
       });
+      this.finished?.(result.deployment);
       return result;
     } catch (error) {
       this.activity?.record("deploy.finished", {

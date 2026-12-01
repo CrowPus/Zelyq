@@ -4,6 +4,7 @@ import {
   AtSign,
   Bot,
   CircleAlert,
+  Code2,
   Cpu,
   Film,
   Gauge,
@@ -12,11 +13,14 @@ import {
   LifeBuoy,
   Mail,
   Mic,
+  Plug,
   Puzzle,
 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useLocation } from "react-router-dom";
 import { AppShell } from "../components/AppShell";
+import { ConnectedAppsPanel } from "../components/ConnectedAppsPanel";
+import { OAuthAppsPanel } from "../components/OAuthAppsPanel";
 import { SupportAccessPanel } from "../components/SupportAccessPanel";
 import { TeamGeneralPanel } from "../components/TeamGeneralPanel";
 import { TeamIntegrations } from "../components/TeamIntegrations";
@@ -65,12 +69,23 @@ const SECTIONS: Record<string, { label: string; icon: typeof Cpu }> = {
   Ops: { label: t("Ops"), icon: Bot },
   email: { label: t("Email"), icon: Mail },
   integrations: { label: t("Integrations"), icon: Puzzle },
+  "oauth-apps": { label: t("Your apps (OAuth)"), icon: Code2 },
+  "connected-apps": { label: t("Connected apps"), icon: Plug },
   general: { label: t("Name and address"), icon: AtSign },
   support: { label: t("Support access"), icon: LifeBuoy },
 };
 
 /** The sections that are not setting groups: each has its own panel. */
-const PANELS = ["general", "plan", "ai-keys", "email", "integrations", "support"];
+const PANELS = [
+  "general",
+  "plan",
+  "ai-keys",
+  "email",
+  "integrations",
+  "oauth-apps",
+  "connected-apps",
+  "support",
+];
 
 /** A section's address in the page link (#building-apps). */
 function slug(id: string): string {
@@ -136,9 +151,11 @@ export function TeamSettingsPage() {
       ...groups.map((group) => group.name),
       "email",
       "integrations",
+      "connected-apps",
+      ...(canManage ? ["oauth-apps"] : []),
       "support",
     ],
-    [groups],
+    [groups, canManage],
   );
   const { hash } = useLocation();
   const [active, setActive] = useState("plan");
@@ -274,6 +291,10 @@ export function TeamSettingsPage() {
             {active === "ai-keys" && <TeamKeys teamId={id} canManage={canManage} />}
             {active === "email" && <TeamMailPanel teamId={id} canManage={canManage} />}
             {active === "integrations" && <TeamIntegrations teamId={id} canManage={canManage} />}
+            {active === "oauth-apps" && <OAuthAppsPanel teamId={id} canManage={canManage} />}
+            {active === "connected-apps" && (
+              <ConnectedAppsPanel teamId={id} canManage={canManage} />
+            )}
             {active === "support" && <SupportAccessPanel teamId={id} canManage={canManage} />}
             {activeGroup && renderGroup(activeGroup)}
             {!activeGroup && settings.isLoading && !PANELS.includes(active) && (

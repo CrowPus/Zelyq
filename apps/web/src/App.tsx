@@ -59,6 +59,8 @@ const DeploymentsPage = page(() => import("./pages/DeploymentsPage"), "Deploymen
 const AppPage = page(() => import("./pages/AppPage"), "AppPage");
 const OpsPage = page(() => import("./pages/OpsPage"), "OpsPage");
 const DocsPage = page(() => import("./pages/DocsPage"), "DocsPage");
+const ApiDocsPage = page(() => import("./pages/ApiDocsPage"), "ApiDocsPage");
+const OAuthAuthorizePage = page(() => import("./pages/OAuthAuthorizePage"), "OAuthAuthorizePage");
 const SettingsPage = page(() => import("./pages/SettingsPage"), "SettingsPage");
 const ProfilePage = page(() => import("./pages/ProfilePage"), "ProfilePage");
 const GalleryPage = page(() => import("./pages/GalleryPage"), "GalleryPage");
@@ -142,6 +144,9 @@ function Gate() {
         <Route path="/account" element={<ProfilePage />} />
         <Route path="/admin" element={<SettingsPage />} />
         <Route path="/docs" element={<DocsPage />} />
+        <Route path="/docs/api" element={<ApiDocsPage />} />
+        {/* An outside tool asks for this person's yes (docs/oauth-apps.md). */}
+        <Route path="/oauth/authorize" element={<OAuthAuthorizePage />} />
         <Route path="/dev/ui" element={<GalleryPage />} />
 
         {/* Old addresses, so every bookmark, email and Inbox link still lands. */}

@@ -6,6 +6,7 @@ import { useSearchParams } from "react-router-dom";
 import { AppShell } from "../components/AppShell";
 import { PreferencesCard } from "../components/account/Preferences";
 import { SessionsCard, TwoFactorCard } from "../components/account/Security";
+import { ConnectedAppsPanel } from "../components/ConnectedAppsPanel";
 import {
   Badge,
   Button,
@@ -135,6 +136,7 @@ export function ProfilePage() {
               </>
             )}
             <SessionsCard />
+            <ConnectedAppsPanel />
           </div>
         )}
 

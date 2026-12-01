@@ -721,6 +721,17 @@ export const auditActionSchema = z.enum([
   "provider.auth_configured",
   "provider.migration_applied",
   "provider.function_deployed",
+  /** An outside tool registered with the team, changed, or removed (detail.name). */
+  "oauth_app.created",
+  "oauth_app.updated",
+  "oauth_app.deleted",
+  /** Its client secret or events secret was replaced. */
+  "oauth_app.secret_reset",
+  /** Its website was proven and it was made public, or private again. */
+  "oauth_app.visibility_changed",
+  /** A person let an outside tool act on the team (detail.app, detail.scopes). */
+  "oauth_app.authorized",
+  "oauth_app.revoked",
 ]);
 export type AuditAction = z.infer<typeof auditActionSchema>;
 

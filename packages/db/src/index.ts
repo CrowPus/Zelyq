@@ -9,6 +9,7 @@ import { errorRepository } from "./repositories/errors.js";
 import { imageRepository } from "./repositories/images.js";
 import { messageRepository } from "./repositories/messages.js";
 import { messagesToPeopleRepository } from "./repositories/messages-to-people.js";
+import { oauthAppRepository } from "./repositories/oauth-apps.js";
 import { oidcIdentityRepository } from "./repositories/oidc-identities.js";
 import { opsRepository } from "./repositories/ops.js";
 import { outboxRepository } from "./repositories/outbox.js";
@@ -119,6 +120,7 @@ export interface Store extends DatabaseHandle {
   errors: ReturnType<typeof errorRepository>;
   outbox: ReturnType<typeof outboxRepository>;
   messagesToPeople: ReturnType<typeof messagesToPeopleRepository>;
+  oauthApps: ReturnType<typeof oauthAppRepository>;
 }
 
 /**
@@ -154,6 +156,7 @@ export function createStore(url: string): Store {
     errors: errorRepository(handle.db),
     outbox: outboxRepository(handle.db),
     messagesToPeople: messagesToPeopleRepository(handle.db),
+    oauthApps: oauthAppRepository(handle.db),
   };
 }
 
@@ -168,5 +171,11 @@ export type {
 export type { DeployAppRow, DeployEnvironmentRow, DeploymentRow } from "./repositories/deploy.js";
 export type { ErrorGroupRow } from "./repositories/errors.js";
 export type { AnnouncementRow, UserNotificationRow } from "./repositories/messages-to-people.js";
+export type {
+  OauthAppAuthorizationRow,
+  OauthAppDeliveryRow,
+  OauthAppRow,
+  OauthAppTokenRow,
+} from "./repositories/oauth-apps.js";
 export type { OutboxEventRow } from "./repositories/outbox.js";
 export type { DailyCount } from "./repositories/product-events.js";

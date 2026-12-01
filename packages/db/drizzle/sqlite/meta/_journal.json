@@ -470,6 +470,13 @@
       "when": 1795998938742,
       "tag": "0066_team_slug_redirects",
       "breakpoints": true
+    },
+    {
+      "idx": 67,
+      "version": "6",
+      "when": 1796134985006,
+      "tag": "0067_oauth_apps",
+      "breakpoints": true
     }
   ]
 }

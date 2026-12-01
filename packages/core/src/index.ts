@@ -11,6 +11,7 @@ export * from "./guide.js";
 export * from "./ids.js";
 export * from "./images.js";
 export * from "./models.js";
+export * from "./oauth-apps.js";
 export * from "./openai-models.js";
 export * from "./ops.js";
 export * from "./pipelines.js";
