@@ -622,3 +622,69 @@ test("the trail says when each thing started, what kind it was, whether it worke
   // The plain list stays as it was, for everything that already reads it.
   assert.ok(view.activity.includes("Look at the team's machines"));
 });
+
+test("approving while Ops is paused says so once, and never loops", async () => {
+  script.push(async (request) => {
+    await tool(request, "propose_plan", {
+      steps: [{ action: "create_environment", inputs: { name: "paused-env", machine: "box" } }],
+    });
+    return answer("The plan is ready. Press Approve when you have read it.");
+  });
+  const started = await brain.talk(owner, teamId, { text: "Make paused-env on box." });
+  const waiting = await idle(started.id);
+  await server.ops.engineers.update(owner, teamId, { paused: true });
+  try {
+    await server.ops.decidePlan(owner, teamId, started.id, {
+      decision: "approve",
+      planHash: waiting.planHash as string,
+    });
+    brain.continueApproved(started.id);
+    await idle(started.id);
+    // Timers still fire: the server is not stuck in a loop.
+    await new Promise((resolve) => setTimeout(resolve, 150));
+    const notes = (await server.ops.engineerView(started.id)).messages.filter((message) =>
+      /^Ops is paused/.test(message.text),
+    );
+    assert.equal(notes.length, 1, JSON.stringify(notes.map((note) => note.text)));
+  } finally {
+    await server.ops.engineers.update(owner, teamId, { paused: false });
+  }
+});
+
+test("a job that failed shows why, even after a cheerful last line", async () => {
+  script.push(async (request) => {
+    await tool(request, "finish_job", {
+      outcome: "Could not finish: the certificate check failed.",
+      failed: true,
+      noLessonBecause: "Nothing ran.",
+    });
+    return answer(
+      "I worked through everything I could on this one and wrapped it all up for you, thanks for your patience!",
+    );
+  });
+  const job = await brain.talk(owner, teamId, { text: "Put shop on its domain." });
+  const done = await idle(job.id);
+  const said = done.messages.filter((message) => message.role === "ops").map((m) => m.text);
+  assert.match(said.at(-1) ?? "", /the certificate check failed/);
+});
+
+test("a step waiting for a person is not counted as a failure in the trail", async () => {
+  const { replyOf } = await import("../src/services/ops/brain.js");
+  assert.equal(
+    replyOf("Done!", "The domain is live and checked."),
+    "The domain is live and checked.",
+  );
+  script.push(async (request) => {
+    // A change outside any approved plan waits for a person.
+    const early = await tool(request, "create_environment", { name: "wait-env", machine: "box" });
+    assert.equal(early.isError, true);
+    return answer("That needs a plan you approve first.");
+  });
+  const job = await brain.talk(owner, teamId, { text: "Make wait-env now." });
+  await idle(job.id);
+  await new Promise((resolve) => setTimeout(resolve, 100));
+  const view = await server.ops.engineerView(job.id);
+  const entry = view.trail.find((line) => line.kind === "change");
+  assert.ok(entry, JSON.stringify(view.trail));
+  assert.notEqual(entry.ok, true);
+});

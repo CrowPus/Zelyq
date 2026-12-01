@@ -270,24 +270,27 @@ function LiveWork({ job, work }: { job: OpsJobDetail; work: Work | null }) {
   const step = useSince(action?.since ?? null);
   const label = action ? action.text : t("Thinking");
   return (
-    <div className="flex items-start gap-2.5" aria-live="polite">
+    <div className="flex items-start gap-2.5">
       <OpsAvatar busy />
       <div className="min-w-0 flex-1">
         <p className="flex items-center gap-1.5 text-2xs text-fg-muted">
           <span className="font-medium text-fg-secondary">{t("Ops")}</span>
           {job.now && (
-            <Stat
-              icon={Timer}
-              value={formatDuration(elapsed)}
-              label={t("Working for {duration}", { duration: formatDuration(elapsed) })}
-            />
+            // Ticks every second: seen, not read out each time.
+            <span aria-hidden className="inline-flex">
+              <Stat
+                icon={Timer}
+                value={formatDuration(elapsed)}
+                label={t("Working for {duration}", { duration: formatDuration(elapsed) })}
+              />
+            </span>
           )}
         </p>
         {/* What it did so far, then what it is doing now, at the bottom: a log that grows. */}
         <TrailList
           lines={work?.lines ?? []}
           running={
-            <li className="flex items-center gap-2 py-0.5 text-sm">
+            <li className="flex items-center gap-2 py-0.5 text-sm" aria-live="polite">
               {action ? (
                 <>
                   <Loader2 size={12} aria-hidden className="shrink-0 animate-spin text-primary" />
@@ -306,7 +309,10 @@ function LiveWork({ job, work }: { job: OpsJobDetail; work: Work | null }) {
                 </span>
               )}
               {action && step >= 2000 && (
-                <span className="shrink-0 font-mono text-2xs text-fg-muted tabular-nums">
+                <span
+                  aria-hidden
+                  className="shrink-0 font-mono text-2xs text-fg-muted tabular-nums"
+                >
                   {formatDuration(step)}
                 </span>
               )}

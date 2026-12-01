@@ -68,7 +68,9 @@ export function buildTimeline(job: Pick<OpsJobDetail, "messages" | "trail" | "st
     .filter((entry): entry is OpsTrailEntry & { at: string } => entry.at !== null)
     .sort((a, b) => time(a.at) - time(b.at));
   const earlier = workOf(trail.filter((entry) => entry.at === null));
-  const planAt = [...timed].reverse().find((entry) => entry.kind === "plan")?.at ?? null;
+  // The plan that stands: a proposal that was turned down does not move it.
+  const planAt =
+    [...timed].reverse().find((entry) => entry.kind === "plan" && entry.ok !== false)?.at ?? null;
 
   const items: TimelineItem[] = [];
   let next = 0;

@@ -141,7 +141,8 @@ export class OpsBrain {
       }
     } finally {
       this.working.delete(jobId);
-      this.live.delete(jobId);
+      // A live conversation still open keeps its line.
+      if (!this.voices.has(jobId)) this.live.delete(jobId);
       // Heard during the review after the job: answered now, by a run of its own.
       if (this.heard.delete(jobId) || this.approved.has(jobId))
         void this.run(jobId).catch(() => undefined);
@@ -185,6 +186,9 @@ export class OpsBrain {
 
   /** One turn; true when the person said something it could not take in (answer it next). */
   private async turn(jobId: string): Promise<boolean> {
+    // Taken at once: a turn that stops early (paused, over its limit, an error) must not leave
+    // it set, or run() would start again and again.
+    const approvedNow = this.approved.delete(jobId);
     const view = await this.ops.engineerView(jobId);
     const teamId = (await this.ops.teamOf(jobId)) as string;
     // Ops works for this team: its own settings and keys.
@@ -207,7 +211,7 @@ export class OpsBrain {
     const conversation = view.messages.filter((message) => message.role !== "system");
     // Approved since the last turn: the whole conversation is the history, and the approval is
     // what it is asked now (the person's last message was already answered with the plan).
-    const goOn = this.approved.delete(jobId) && view.stage === "act";
+    const goOn = approvedNow && view.stage === "act";
     const lastPerson = [...conversation].reverse().find((message) => message.role === "person");
     if (!lastPerson && !goOn) return false;
     // Said while Ops was working and its reply already came after: the whole conversation is the
@@ -245,7 +249,7 @@ export class OpsBrain {
       const after = await this.ops.engineerView(jobId);
       const finishedNow = Boolean(after.finishedAt && after.outcome && !view.finishedAt);
       const reply = finishedNow
-        ? replyOf(result.text, after.outcome as string)
+        ? replyOf(result.text, after.outcome as string, after.stage === "failed")
         : result.text.trim();
       if (reply) await this.ops.say(jobId, reply);
       if (result.stopped) await this.ops.systemNote(jobId, result.stopped);
@@ -485,7 +489,7 @@ You are talking aloud now, live:
       const live = this.live.get(grant.jobId);
       if (live) live.action = { text, since: started.toISOString() };
     };
-    const result = await this.handle(grant.jobId, requested, requestedInput, note);
+    const { waiting, ...result } = await this.handle(grant.jobId, requested, requestedInput, note);
     if (noted.text) {
       const live = this.live.get(grant.jobId);
       if (live) live.action = null;
@@ -496,7 +500,8 @@ You are talking aloud now, live:
           at: started.toISOString(),
           text: noted.text,
           kind: noted.kind ?? "look",
-          ok: !result.isError,
+          // Waiting for a person is neither worked nor failed.
+          ok: waiting ? null : !result.isError,
           ms: Date.now() - started.getTime(),
         })
         .catch(() => undefined);
@@ -509,7 +514,7 @@ You are talking aloud now, live:
     requested: string,
     requestedInput: unknown,
     note: (text: string, kind?: OpsTrailKind) => void,
-  ): Promise<{ output: string; isError: boolean }> {
+  ): Promise<{ output: string; isError: boolean; waiting?: boolean }> {
     let tool = requested;
     let input = requestedInput;
     const grant = { jobId };
@@ -606,14 +611,17 @@ You are talking aloud now, live:
       }
       const result = await this.ops.perform(grant.jobId, tool, input);
       if (result.verdict.verdict !== "run") {
-        return out(
-          {
-            done: false,
-            [result.verdict.verdict === "ask" ? "waitsForPerson" : "refused"]:
-              result.verdict.reason,
-          },
-          true,
-        );
+        return {
+          ...out(
+            {
+              done: false,
+              [result.verdict.verdict === "ask" ? "waitsForPerson" : "refused"]:
+                result.verdict.reason,
+            },
+            true,
+          ),
+          waiting: result.verdict.verdict === "ask",
+        };
       }
       return out(
         {
@@ -638,8 +646,11 @@ You are talking aloud now, live:
  * recorded, whichever says more. Last words such as "The job is complete!" say nothing, and an
  * outcome such as "Explained to the user how…" is a note about the answer, not the answer.
  */
-export function replyOf(text: string, outcome: string): string {
+export function replyOf(text: string, outcome: string, failed = false): string {
   const said = text.trim();
   const recorded = outcome.trim();
+  // A job that failed always shows why, whatever else was said.
+  if (failed && said && !said.includes(recorded)) return `${said}\n\n${recorded}`;
+  if (failed) return recorded || said;
   return said.length > recorded.length ? said : recorded;
 }

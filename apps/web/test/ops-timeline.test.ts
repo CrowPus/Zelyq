@@ -114,3 +114,22 @@ test("a plain 'Finished' is left out; a job that could not finish is shown", () 
     ["Add bai-bureh.com to Resend", "Finished: could not complete it"],
   );
 });
+
+test("a proposal that was turned down does not move the plan card", () => {
+  const timeline = buildTimeline({
+    messages: [
+      message("ask", "person", 0),
+      message("plan-answer", "ops", 10),
+      message("more", "person", 20),
+      message("later", "ops", 30),
+    ],
+    trail: [entry(5, "Proposed a plan", "plan"), entry(25, "Proposed a plan", "plan", false)],
+    steps: [{} as never],
+  });
+  assert.deepEqual(
+    timeline.items.map((item) =>
+      item.type === "plan" ? "plan" : item.type === "work" ? "work" : item.message.id,
+    ),
+    ["ask", "plan-answer", "plan", "more", "later"],
+  );
+});
