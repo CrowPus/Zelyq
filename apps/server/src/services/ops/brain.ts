@@ -1,8 +1,15 @@
 import { randomBytes } from "node:crypto";
-import { type OpsJobDetail, opsTalkSchema, type User, ZelyqError } from "@zelyq/core";
+import {
+  type OpsJobDetail,
+  type OpsTrailKind,
+  opsTalkSchema,
+  type User,
+  ZelyqError,
+} from "@zelyq/core";
 import { z } from "zod";
 import type { AgentClient } from "../agent-client.js";
 import type { SettingsService } from "../settings.js";
+import { riskOf } from "./actions.js";
 import { OPS_WAY } from "./guide.js";
 import { PLAYBOOKS } from "./playbooks.js";
 import { parseReview, REVIEW_BRIEF, reviewMessage, worthReviewing } from "./review.js";
@@ -59,6 +66,10 @@ export class OpsBrain {
   private readonly reviewed = new Set<string>();
   /** Jobs live conversations are working in, and how many (two tabs can talk at once). */
   private readonly voices = new Map<string, number>();
+  /** Jobs being worked on: since when, and the action running now (none: thinking). */
+  private readonly live = new Map<string, NonNullable<OpsJobDetail["now"]>>();
+  /** Jobs whose plan a person just approved: the next turn carries it out. */
+  private readonly approved = new Set<string>();
 
   constructor(
     private readonly ops: OpsService,
@@ -69,6 +80,7 @@ export class OpsBrain {
     ops.liveState = (jobId) => ({
       working: this.working.has(jobId) || this.voices.has(jobId),
       activity: this.activity.get(jobId) ?? [],
+      now: this.live.get(jobId) ?? null,
     });
   }
 
@@ -93,17 +105,28 @@ export class OpsBrain {
     return this.ops.getJob(user, teamId, jobId);
   }
 
+  /**
+   * A person approved the plan: Ops carries it out now, as a colleague would, without
+   * waiting to be asked again. A turn already running takes it in before it ends.
+   */
+  continueApproved(jobId: string): void {
+    if (this.voices.has(jobId)) return; // the live conversation hears it and goes on
+    this.approved.add(jobId);
+    void this.run(jobId).catch(() => undefined);
+  }
+
   /** Runs turns until the person's last message has an answer. */
   private async run(jobId: string): Promise<void> {
     if (this.working.has(jobId)) return; // the running turn picks the new message up after
     if (this.voices.has(jobId)) return; // a live conversation answers in this job itself
     this.working.add(jobId);
     this.activity.set(jobId, []);
+    this.live.set(jobId, { since: new Date().toISOString(), action: null });
     try {
       for (let turn = 0; turn < FOLLOW_UPS; turn += 1) {
         const unread = await this.turn(jobId);
         const heard = this.heard.delete(jobId);
-        const unanswered = unread || heard;
+        const unanswered = unread || heard || this.approved.has(jobId);
         const view = await this.ops.engineerView(jobId);
         const last = view.messages.at(-1);
         // Said while it worked and not taken in: answered even when the job just finished.
@@ -118,8 +141,11 @@ export class OpsBrain {
       }
     } finally {
       this.working.delete(jobId);
+      // A live conversation still open keeps its line.
+      if (!this.voices.has(jobId)) this.live.delete(jobId);
       // Heard during the review after the job: answered now, by a run of its own.
-      if (this.heard.delete(jobId)) void this.run(jobId).catch(() => undefined);
+      if (this.heard.delete(jobId) || this.approved.has(jobId))
+        void this.run(jobId).catch(() => undefined);
     }
   }
 
@@ -160,6 +186,9 @@ export class OpsBrain {
 
   /** One turn; true when the person said something it could not take in (answer it next). */
   private async turn(jobId: string): Promise<boolean> {
+    // Taken at once: a turn that stops early (paused, over its limit, an error) must not leave
+    // it set, or run() would start again and again.
+    const approvedNow = this.approved.delete(jobId);
     const view = await this.ops.engineerView(jobId);
     const teamId = (await this.ops.teamOf(jobId)) as string;
     // Ops works for this team: its own settings and keys.
@@ -180,19 +209,25 @@ export class OpsBrain {
       }
     }
     const conversation = view.messages.filter((message) => message.role !== "system");
+    // Approved since the last turn: the whole conversation is the history, and the approval is
+    // what it is asked now (the person's last message was already answered with the plan).
+    const goOn = approvedNow && view.stage === "act";
     const lastPerson = [...conversation].reverse().find((message) => message.role === "person");
-    if (!lastPerson) return false;
+    if (!lastPerson && !goOn) return false;
     // Said while Ops was working and its reply already came after: the whole conversation is the
     // history (its own reply included), and that message is asked again.
-    const answeredAfter = conversation.at(-1) !== lastPerson;
-    const cut = answeredAfter ? conversation.length : conversation.lastIndexOf(lastPerson);
+    const answeredAfter = goOn || conversation.at(-1) !== lastPerson;
+    const cut =
+      answeredAfter || !lastPerson ? conversation.length : conversation.lastIndexOf(lastPerson);
     const history = conversation.slice(0, cut).map((message) => ({
       role: message.role === "person" ? ("user" as const) : ("assistant" as const),
       content: message.text,
     }));
-    const asked = answeredAfter
-      ? `(Sent while you were working; answer it now if your last reply did not.) ${lastPerson.text}`
-      : lastPerson.text;
+    const asked = goOn
+      ? "(Zelyq) I approved the plan. Carry it out now with run_step, step by step, then tell me what was done and what the checks showed."
+      : answeredAfter
+        ? `(Sent while you were working; answer it now if your last reply did not.) ${lastPerson?.text ?? ""}`
+        : (lastPerson?.text ?? "");
 
     const token = randomBytes(32).toString("hex");
     this.tokens.set(token, { teamId, jobId, expires: Date.now() + TOKEN_MS });
@@ -211,12 +246,11 @@ export class OpsBrain {
         turnId,
       });
       await this.ops.addTokens(jobId, result.usage.inputTokens, result.usage.outputTokens);
-      // A job it finished in this turn is answered with its outcome (the real answer, as
-      // recorded); last words such as "The job is complete!" say nothing. Otherwise its
-      // own last words are the reply.
       const after = await this.ops.engineerView(jobId);
       const finishedNow = Boolean(after.finishedAt && after.outcome && !view.finishedAt);
-      const reply = finishedNow ? (after.outcome as string) : result.text.trim();
+      const reply = finishedNow
+        ? replyOf(result.text, after.outcome as string, after.stage === "failed")
+        : result.text.trim();
       if (reply) await this.ops.say(jobId, reply);
       if (result.stopped) await this.ops.systemNote(jobId, result.stopped);
       return (result.unread?.length ?? 0) > 0;
@@ -366,7 +400,7 @@ ${steps}`;
       {
         name: "finish_job",
         description:
-          "End the job: what is live, what was proven, what is left for the person. Done only if every planned step is checked; otherwise failed: true.",
+          'End the job: what is live, what was proven, what is left for the person. Done only if every planned step is checked; otherwise failed: true. The person may read the outcome as your reply: write it to them ("you", "your"), never about "the user". For a question, the outcome is the answer itself, not a note that you answered.',
         input_schema: z.toJSONSchema(finishInput, { io: "input" }) as Record<string, unknown>,
       },
       ...list,
@@ -380,6 +414,8 @@ ${steps}`;
     const token = randomBytes(32).toString("hex");
     this.tokens.set(token, { teamId, jobId, expires: Date.now() + VOICE_MS });
     this.voices.set(jobId, (this.voices.get(jobId) ?? 0) + 1);
+    if (!this.live.has(jobId))
+      this.live.set(jobId, { since: new Date().toISOString(), action: null });
     this.activity.set(jobId, this.activity.get(jobId) ?? []);
     return token;
   }
@@ -390,7 +426,10 @@ ${steps}`;
     if (grant) {
       const left = (this.voices.get(grant.jobId) ?? 1) - 1;
       if (left > 0) this.voices.set(grant.jobId, left);
-      else this.voices.delete(grant.jobId);
+      else {
+        this.voices.delete(grant.jobId);
+        if (!this.working.has(grant.jobId)) this.live.delete(grant.jobId);
+      }
     }
   }
 
@@ -434,19 +473,51 @@ You are talking aloud now, live:
     requested: string,
     requestedInput: unknown,
   ): Promise<{ output: string; isError: boolean }> {
-    let tool = requested;
-    let input = requestedInput;
     const grant = token ? this.tokens.get(token) : undefined;
     if (!grant || grant.expires < Date.now()) {
       throw new ZelyqError("unauthorized", "This Ops turn has ended.");
     }
-    const note = (text: string) => {
+    const started = new Date();
+    const noted: { text?: string; kind?: OpsTrailKind } = {};
+    const note = (text: string, kind: OpsTrailKind = "look") => {
+      noted.text = text;
+      noted.kind = kind;
       const list = this.activity.get(grant.jobId) ?? [];
       list.push(text);
       this.activity.set(grant.jobId, list.slice(-30));
-      // Kept with the job, so what Ops looked at can be read back later.
-      void this.ops.recordActivity(grant.jobId, text).catch(() => undefined);
+      // On screen while it runs: "Look at the team's pipelines…".
+      const live = this.live.get(grant.jobId);
+      if (live) live.action = { text, since: started.toISOString() };
     };
+    const { waiting, ...result } = await this.handle(grant.jobId, requested, requestedInput, note);
+    if (noted.text) {
+      const live = this.live.get(grant.jobId);
+      if (live) live.action = null;
+      // Kept with the job, so what Ops looked at can be read back later: when, whether it
+      // worked and how long it took.
+      void this.ops
+        .recordActivity(grant.jobId, {
+          at: started.toISOString(),
+          text: noted.text,
+          kind: noted.kind ?? "look",
+          // Waiting for a person is neither worked nor failed.
+          ok: waiting ? null : !result.isError,
+          ms: Date.now() - started.getTime(),
+        })
+        .catch(() => undefined);
+    }
+    return result;
+  }
+
+  private async handle(
+    jobId: string,
+    requested: string,
+    requestedInput: unknown,
+    note: (text: string, kind?: OpsTrailKind) => void,
+  ): Promise<{ output: string; isError: boolean; waiting?: boolean }> {
+    let tool = requested;
+    let input = requestedInput;
+    const grant = { jobId };
     const out = (value: unknown, isError = false) => ({
       output: (typeof value === "string" ? value : JSON.stringify(value, null, 1)).slice(0, 16_000),
       isError,
@@ -456,6 +527,7 @@ You are talking aloud now, live:
         const parsed = planToolInput.parse(input);
         note(
           `Proposed a plan of ${parsed.steps.length} step${parsed.steps.length === 1 ? "" : "s"}`,
+          "plan",
         );
         const plan = await this.ops.proposePlan(grant.jobId, parsed);
         if (!plan.ok) return out({ ok: false, issues: plan.issues }, true);
@@ -517,7 +589,7 @@ You are talking aloud now, live:
             true,
           );
         }
-        note(parsed.failed ? "Finished: could not complete it" : "Finished");
+        note(parsed.failed ? "Finished: could not complete it" : "Finished", "finish");
         const { noLessonBecause, ...finish } = parsed;
         const view = await this.ops.finish(
           grant.jobId,
@@ -531,21 +603,25 @@ You are talking aloud now, live:
       const action = this.ops.actionList.get(tool);
       if (action) {
         try {
-          note(action.words(action.input.parse(input ?? {}) as never));
+          const parsed = action.input.parse(input ?? {}) as never;
+          note(action.words(parsed), riskOf(action, parsed) === "read" ? "look" : "change");
         } catch {
-          note(tool);
+          note(tool, "change");
         }
       }
       const result = await this.ops.perform(grant.jobId, tool, input);
       if (result.verdict.verdict !== "run") {
-        return out(
-          {
-            done: false,
-            [result.verdict.verdict === "ask" ? "waitsForPerson" : "refused"]:
-              result.verdict.reason,
-          },
-          true,
-        );
+        return {
+          ...out(
+            {
+              done: false,
+              [result.verdict.verdict === "ask" ? "waitsForPerson" : "refused"]:
+                result.verdict.reason,
+            },
+            true,
+          ),
+          waiting: result.verdict.verdict === "ask",
+        };
       }
       return out(
         {
@@ -563,4 +639,18 @@ You are talking aloud now, live:
       return out((error as Error).message, true);
     }
   }
+}
+
+/**
+ * What the person reads when a turn finished the job: Ops's own words or the outcome it
+ * recorded, whichever says more. Last words such as "The job is complete!" say nothing, and an
+ * outcome such as "Explained to the user how…" is a note about the answer, not the answer.
+ */
+export function replyOf(text: string, outcome: string, failed = false): string {
+  const said = text.trim();
+  const recorded = outcome.trim();
+  // A job that failed always shows why, whatever else was said.
+  if (failed && said && !said.includes(recorded)) return `${said}\n\n${recorded}`;
+  if (failed) return recorded || said;
+  return said.length > recorded.length ? said : recorded;
 }

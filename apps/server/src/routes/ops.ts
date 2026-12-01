@@ -305,14 +305,17 @@ export function registerOpsRoutes(
     job: await ops.getJob(access.requireUser(request), request.params.teamId, request.params.jobId),
   }));
 
-  app.post<Job>("/api/teams/:teamId/ops/jobs/:jobId/plan", async (request) => ({
-    job: await ops.decidePlan(
+  app.post<Job>("/api/teams/:teamId/ops/jobs/:jobId/plan", async (request) => {
+    const job = await ops.decidePlan(
       access.requireUser(request),
       request.params.teamId,
       request.params.jobId,
       request.body,
-    ),
-  }));
+    );
+    // Approved: Ops goes on with it now, not when the person next writes.
+    if (job.stage === "act") brain.continueApproved(job.id);
+    return { job };
+  });
 
   app.post<Step>("/api/teams/:teamId/ops/jobs/:jobId/steps/:stepId/confirm", async (request) => ({
     job: await ops.confirmStep(

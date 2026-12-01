@@ -28,6 +28,7 @@ import { AppShell } from "../components/AppShell";
 import { Markdown } from "../components/Markdown";
 import { AccessTab } from "../components/ops/AccessTab";
 import { AlertsTab } from "../components/ops/AlertsTab";
+import { OpsTimeline } from "../components/ops/OpsTimeline";
 import { StatusTab } from "../components/ops/StatusTab";
 import { TeachOps } from "../components/ops/TeachOps";
 import {
@@ -475,7 +476,7 @@ function Conversation({
   });
   const stop = useMutation({ mutationFn: () => api.ops.stop(teamId, job.id), onSuccess: refresh });
 
-  const count = job.messages.length + job.activity.length;
+  const count = job.messages.length + job.trail.length + (job.now?.action ? 1 : 0);
   // biome-ignore lint/correctness/useExhaustiveDependencies: scroll when something new arrives
   useEffect(() => {
     // Only the conversation scrolls; the message box stays where it is.
@@ -512,41 +513,19 @@ function Conversation({
         )}
       </header>
 
-      <div ref={list} className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto p-3">
-        {job.messages.map((message) =>
-          message.role === "system" ? (
-            <p key={message.id} className="text-center text-2xs text-fg-muted">
-              {message.text}
-            </p>
-          ) : (
-            <div
-              key={message.id}
-              className={`max-w-[85%] rounded-lg px-3 py-2 text-sm ${
-                message.role === "person"
-                  ? "self-end bg-primary/10 text-fg"
-                  : "self-start border border-border-default bg-surface-subtle"
-              }`}
-            >
-              <p className="mb-0.5 text-2xs text-fg-muted">
-                {message.role === "ops" ? t("Ops") : (message.author ?? t("You"))} ·{" "}
-                {formatRelative(message.at)}
-              </p>
-              {message.role === "ops" ? (
-                <Markdown>{message.text}</Markdown>
-              ) : (
-                <p className="whitespace-pre-wrap">{message.text}</p>
-              )}
-            </div>
-          ),
-        )}
-
-        {job.steps.length > 0 && (
-          <PlanCard
-            job={job}
-            onConfirm={(stepId) => confirm.mutate(stepId)}
-            confirming={confirm.isPending}
-          />
-        )}
+      <div ref={list} className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-3 py-4">
+        <OpsTimeline
+          job={job}
+          plan={
+            job.steps.length > 0 ? (
+              <PlanCard
+                job={job}
+                onConfirm={(stepId) => confirm.mutate(stepId)}
+                confirming={confirm.isPending}
+              />
+            ) : null
+          }
+        />
 
         {job.stage === "approve" && (
           <div className="rounded-md border border-warning/40 bg-warning-subtle p-3 text-sm">
@@ -586,35 +565,6 @@ function Conversation({
           </div>
         )}
 
-        {job.working && (
-          <div className="flex items-start gap-2 text-xs text-fg-secondary">
-            <Loader2 size={13} className="mt-0.5 animate-spin" />
-            <div>
-              <p>{t("Ops is working…")}</p>
-              {job.activity.slice(-4).map((line, index) => (
-                // biome-ignore lint/suspicious/noArrayIndexKey: a running list, newest last
-                <p key={index} className="text-fg-muted">
-                  {line}
-                </p>
-              ))}
-            </div>
-          </div>
-        )}
-        {!job.working && job.activity.length > 0 && (
-          <details className="text-xs text-fg-secondary">
-            <summary className="cursor-pointer select-none">
-              {t("What Ops looked at and did ({activityCount})", {
-                activityCount: job.activity.length,
-              })}
-            </summary>
-            <ol className="mt-1 list-decimal pl-5 text-fg-muted">
-              {job.activity.map((line, index) => (
-                // biome-ignore lint/suspicious/noArrayIndexKey: a fixed record, in order
-                <li key={index}>{line}</li>
-              ))}
-            </ol>
-          </details>
-        )}
         {error && <p className="text-xs text-danger">{error}</p>}
       </div>
     </>

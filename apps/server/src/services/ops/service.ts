@@ -9,6 +9,8 @@ import {
   type OpsRisk,
   type OpsStage,
   type OpsStepStatus,
+  type OpsTrailEntry,
+  type OpsTrailKind,
   opsJobInputSchema,
   opsPlanDecisionSchema,
   opsPlanInputSchema,
@@ -145,13 +147,30 @@ function planHashOf(steps: { action: string; inputsHash: string }[]): string {
     .slice(0, 32);
 }
 
-function activityOf(stored: string): string[] {
+const TRAIL_KINDS = new Set<OpsTrailKind>(["look", "plan", "change", "finish", "note"]);
+
+/** What Ops looked at and did, as kept: plain lines (older jobs) or entries with when and how. */
+function trailOf(stored: string): OpsTrailEntry[] {
+  let list: unknown;
   try {
-    const list = JSON.parse(stored) as unknown;
-    return Array.isArray(list) ? list.map(String) : [];
+    list = JSON.parse(stored);
   } catch {
     return [];
   }
+  if (!Array.isArray(list)) return [];
+  return list.map((item): OpsTrailEntry => {
+    if (item && typeof item === "object" && typeof (item as { text?: unknown }).text === "string") {
+      const entry = item as Record<string, unknown>;
+      return {
+        at: typeof entry.at === "string" ? entry.at : null,
+        text: entry.text as string,
+        kind: TRAIL_KINDS.has(entry.kind as OpsTrailKind) ? (entry.kind as OpsTrailKind) : "look",
+        ok: typeof entry.ok === "boolean" ? entry.ok : null,
+        ms: typeof entry.ms === "number" ? entry.ms : null,
+      };
+    }
+    return { at: null, text: String(item), kind: "look", ok: null, ms: null };
+  });
 }
 
 /** Failures of one action in one job before Ops must stop and ask. */
@@ -174,7 +193,11 @@ export class OpsService {
   /** What happened that a person away from the page should hear about (the mailer listens). */
   events?: (event: OpsEvent) => void;
   /** Whether the engineer is working on a job now, and what it has been doing; set by the brain. */
-  liveState: (jobId: string) => { working: boolean; activity: string[] } = () => ({
+  liveState: (jobId: string) => {
+    working: boolean;
+    activity: string[];
+    now?: OpsJobDetail["now"];
+  } = () => ({
     working: false,
     activity: [],
   });
@@ -945,7 +968,10 @@ export class OpsService {
   }
 
   /** One line of what Ops looked at or did, kept with the job, in order, none lost. */
-  recordActivity(jobId: string, line: string): Promise<void> {
+  recordActivity(
+    jobId: string,
+    line: string | (Omit<OpsTrailEntry, "text"> & { text: string }),
+  ): Promise<void> {
     // One write at a time per job: two at once would each read the list and drop a line.
     const previous = this.activityWrites.get(jobId) ?? Promise.resolve();
     const next = previous
@@ -1380,6 +1406,8 @@ export class OpsService {
             : "An editor or admin approves this plan.";
       }
     }
+    const live = this.liveState(row.id);
+    const trail = trailOf(row.activity);
     return {
       ...this.summary(row),
       steps: presented,
@@ -1392,9 +1420,11 @@ export class OpsService {
       planApprovedAt: row.planApprovedAt,
       canApprove,
       approveBlockedBy,
-      working: this.liveState(row.id).working,
+      working: live.working,
       // What Ops looked at and did, kept with the job: any answer can be traced to what it saw.
-      activity: activityOf(row.activity),
+      activity: trail.map((entry) => entry.text),
+      trail,
+      now: live.working ? (live.now ?? null) : null,
       messages: messages.map((message) => ({
         id: message.id,
         role: message.role as OpsMessage["role"],
