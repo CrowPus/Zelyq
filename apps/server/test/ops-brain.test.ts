@@ -589,3 +589,36 @@ test("a finished job shows Ops's answer, not its note about having answered", as
   assert.equal(said.length, 1);
   assert.match(said[0] ?? "", /^With your Supabase I can check/);
 });
+
+test("the trail says when each thing started, what kind it was, whether it worked and how long it took", async () => {
+  let during: OpsJobDetail["now"] = null;
+  let jobId = "";
+  script.push(async (request) => {
+    // Between tools: thinking (no action), with the time it started working.
+    while (!jobId) await new Promise((resolve) => setTimeout(resolve, 5));
+    during = (await server.ops.engineerView(jobId)).now;
+    await tool(request, "list_machines");
+    await tool(request, "propose_plan", {
+      steps: [{ action: "create_environment", inputs: { name: "trail-env", machine: "box" } }],
+    });
+    return answer("The plan is ready. Press Approve when you have read it.");
+  });
+  const job = await brain.talk(owner, teamId, { text: "Make trail-env on box." });
+  jobId = job.id;
+  const waiting = await idle(job.id);
+  await new Promise((resolve) => setTimeout(resolve, 100));
+  assert.ok(during, "while working, the job says since when");
+  assert.equal((during as NonNullable<OpsJobDetail["now"]>).action, null, "thinking: no action");
+  assert.equal(waiting.now, null, "not working: nothing now");
+  const view = await server.ops.engineerView(job.id);
+  const looked = view.trail.find((entry) => entry.text === "Look at the team's machines");
+  assert.ok(looked, JSON.stringify(view.trail));
+  assert.equal(looked.kind, "look");
+  assert.equal(looked.ok, true);
+  assert.ok(typeof looked.ms === "number" && looked.ms >= 0);
+  assert.ok(looked.at && looked.at >= job.createdAt);
+  const planned = view.trail.find((entry) => entry.kind === "plan");
+  assert.equal(planned?.text, "Proposed a plan of 1 step");
+  // The plain list stays as it was, for everything that already reads it.
+  assert.ok(view.activity.includes("Look at the team's machines"));
+});

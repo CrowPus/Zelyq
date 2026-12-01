@@ -1,8 +1,15 @@
 import { randomBytes } from "node:crypto";
-import { type OpsJobDetail, opsTalkSchema, type User, ZelyqError } from "@zelyq/core";
+import {
+  type OpsJobDetail,
+  type OpsTrailKind,
+  opsTalkSchema,
+  type User,
+  ZelyqError,
+} from "@zelyq/core";
 import { z } from "zod";
 import type { AgentClient } from "../agent-client.js";
 import type { SettingsService } from "../settings.js";
+import { riskOf } from "./actions.js";
 import { OPS_WAY } from "./guide.js";
 import { PLAYBOOKS } from "./playbooks.js";
 import { parseReview, REVIEW_BRIEF, reviewMessage, worthReviewing } from "./review.js";
@@ -59,6 +66,8 @@ export class OpsBrain {
   private readonly reviewed = new Set<string>();
   /** Jobs live conversations are working in, and how many (two tabs can talk at once). */
   private readonly voices = new Map<string, number>();
+  /** Jobs being worked on: since when, and the action running now (none: thinking). */
+  private readonly live = new Map<string, NonNullable<OpsJobDetail["now"]>>();
   /** Jobs whose plan a person just approved: the next turn carries it out. */
   private readonly approved = new Set<string>();
 
@@ -71,6 +80,7 @@ export class OpsBrain {
     ops.liveState = (jobId) => ({
       working: this.working.has(jobId) || this.voices.has(jobId),
       activity: this.activity.get(jobId) ?? [],
+      now: this.live.get(jobId) ?? null,
     });
   }
 
@@ -111,6 +121,7 @@ export class OpsBrain {
     if (this.voices.has(jobId)) return; // a live conversation answers in this job itself
     this.working.add(jobId);
     this.activity.set(jobId, []);
+    this.live.set(jobId, { since: new Date().toISOString(), action: null });
     try {
       for (let turn = 0; turn < FOLLOW_UPS; turn += 1) {
         const unread = await this.turn(jobId);
@@ -130,6 +141,7 @@ export class OpsBrain {
       }
     } finally {
       this.working.delete(jobId);
+      this.live.delete(jobId);
       // Heard during the review after the job: answered now, by a run of its own.
       if (this.heard.delete(jobId) || this.approved.has(jobId))
         void this.run(jobId).catch(() => undefined);
@@ -398,6 +410,8 @@ ${steps}`;
     const token = randomBytes(32).toString("hex");
     this.tokens.set(token, { teamId, jobId, expires: Date.now() + VOICE_MS });
     this.voices.set(jobId, (this.voices.get(jobId) ?? 0) + 1);
+    if (!this.live.has(jobId))
+      this.live.set(jobId, { since: new Date().toISOString(), action: null });
     this.activity.set(jobId, this.activity.get(jobId) ?? []);
     return token;
   }
@@ -408,7 +422,10 @@ ${steps}`;
     if (grant) {
       const left = (this.voices.get(grant.jobId) ?? 1) - 1;
       if (left > 0) this.voices.set(grant.jobId, left);
-      else this.voices.delete(grant.jobId);
+      else {
+        this.voices.delete(grant.jobId);
+        if (!this.working.has(grant.jobId)) this.live.delete(grant.jobId);
+      }
     }
   }
 
@@ -452,19 +469,50 @@ You are talking aloud now, live:
     requested: string,
     requestedInput: unknown,
   ): Promise<{ output: string; isError: boolean }> {
-    let tool = requested;
-    let input = requestedInput;
     const grant = token ? this.tokens.get(token) : undefined;
     if (!grant || grant.expires < Date.now()) {
       throw new ZelyqError("unauthorized", "This Ops turn has ended.");
     }
-    const note = (text: string) => {
+    const started = new Date();
+    const noted: { text?: string; kind?: OpsTrailKind } = {};
+    const note = (text: string, kind: OpsTrailKind = "look") => {
+      noted.text = text;
+      noted.kind = kind;
       const list = this.activity.get(grant.jobId) ?? [];
       list.push(text);
       this.activity.set(grant.jobId, list.slice(-30));
-      // Kept with the job, so what Ops looked at can be read back later.
-      void this.ops.recordActivity(grant.jobId, text).catch(() => undefined);
+      // On screen while it runs: "Look at the team's pipelines…".
+      const live = this.live.get(grant.jobId);
+      if (live) live.action = { text, since: started.toISOString() };
     };
+    const result = await this.handle(grant.jobId, requested, requestedInput, note);
+    if (noted.text) {
+      const live = this.live.get(grant.jobId);
+      if (live) live.action = null;
+      // Kept with the job, so what Ops looked at can be read back later: when, whether it
+      // worked and how long it took.
+      void this.ops
+        .recordActivity(grant.jobId, {
+          at: started.toISOString(),
+          text: noted.text,
+          kind: noted.kind ?? "look",
+          ok: !result.isError,
+          ms: Date.now() - started.getTime(),
+        })
+        .catch(() => undefined);
+    }
+    return result;
+  }
+
+  private async handle(
+    jobId: string,
+    requested: string,
+    requestedInput: unknown,
+    note: (text: string, kind?: OpsTrailKind) => void,
+  ): Promise<{ output: string; isError: boolean }> {
+    let tool = requested;
+    let input = requestedInput;
+    const grant = { jobId };
     const out = (value: unknown, isError = false) => ({
       output: (typeof value === "string" ? value : JSON.stringify(value, null, 1)).slice(0, 16_000),
       isError,
@@ -474,6 +522,7 @@ You are talking aloud now, live:
         const parsed = planToolInput.parse(input);
         note(
           `Proposed a plan of ${parsed.steps.length} step${parsed.steps.length === 1 ? "" : "s"}`,
+          "plan",
         );
         const plan = await this.ops.proposePlan(grant.jobId, parsed);
         if (!plan.ok) return out({ ok: false, issues: plan.issues }, true);
@@ -535,7 +584,7 @@ You are talking aloud now, live:
             true,
           );
         }
-        note(parsed.failed ? "Finished: could not complete it" : "Finished");
+        note(parsed.failed ? "Finished: could not complete it" : "Finished", "finish");
         const { noLessonBecause, ...finish } = parsed;
         const view = await this.ops.finish(
           grant.jobId,
@@ -549,9 +598,10 @@ You are talking aloud now, live:
       const action = this.ops.actionList.get(tool);
       if (action) {
         try {
-          note(action.words(action.input.parse(input ?? {}) as never));
+          const parsed = action.input.parse(input ?? {}) as never;
+          note(action.words(parsed), riskOf(action, parsed) === "read" ? "look" : "change");
         } catch {
-          note(tool);
+          note(tool, "change");
         }
       }
       const result = await this.ops.perform(grant.jobId, tool, input);
