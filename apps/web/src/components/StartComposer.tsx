@@ -17,11 +17,10 @@ import {
   Square,
   X,
 } from "lucide-react";
-import { type DragEvent, type FormEvent, useEffect, useRef, useState } from "react";
+import { type DragEvent, type FormEvent, lazy, Suspense, useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { hasNoAiKey } from "../lib/ai-keys";
 import { ApiError, api } from "../lib/api";
-import { fileToBase64 } from "../lib/base64";
 import { t } from "../lib/i18n";
 import { useTeamPaths } from "../lib/routes";
 import {
@@ -36,7 +35,7 @@ import {
 import { useVoiceInput } from "../lib/use-voice-input";
 import { insertTranscript } from "../lib/voice";
 import { BrandIcon } from "./BrandIcon";
-import { type ModelChoice, ModelPicker } from "./ModelPicker";
+import type { ModelChoice } from "./ModelPicker";
 import { NoAiKeyNotice } from "./NoAiKeyNotice";
 import {
   IconButton,
@@ -57,6 +56,9 @@ const KINDS = [
   { template: "expo-react-native", label: () => t("Mobile app"), icon: Smartphone },
   { template: "react-fastapi", label: () => t("Full-stack app"), icon: Server },
 ] as const;
+
+/** Its list arrives with the team's providers, after the page has drawn: its code waits too. */
+const ModelPicker = lazy(async () => ({ default: (await import("./ModelPicker")).ModelPicker }));
 
 const MAX_FILES = 10;
 /** The server's limit for one attachment. */
@@ -178,6 +180,7 @@ export function StartComposer({
         });
       }
       const attachments = [];
+      const { fileToBase64 } = await import("../lib/base64");
       for (const file of files) {
         const { attachment } = await api.uploadAttachment(project.id, {
           filename: file.name,
@@ -407,7 +410,11 @@ export function StartComposer({
               </span>
             </MenuCheckItem>
           </Menu>
-          <ModelPicker value={model} onChange={setModel} />
+          {providers.isSuccess && !noKey && (
+            <Suspense fallback={null}>
+              <ModelPicker value={model} onChange={setModel} />
+            </Suspense>
+          )}
           {/* The far right is the mic; once there is something to send, Send takes that place
               and the mic steps left. */}
           <div className="ml-auto flex shrink-0 items-center gap-1.5">

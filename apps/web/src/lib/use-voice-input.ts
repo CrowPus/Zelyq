@@ -1,5 +1,4 @@
 import { useEffect, useRef, useState } from "react";
-import { fileToBase64 } from "./base64";
 import { t } from "./i18n";
 import { preferredRecordingMimeType } from "./voice";
 
@@ -99,7 +98,8 @@ export function useVoiceInput({
           return;
         }
         setState("transcribing");
-        void fileToBase64(audio)
+        void import("./base64")
+          .then(({ fileToBase64 }) => fileToBase64(audio))
           .then((data) => callbacks.current.transcribe({ mimeType: type, data }))
           .then(({ text }) => {
             if (!mountedRef.current) return;
