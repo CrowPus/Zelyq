@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { z } from "zod";
-import { isId, newId, randomUUID, slugify } from "../src/ids.js";
+import { appSlug, isId, newId, randomUUID, slugify } from "../src/ids.js";
 
 test("ids are prefixed by kind and unique", () => {
   const a = newId("project");
@@ -19,6 +19,16 @@ test("slugify strips punctuation and collapses separators", () => {
 test("slugify falls back when nothing survives", () => {
   assert.equal(slugify("!!!"), "project");
   assert.equal(slugify("!!!", "untitled"), "untitled");
+});
+
+test("an app's address is short and cut between words", () => {
+  assert.equal(appSlug("Salon Booking"), "salon-booking");
+  assert.equal(
+    appSlug("Personal portfolio phase 1 animated and responsive"),
+    "personal-portfolio-phase",
+  );
+  assert.ok(appSlug("x".repeat(60)).length <= 24);
+  assert.equal(appSlug("!!!"), "project");
 });
 
 test("randomUUID still works where the browser withholds crypto.randomUUID", (t) => {

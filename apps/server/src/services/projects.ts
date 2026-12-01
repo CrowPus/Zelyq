@@ -1,10 +1,10 @@
 import {
+  appSlug,
   type CreateProjectInput,
   newId,
   type Project,
   type Session,
   type Snapshot,
-  slugify,
   type User,
   ZelyqError,
 } from "@zelyq/core";
@@ -69,7 +69,7 @@ export class ProjectService {
       id,
       teamId: input.teamId,
       name: input.name,
-      slug: slugify(input.name),
+      slug: appSlug(input.name),
       // Off until someone turns it on: generating images spends real money
       // against the instance's image key.
       imageGenerationEnabled: false,
@@ -202,7 +202,12 @@ export class ProjectService {
     ) {
       await this.assertNameFree(current.teamId, patch.name, id);
     }
-    const updated = await this.store.projects.update(id, patch);
+    // The address follows the name. Links to the old one keep working: an address is found by
+    // the id tail at its end, not by the words before it.
+    const updated = await this.store.projects.update(
+      id,
+      patch.name !== undefined ? { ...patch, slug: appSlug(patch.name) } : patch,
+    );
     if (!updated) throw ZelyqError.notFound("Project", id);
     return updated;
   }
