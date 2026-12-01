@@ -1,20 +1,40 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { morphAt, sphereAndCube } from "../src/components/ParticleField.js";
+import { allShapes, SHAPES, sphereAndCube, stageAt } from "../src/components/ParticleField.js";
 
-test("the loop holds the sphere, morphs, holds the cube, and morphs back", () => {
-  assert.equal(morphAt(0), 0);
-  assert.equal(morphAt(1), 0, "holding the sphere");
-  const going = [3, 4, 5].map(morphAt);
-  assert.ok(
-    going[0]! > 0 && going[0]! < going[1]! && going[1]! < going[2]!,
-    "moving toward the cube",
+test("each shape is held, then morphs into the next; after the last comes the first", () => {
+  assert.deepEqual(stageAt(0), { from: 0, to: 1, mix: 0 });
+  assert.equal(stageAt(1).mix, 0, "holding the sphere");
+  const going = [3, 4, 5].map((t) => stageAt(t).mix);
+  assert.ok(going[0]! > 0 && going[0]! < going[1]! && going[1]! < going[2]!, "moving to the cube");
+  assert.deepEqual(stageAt(6), { from: 1, to: 2, mix: 0 }, "holding the cube, the donut next");
+  const loop = 5.5 * SHAPES.length;
+  const last = stageAt(loop - 1);
+  assert.equal(last.from, SHAPES.length - 1);
+  assert.equal(last.to, 0, "the wave goes back to the sphere");
+  assert.deepEqual(stageAt(loop + 1), stageAt(1), "and round again");
+});
+
+test("seven shapes, every dot placed in each, none collapsed or out of frame", () => {
+  assert.deepEqual(
+    [...SHAPES],
+    ["sphere", "cube", "donut", "diamond", "cylinder", "helix", "wave"],
   );
-  assert.equal(morphAt(6.5), 1, "holding the cube");
-  const back = [9, 10].map(morphAt);
-  assert.ok(back[0]! < 1 && back[1]! < back[0]!, "moving back to the sphere");
-  assert.equal(morphAt(11), 0, "a loop is 11 seconds");
-  assert.equal(morphAt(12), morphAt(1));
+  const { shapes, count } = allShapes(4800);
+  assert.equal(shapes.length, SHAPES.length);
+  for (const [index, shape] of shapes.entries()) {
+    assert.equal(shape.length, count * 3, SHAPES[index]);
+    let spread = 0;
+    for (let i = 0; i < shape.length; i++) {
+      const value = shape[i]!;
+      assert.ok(
+        Number.isFinite(value) && Math.abs(value) <= 1.2,
+        `${SHAPES[index]} stays in frame`,
+      );
+      spread = Math.max(spread, Math.abs(value));
+    }
+    assert.ok(spread > 0.4, `${SHAPES[index]} is not collapsed to a point`);
+  }
 });
 
 test("every dot has a place on the sphere and on the cube, in the same direction", () => {

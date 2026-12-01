@@ -1,24 +1,25 @@
 import { useEffect, useRef } from "react";
 
 /**
- * Thousands of tiny dots that keep rebuilding themselves, sphere into cube and
- * back: what the preview shows while the agent is building and there is no app
- * to show yet. Each dot is one particle with a sphere home and a cube home; the
- * vertex shader moves it between them, so nothing fades between two shapes, and
- * all the motion runs on the GPU (the CPU only updates a few numbers a frame).
+ * Thousands of tiny dots that keep rebuilding themselves, from one shape into
+ * the next (sphere, cube, donut, diamond, cylinder, double helix, wave, and
+ * round again): what the preview shows while the agent is building and there is
+ * no app to show yet. Each dot has a home in every shape; the vertex shader
+ * moves it between two of them, so nothing fades between shapes, and all the
+ * motion runs on the GPU (the CPU only updates a few numbers a frame).
  *
  * Plain WebGL rather than Three.js: one shape, one shader, and none of a 3D
  * engine's weight on the editor's first load.
  */
 
-/** One loop, in seconds: sphere, morph, cube, morph back. */
+/** Each shape is held, then morphs into the next. */
 const HOLD = 2.4;
 const MORPH = 3.1;
-const LOOP = 2 * (HOLD + MORPH);
 
 const VERTEX = `
 attribute vec3 aSphere;
-attribute vec3 aCube;
+attribute vec3 aFrom;
+attribute vec3 aTo;
 attribute float aSeed;
 uniform float uMix;
 uniform float uTime;
@@ -44,7 +45,7 @@ void main() {
   // is rebuilt in a wave rather than all at once.
   float local = clamp(uMix * 1.45 - aSeed * 0.45, 0.0, 1.0);
   float k = easeInOut(local);
-  vec3 position = mix(aSphere, aCube, k);
+  vec3 position = mix(aFrom, aTo, k);
   // On the way, each particle swings out along its own curve and settles.
   float swing = sin(3.14159 * k);
   vec3 drift = normalize(vec3(sin(aSeed * 91.7), cos(aSeed * 47.3), sin(aSeed * 13.1 + 1.7)));
@@ -113,13 +114,90 @@ export function sphereAndCube(target: number) {
   return { sphere, cube, seed, count };
 }
 
-/** 0 = sphere, 1 = cube, for a time in the loop (holds, then eased morphs). */
-export function morphAt(seconds: number): number {
-  const t = ((seconds % LOOP) + LOOP) % LOOP;
-  if (t < HOLD) return 0;
-  if (t < HOLD + MORPH) return (t - HOLD) / MORPH;
-  if (t < 2 * HOLD + MORPH) return 1;
-  return 1 - (t - 2 * HOLD - MORPH) / MORPH;
+/** The shapes, in the order they are built. */
+export const SHAPES = ["sphere", "cube", "donut", "diamond", "cylinder", "helix", "wave"] as const;
+
+/**
+ * Every shape, from the same dots: each new one is made from a dot's direction on
+ * the sphere (or, for the helix and the wave, its place in the list), so every
+ * dot has a home in each and the morphs stay tidy.
+ */
+export function allShapes(target: number) {
+  const { sphere, cube, seed, count } = sphereAndCube(target);
+  const donut = new Float32Array(count * 3);
+  const diamond = new Float32Array(count * 3);
+  const cylinder = new Float32Array(count * 3);
+  const helix = new Float32Array(count * 3);
+  const wave = new Float32Array(count * 3);
+  const side = Math.ceil(Math.sqrt(count));
+  for (let i = 0; i < count; i++) {
+    const x = sphere[i * 3]!;
+    const y = sphere[i * 3 + 1]!;
+    const z = sphere[i * 3 + 2]!;
+    const around = Math.atan2(z, x);
+    const flat = Math.hypot(x, z);
+
+    // Donut: around the hole by the dot's heading, around the tube by its height.
+    const tube = Math.atan2(y, flat - 0.5) * 2;
+    const ring = 0.72 + 0.3 * Math.cos(tube);
+    donut.set([ring * Math.cos(around), 0.3 * Math.sin(tube), ring * Math.sin(around)], i * 3);
+
+    // Diamond: the sphere pressed into an octahedron, a touch taller than wide.
+    const l1 = Math.abs(x) + Math.abs(y) + Math.abs(z);
+    diamond.set([(x / l1) * 1.0, (y / l1) * 1.18, (z / l1) * 1.0], i * 3);
+
+    // Cylinder: the side for dots facing out, the caps for dots facing up or down.
+    const radius = 0.62;
+    const half = 0.78;
+    if (flat * half >= Math.abs(y) * radius) {
+      cylinder.set([(x / flat) * radius, (y / flat) * radius, (z / flat) * radius], i * 3);
+    } else {
+      const k = half / Math.abs(y);
+      cylinder.set([x * k, Math.sign(y) * half, z * k], i * 3);
+    }
+
+    // Double helix: two strands winding up, with rungs between them.
+    const t = i / count;
+    const turn = t * Math.PI * 7;
+    const strand = i % 2 === 0 ? 0 : Math.PI;
+    const rung = seed[i]! < 0.22;
+    const reach = rung ? (seed[i]! / 0.22) * 2 - 1 : 1;
+    helix.set(
+      [
+        Math.cos(turn + strand) * 0.48 * reach,
+        (t * 2 - 1) * 0.98,
+        Math.sin(turn + strand) * 0.48 * reach,
+      ],
+      i * 3,
+    );
+
+    // Wave: a sheet of dots with ripples running through it.
+    const u = ((i % side) / (side - 1)) * 2 - 1;
+    const v = (Math.floor(i / side) / (side - 1)) * 2 - 1;
+    const ripple = Math.sin(u * 4.2) * Math.cos(v * 3.4) * 0.2;
+    wave.set([u * 1.05, ripple, v * 1.05], i * 3);
+  }
+  return { shapes: [sphere, cube, donut, diamond, cylinder, helix, wave], seed, count };
+}
+
+/**
+ * Which shape the dots are leaving, which they are making, and how far along (0..1), at a time:
+ * each shape is held, then eased into the next, and after the last comes the first.
+ */
+export function stageAt(
+  seconds: number,
+  shapes: number = SHAPES.length,
+): { from: number; to: number; mix: number } {
+  const step = HOLD + MORPH;
+  const loop = step * shapes;
+  const t = ((seconds % loop) + loop) % loop;
+  const from = Math.floor(t / step);
+  const into = t - from * step;
+  return {
+    from,
+    to: (from + 1) % shapes,
+    mix: into < HOLD ? 0 : (into - HOLD) / MORPH,
+  };
 }
 
 function perspective(fov: number, aspect: number, near: number, far: number): Float32Array {
@@ -212,21 +290,36 @@ export function ParticleField({ className = "" }: { className?: string }) {
     // biome-ignore lint/correctness/useHookAtTopLevel: WebGL's useProgram, not a React hook.
     gl.useProgram(program);
 
-    const { sphere, cube, seed, count } = sphereAndCube(target);
+    const { shapes, seed, count } = allShapes(target);
     const buffers: WebGLBuffer[] = [];
-    function attribute(name: string, data: Float32Array, size: number) {
+    function upload(data: Float32Array): WebGLBuffer | null {
       const buffer = gl!.createBuffer();
-      if (!buffer) return;
+      if (!buffer) return null;
       buffers.push(buffer);
       gl!.bindBuffer(gl!.ARRAY_BUFFER, buffer);
       gl!.bufferData(gl!.ARRAY_BUFFER, data, gl!.STATIC_DRAW);
+      return buffer;
+    }
+    function point(name: string, buffer: WebGLBuffer | null, size: number) {
+      if (!buffer) return;
       const location = gl!.getAttribLocation(program!, name);
+      if (location < 0) return;
+      gl!.bindBuffer(gl!.ARRAY_BUFFER, buffer);
       gl!.enableVertexAttribArray(location);
       gl!.vertexAttribPointer(location, size, gl!.FLOAT, false, 0, 0);
     }
-    attribute("aSphere", sphere, 3);
-    attribute("aCube", cube, 3);
-    attribute("aSeed", seed, 1);
+    // Every shape lives on the GPU once; a morph only changes which two the shader reads.
+    const shapeBuffers = shapes.map(upload);
+    point("aSphere", shapeBuffers[0] ?? null, 3);
+    point("aSeed", upload(seed), 1);
+    let showing = "";
+    function between(from: number, to: number) {
+      const key = `${from}-${to}`;
+      if (key === showing) return;
+      showing = key;
+      point("aFrom", shapeBuffers[from] ?? null, 3);
+      point("aTo", shapeBuffers[to] ?? null, 3);
+    }
 
     const uniform = (name: string) => gl.getUniformLocation(program, name);
     const uMix = uniform("uMix");
@@ -265,7 +358,9 @@ export function ParticleField({ className = "" }: { className?: string }) {
 
     function draw(seconds: number) {
       resize();
-      gl!.uniform1f(uMix, reduceMotion ? 0 : morphAt(seconds));
+      const stage = reduceMotion ? { from: 0, to: 1, mix: 0 } : stageAt(seconds, shapes.length);
+      between(stage.from, stage.to);
+      gl!.uniform1f(uMix, stage.mix);
       gl!.uniform1f(uTime, seconds);
       gl!.uniformMatrix4fv(
         uRotation,
