@@ -224,8 +224,10 @@ test("the live-reload socket is proxied, both ways, with its subprotocol", async
   // opens, and a listener attached afterwards would miss it.
   const received: string[] = [];
   const waiters: Array<(message: string) => void> = [];
-  client.on("message", (data) => {
-    const text = data.toString();
+  client.on("message", (data, binary) => {
+    // Vite's client parses text frames; a text frame passed on as binary arrives as a Blob in
+    // the browser and every live update fails.
+    const text = binary ? `binary:${data.toString()}` : data.toString();
     const waiter = waiters.shift();
     if (waiter) waiter(text);
     else received.push(text);

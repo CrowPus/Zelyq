@@ -381,7 +381,7 @@ export class ChatGateway {
     const text = prompt.trim().slice(0, 20_000);
     if (!text) return;
     const id = newId("message");
-    await this.store.messages.append({
+    const message = await this.store.messages.append({
       id,
       sessionId: room.sessionId,
       role: "user",
@@ -395,6 +395,12 @@ export class ChatGateway {
       tokensOut: 0,
       createdAt: new Date().toISOString(),
     });
+    if (room.busy) {
+      // Every tab shows it where it was said; a tab that reconnects gets it from the replay (with
+      // where the reply was split), not from the history, which would put it above the reply.
+      room.live.messageIds.add(id);
+      this.broadcast(room, { type: "reply.said", sessionId: room.sessionId, message });
+    }
     // Counted as handed over before the agent answers: its hand-back can arrive first.
     const said: Said = { userId, text, id };
     room.steered.push(said);
@@ -869,6 +875,14 @@ export class ChatGateway {
     let assistant = newAssistant(snapshotId);
     let toolCalls = new Map<string, ToolCall>();
     let turnsSeen = 0;
+    // A turn's usage figures are running totals. When a reply is split (the person said something
+    // mid-turn), the part already saved keeps what it used; the next part counts only the rest.
+    let counted = { in: 0, out: 0, read: 0, write: 0 };
+    // Set once a reply was split: a part that then says and does nothing is not saved (an empty
+    // bubble). `earlierParts` is what the finished parts said, for "tell me when it is done".
+    let afterSplit = false;
+    let earlierParts = "";
+    const isEmpty = () => !assistant.content && !assistant.thinking && toolCalls.size === 0;
     // Whether `assistant` is already saved — set at each turn's end, cleared
     // when the next turn begins, so the `finally` below saves only a turn that
     // ended without one (an abort, an error mid-stream).
@@ -889,6 +903,7 @@ export class ChatGateway {
       // history would otherwise recarry ~68% of the tool-call bytes for content
       // that is already on disk. The live broadcast kept the full copy.
       assistant.toolCalls = stripHeavyToolInputs([...toolCalls.values()]);
+      if (!written && afterSplit && isEmpty()) return;
       if (!written) {
         written = true;
         room.live.messageIds.add(assistant.id);
@@ -979,6 +994,9 @@ export class ChatGateway {
             saved = false;
             written = false;
             lastCheckpoint = 0;
+            counted = { in: 0, out: 0, read: 0, write: 0 };
+            afterSplit = false;
+            earlierParts = "";
           }
         }
 
@@ -991,6 +1009,54 @@ export class ChatGateway {
 
         // How a mid-turn message fared is the gateway's business, not a banner for the page.
         if (event.type === "notice" && event.code.startsWith("steer_")) {
+          if (event.code === "steer_taken") {
+            // Taken in: finish the reply here, so what the agent says next sits under the
+            // person's message instead of inside a reply that began before it.
+            const taken = room.steered.splice(0, Number(event.message) || 0);
+            let finished: Message | undefined;
+            if (!isEmpty()) {
+              await save();
+              finished = { ...assistant, toolCalls: [...toolCalls.values()] };
+              earlierParts += `${assistant.content}\n\n`;
+              counted = {
+                in: counted.in + assistant.tokensIn,
+                out: counted.out + assistant.tokensOut,
+                read: counted.read + (assistant.cacheReadTokens ?? 0),
+                write: counted.write + (assistant.cacheCreationTokens ?? 0),
+              };
+              // An undo point of its own, as an Auto Mode pass has: the work after the message
+              // can be undone and compared without the work before it.
+              let splitSnapshot: string | null = null;
+              const label = taken[0]?.text.replace(/\s+/g, " ").slice(0, 60) || "your message";
+              try {
+                splitSnapshot = (await this.projects.snapshot(room.projectId, `Before: ${label}`))
+                  .id;
+              } catch (error) {
+                this.log.error(error, "could not snapshot where a reply was split");
+              }
+              assistant = newAssistant(splitSnapshot);
+              toolCalls = new Map<string, ToolCall>();
+              saved = false;
+              written = false;
+              lastCheckpoint = 0;
+              afterSplit = true;
+            } else {
+              // Nothing said yet: the reply simply starts after the message.
+              const createdAt = new Date().toISOString();
+              assistant.createdAt = createdAt;
+              const id = assistant.id;
+              writing = writing
+                .then(() => (written ? this.store.messages.update(id, { createdAt }) : undefined))
+                .catch(() => undefined);
+            }
+            this.broadcast(room, {
+              type: "reply.split",
+              sessionId: room.sessionId,
+              ...(finished ? { message: finished } : {}),
+              nextMessageId: assistant.id,
+              taken: taken.map((one) => one.id).filter(Boolean),
+            });
+          }
           if (event.code === "steer_left") {
             let left: string[] = [];
             try {
@@ -1029,10 +1095,19 @@ export class ChatGateway {
             // historical rows are ~2.1x inflated and cannot be rebaselined.
             // The `??` keeps an older agent talking to a newer server working,
             // at the old (wrong) behaviour rather than at zero.
-            assistant.tokensIn = event.turnTokensIn ?? event.tokensIn;
-            assistant.tokensOut = event.turnTokensOut ?? event.tokensOut;
-            assistant.cacheReadTokens = event.turnCacheReadTokens ?? 0;
-            assistant.cacheCreationTokens = event.turnCacheCreationTokens ?? 0;
+            assistant.tokensIn = Math.max(0, (event.turnTokensIn ?? event.tokensIn) - counted.in);
+            assistant.tokensOut = Math.max(
+              0,
+              (event.turnTokensOut ?? event.tokensOut) - counted.out,
+            );
+            assistant.cacheReadTokens = Math.max(
+              0,
+              (event.turnCacheReadTokens ?? 0) - counted.read,
+            );
+            assistant.cacheCreationTokens = Math.max(
+              0,
+              (event.turnCacheCreationTokens ?? 0) - counted.write,
+            );
             assistant.usageSchema = event.turnTokensIn === undefined ? 0 : 1;
             break;
           default:
@@ -1113,7 +1188,7 @@ export class ChatGateway {
           userId,
           projectId: room.projectId,
           outcome,
-          reply: assistant.content,
+          reply: `${earlierParts}${assistant.content}`.trim(),
         }).catch((error) => this.log.error(error, "could not tell the person the turn ended"));
       }
       room.turn = null;

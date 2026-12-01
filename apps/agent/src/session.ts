@@ -1838,8 +1838,10 @@ export class AgentSession {
     const said = this.steering.splice(0);
     this.conversation.addUserMessage(
       `While you were working, the person added:\n\n${said.join("\n\n")}\n\n` +
-        "Take it into account from now on: if it changes what to do, change course; if it is a " +
-        "question, answer it in your reply. Then carry on with the work.",
+        "Answer the person first, now, in one or two short sentences: what you are doing and " +
+        "what is left, or the answer to their question, or how you will change course. They are " +
+        "waiting to hear from you, so do not leave it for your final summary. Then carry on with " +
+        "the work, taking what they said into account.",
     );
     emit({
       type: "notice",

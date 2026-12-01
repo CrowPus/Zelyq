@@ -143,6 +143,31 @@ export const agentEventSchema = z.discriminatedUnion("type", [
     message: messageSchema.optional(),
   }),
 
+  /**
+   * Something the person said while the agent works, as saved: sent to every open tab (and kept
+   * for a tab that reconnects), so each shows it where it was said. Additive: a client that does
+   * not know this type ignores it.
+   */
+  z.object({
+    type: z.literal("reply.said"),
+    sessionId: z.string(),
+    message: messageSchema,
+  }),
+
+  /**
+   * The agent took in what the person said while it worked (`taken`, ids from `reply.said`). The
+   * reply so far is finished here (`message`, absent when it had said nothing yet); the messages
+   * it took in come next; the rest of the turn streams as a new reply (`nextMessageId`) under
+   * them. So the answer sits below the question, not above it. Additive, like `reply.said`.
+   */
+  z.object({
+    type: z.literal("reply.split"),
+    sessionId: z.string(),
+    message: messageSchema.optional(),
+    nextMessageId: z.string(),
+    taken: z.array(z.string()),
+  }),
+
   /** The turn was cancelled by the user. */
   z.object({
     type: z.literal("aborted"),
