@@ -1,3 +1,4 @@
+import rateLimit from "@fastify/rate-limit";
 import { isZelyqError, maxProjectUploadBytes, ZelyqError } from "@zelyq/core";
 import { createRuntimeDriver, type RuntimeConfig, type RuntimeDriver } from "@zelyq/runtime";
 import Fastify, { type FastifyInstance } from "fastify";
@@ -99,6 +100,7 @@ export function buildHost(config: HostConfig): RuntimeHost {
     },
   );
   const runtime = createRuntimeDriver(config.runtime);
+  app.register(rateLimit, { global: false });
   // Set up the toolchain now, while nobody waits, rather than at the first
   // health check.
   if (config.warmUp !== false) void runtime.health().catch(() => undefined);
@@ -110,6 +112,10 @@ export function buildHost(config: HostConfig): RuntimeHost {
     }
     if (error instanceof ZodError) {
       reply.status(400).send(new ZelyqError("bad_request", "Request validation failed").toJSON());
+      return;
+    }
+    if ((error as { statusCode?: number }).statusCode === 429) {
+      reply.status(429).send(new ZelyqError("rate_limited", "Too many requests").toJSON());
       return;
     }
     app.log.error(error);
@@ -136,15 +142,23 @@ export function buildHost(config: HostConfig): RuntimeHost {
   // is also how a client learns the host is up, so it is not held for that:
   // after a short wait the host says it is still provisioning, and only what
   // needs the capability (creating a Python app) waits for it.
-  app.get("/v1/health", async () => {
-    const health = runtime.health();
-    const settled = await Promise.race([
-      health.then((value) => ({ value })),
-      new Promise<null>((resolve) => setTimeout(() => resolve(null), HEALTH_ANSWER_MS).unref()),
-    ]);
-    return settled
-      ? { version: config.version ?? "0.1.0", capabilities: settled.value.capabilities ?? [] }
-      : { version: config.version ?? "0.1.0", capabilities: [], provisioning: true };
+  // The one route open without a token, and it touches the disk: limited per address, far
+  // above what any health checker sends. Registered after the limiter so the limit applies.
+  app.register(async (scope) => {
+    scope.get(
+      "/v1/health",
+      { config: { rateLimit: { max: 120, timeWindow: "1 minute" } } },
+      async () => {
+        const health = runtime.health();
+        const settled = await Promise.race([
+          health.then((value) => ({ value })),
+          new Promise<null>((resolve) => setTimeout(() => resolve(null), HEALTH_ANSWER_MS).unref()),
+        ]);
+        return settled
+          ? { version: config.version ?? "0.1.0", capabilities: settled.value.capabilities ?? [] }
+          : { version: config.version ?? "0.1.0", capabilities: [], provisioning: true };
+      },
+    );
   });
 
   type Id = { Params: { id: string } };

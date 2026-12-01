@@ -48,3 +48,34 @@ test("a host still setting up answers health at once, as provisioning, and is re
     await fs.rm(workspace, { recursive: true, force: true });
   }
 });
+
+test("health is limited per address, and says so with a 429", async () => {
+  const workspace = await fs.mkdtemp(path.join(os.tmpdir(), "zelyq-host-limit-"));
+  const host = buildHost({
+    host: "127.0.0.1",
+    port: 0,
+    logLevel: "silent",
+    token: undefined,
+    warmUp: false,
+    runtime: {
+      kind: "local",
+      workspaceDir: workspace,
+      execTimeoutMs: 20_000,
+      previewPortRange: [4850, 4859],
+      previewHost: "127.0.0.1",
+    },
+  });
+  host.runtime.health = async () => ({ kind: "local", ok: true, capabilities: [] });
+  try {
+    await host.app.ready();
+    const codes: number[] = [];
+    for (let i = 0; i < 121; i++) {
+      codes.push((await host.app.inject({ method: "GET", url: "/v1/health" })).statusCode);
+    }
+    assert.equal(codes.filter((code) => code === 200).length, 120);
+    assert.equal(codes.at(-1), 429);
+  } finally {
+    await host.close();
+    await fs.rm(workspace, { recursive: true, force: true });
+  }
+});
