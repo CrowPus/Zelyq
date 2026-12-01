@@ -94,6 +94,9 @@ export function buildHost(config: HostConfig): RuntimeHost {
     },
   );
   const runtime = createRuntimeDriver(config.runtime);
+  // Set up the toolchain now, while nobody waits, rather than at the first
+  // health check: that check then answers at once instead of after a download.
+  void runtime.health().catch(() => undefined);
 
   app.setErrorHandler((error, _request, reply) => {
     if (isZelyqError(error)) {

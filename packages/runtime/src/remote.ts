@@ -2,6 +2,10 @@ import type { FileContent, FileEntry, Preview, Snapshot } from "@zelyq/core";
 import { ZelyqError } from "@zelyq/core";
 import { previewUrl } from "./ports.js";
 import { boundedTimeout, MAX_TIMEOUT_MS } from "./timeout.js";
+
+/** Long enough for a host to set up its Python toolchain on first use. */
+const HEALTH_TIMEOUT_MS = 150_000;
+
 import type {
   ExecOptions,
   ExecResult,
@@ -63,9 +67,15 @@ export class RemoteRuntimeDriver implements RuntimeDriver {
 
   async health(): Promise<RuntimeHealth> {
     try {
+      // A host answers health with its capabilities, and the first time it is
+      // asked on a machine without uv it downloads it (each download is capped
+      // at two minutes). Thirty seconds reported a working host as down on a
+      // slow network, so health waits for that setup to finish.
       const body = await this.request<{ version?: string; capabilities?: string[] }>(
         "GET",
         "/v1/health",
+        undefined,
+        HEALTH_TIMEOUT_MS,
       );
       return {
         kind: this.kind,
