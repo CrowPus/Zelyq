@@ -15,6 +15,7 @@ import {
   Film,
   GraduationCap,
   HardHat,
+  History,
   Image as ImageIcon,
   Infinity as InfinityIcon,
   Info,
@@ -24,6 +25,7 @@ import {
   Puzzle,
   Sparkles,
   Square,
+  SquarePen,
   TriangleAlert,
   Users,
   Wrench,
@@ -51,6 +53,7 @@ import {
   withoutFigmaCommand,
 } from "../lib/figma-command";
 import { fileToBase64 } from "../lib/files";
+import { formatDateTime } from "../lib/format";
 import { t } from "../lib/i18n";
 import { describeElement, type SelectedElement, withPointedElement } from "../lib/inspector";
 import {
@@ -84,6 +87,7 @@ import { type ModelChoice, ModelPicker, modelChoiceLabel, teamDefaultLabel } fro
 import { NoAiKeyNotice } from "./NoAiKeyNotice";
 import {
   Chip,
+  Dialog,
   IconButton,
   Kbd,
   Menu,
@@ -91,6 +95,7 @@ import {
   MenuItem,
   MenuLabel,
   MenuSeparator,
+  Pressable,
   Spinner,
   StatusDot,
   toast,
@@ -129,6 +134,7 @@ interface Props {
       },
     ): void;
     abort(): void;
+    newChat(): void;
   };
   model?: string;
   /** What `/` in the composer offers. Name and description only; a skill's
@@ -198,6 +204,7 @@ export function ChatPanel({
   videoGeneration,
 }: Props) {
   const [draft, setDraft] = useState("");
+  const [earlierChatsOpen, setEarlierChatsOpen] = useState(false);
   /** Picked from the composer's own model control, this visit. Undefined
    * means "whatever the app has saved"; null means the team default. */
   const [pickedChoice, setPickedChoice] = useState<ModelChoice | null | undefined>(undefined);
@@ -986,7 +993,38 @@ export function ChatPanel({
             )}
           </span>
         )}
+        <div
+          className={`flex shrink-0 items-center gap-0.5 ${chat.tokensIn + chat.tokensOut > 0 ? "" : "ml-auto"}`}
+        >
+          <IconButton
+            size="sm"
+            label={t("Earlier chats")}
+            onClick={() => setEarlierChatsOpen(true)}
+          >
+            <History size={14} strokeWidth={1.75} />
+          </IconButton>
+          {canEdit && (
+            <IconButton
+              size="sm"
+              label={
+                chat.busy
+                  ? t("New chat — stop the agent or let it finish first")
+                  : t("New chat — the app, its README and skills carry over")
+              }
+              disabled={chat.busy || chat.status !== "open" || chat.messages.length === 0}
+              onClick={() => chat.newChat()}
+            >
+              <SquarePen size={14} strokeWidth={1.75} />
+            </IconButton>
+          )}
+        </div>
       </header>
+      <EarlierChats
+        open={earlierChatsOpen}
+        onOpenChange={setEarlierChatsOpen}
+        projectId={projectId}
+        onOpenDiff={onOpenDiff}
+      />
 
       <div
         ref={scrollerRef}
@@ -1951,6 +1989,106 @@ function CommandChip({
         <X size={11} strokeWidth={2.5} />
       </button>
     </span>
+  );
+}
+
+/**
+ * The app's earlier chats, to read back. Read-only: what they did is in the app already, and
+ * a new chat reads the app, its README and skills, not these conversations.
+ */
+function EarlierChats({
+  open,
+  onOpenChange,
+  projectId,
+  onOpenDiff,
+}: {
+  open: boolean;
+  onOpenChange(open: boolean): void;
+  projectId: string;
+  onOpenDiff(path: string, before: string, after: string | null): void;
+}) {
+  const [picked, setPicked] = useState<string | null>(null);
+  const chats = useQuery({
+    queryKey: ["chats", projectId],
+    queryFn: () => api.listChats(projectId),
+    enabled: open,
+  });
+  const messages = useQuery({
+    queryKey: ["chat", projectId, picked],
+    queryFn: () => api.getChat(projectId, picked ?? ""),
+    enabled: open && picked !== null,
+  });
+  const earlier = (chats.data?.chats ?? []).filter((chat) => !chat.open);
+  const shown = earlier.find((chat) => chat.id === picked);
+  return (
+    <Dialog
+      open={open}
+      onOpenChange={(next) => {
+        onOpenChange(next);
+        if (!next) setPicked(null);
+      }}
+      size="xl"
+      title={shown ? shown.title || t("Earlier chat") : t("Earlier chats")}
+      description={
+        shown
+          ? formatDateTime(shown.createdAt)
+          : t(
+              "Chats this app had before New chat. Read them here; the current chat starts from the app itself.",
+            )
+      }
+    >
+      {chats.isLoading ? (
+        <Spinner />
+      ) : chats.isError ? (
+        <p className="text-sm text-danger">{t("Could not load the earlier chats.")}</p>
+      ) : shown ? (
+        <div className="flex flex-col">
+          <Pressable
+            className="mb-2 self-start text-xs text-fg-secondary hover:text-fg"
+            onClick={() => setPicked(null)}
+          >
+            ← {t("All earlier chats")}
+          </Pressable>
+          {messages.isLoading ? (
+            <Spinner />
+          ) : (
+            (messages.data?.messages ?? []).map((message) => (
+              <MessageRow
+                key={message.id}
+                message={message}
+                nextSnapshotId={null}
+                projectId={projectId}
+                canEdit={false}
+                onReverted={() => undefined}
+                onOpenDiff={onOpenDiff}
+              />
+            ))
+          )}
+        </div>
+      ) : earlier.length === 0 ? (
+        <p className="text-sm text-fg-secondary">
+          {t("No earlier chats yet. Start one with New chat at the top of the chat.")}
+        </p>
+      ) : (
+        <ul className="flex flex-col divide-y divide-border-default">
+          {earlier.map((chat) => (
+            <li key={chat.id}>
+              <Pressable
+                className="flex w-full flex-col items-start gap-0.5 px-1 py-2 text-left hover:bg-surface-hover"
+                onClick={() => setPicked(chat.id)}
+              >
+                <span className="line-clamp-1 text-sm text-fg">
+                  {chat.title || t("(no messages)")}
+                </span>
+                <span className="text-2xs text-fg-muted">
+                  {formatDateTime(chat.createdAt)} · {chat.messages} {t("messages")}
+                </span>
+              </Pressable>
+            </li>
+          ))}
+        </ul>
+      )}
+    </Dialog>
   );
 }
 

@@ -268,7 +268,12 @@ function previewConfig(range: [number, number]) {
  */
 function makeDriver(
   runtimeConfig: ReturnType<typeof config>,
-  options: { engine?: string; blockMetadataEndpoint?: boolean; egressAllowlist?: string[] } = {},
+  options: {
+    engine?: string;
+    blockMetadataEndpoint?: boolean;
+    egressAllowlist?: string[];
+    memory?: string;
+  } = {},
 ): ContainerRuntimeDriver {
   return new ContainerRuntimeDriver(runtimeConfig, {
     blockMetadataEndpoint: false,
@@ -364,6 +369,39 @@ test("a dev server that goes to its own port fails fast and names the port it ac
     assert.match(status.lastError ?? "", /9999/);
   } finally {
     await driver.removeProject("prj_preview_stubborn").catch(() => undefined);
+    await driver.dispose().catch(() => undefined);
+  }
+});
+
+test("a dev server killed for memory fails fast and says the app ran out of memory", {
+  skip: !hasEngine,
+}, async () => {
+  // Production, 2026-12: an Expo dev server died this way and the person only saw a preview that
+  // never started.
+  const driver = makeDriver(previewConfig([4766, 4769]), { memory: "200m" });
+  try {
+    await driver.ensureProject("prj_preview_hungry");
+    await driver.scaffold("prj_preview_hungry", [
+      {
+        path: "package.json",
+        content: JSON.stringify({ name: "x", scripts: { dev: "node hog.js" } }),
+      },
+      {
+        // Memory outside V8's heap, so the kernel (not V8) is what stops it.
+        path: "hog.js",
+        content:
+          "const kept=[];setInterval(()=>{for(let i=0;i<8;i++)kept.push(Buffer.alloc(16*1024*1024,1))},50);",
+      },
+    ]);
+    const startedAt = Date.now();
+    const result = await driver.startPreview("prj_preview_hungry");
+    const elapsedMs = Date.now() - startedAt;
+    assert.equal(result.status, "crashed", JSON.stringify(result));
+    assert.match(result.lastError ?? "", /ran out of memory/, JSON.stringify(result));
+    assert.match(result.lastError ?? "", /200m/);
+    assert.ok(elapsedMs < 30_000, `took ${elapsedMs}ms — a dead dev server is not waited on`);
+  } finally {
+    await driver.removeProject("prj_preview_hungry").catch(() => undefined);
     await driver.dispose().catch(() => undefined);
   }
 });

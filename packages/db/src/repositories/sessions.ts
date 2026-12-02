@@ -45,6 +45,16 @@ export function sessionRepository(db: ZelyqDb) {
       return rows[0] ? toSession(rows[0]) : null;
     },
 
+    /** A project's chats, newest first. */
+    async listForProject(projectId: string): Promise<Session[]> {
+      const rows = await db
+        .select()
+        .from(sessions)
+        .where(eq(sessions.projectId, projectId))
+        .orderBy(desc(sessions.createdAt));
+      return rows.map(toSession);
+    },
+
     /** Sessions in one state — at startup, the ones a restart left "running". */
     async listByStatus(status: SessionStatus): Promise<Session[]> {
       const rows = await db.select().from(sessions).where(eq(sessions.status, status));

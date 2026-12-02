@@ -41,6 +41,17 @@ export const agentEventSchema = z.discriminatedUnion("type", [
     text: z.string(),
   }),
 
+  /**
+   * Take back the last `chars` characters of the reply's prose: a step that went off course
+   * (thinking aloud in circles, pasted web text) is removed before the AI tries it again.
+   */
+  z.object({
+    type: z.literal("text.retract"),
+    sessionId: z.string(),
+    messageId: z.string(),
+    chars: z.number().int().nonnegative(),
+  }),
+
   /** Streamed reasoning summary, when the model is configured to return one. */
   z.object({
     type: z.literal("thinking.delta"),
@@ -483,6 +494,8 @@ export const clientMessageSchema = z.discriminatedUnion("type", [
   }),
   z.object({ type: z.literal("abort") }),
   z.object({ type: z.literal("ping") }),
+  /** Close this chat and start a clean one on the same app (the old one stays readable). */
+  z.object({ type: z.literal("new_chat") }),
 ]);
 export type ClientMessage = z.infer<typeof clientMessageSchema>;
 
@@ -492,6 +505,8 @@ export const serverMessageSchema = z.union([
     sessionId: z.string(),
     projectId: z.string(),
     history: z.array(messageSchema),
+    /** A new chat was just started: nothing carries over from the last one. */
+    fresh: z.boolean().optional(),
   }),
   z.object({ type: z.literal("pong") }),
   z.object({ type: z.literal("preview"), preview: previewSchema }),

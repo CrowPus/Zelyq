@@ -3695,5 +3695,16 @@
   "No {provider} image model is chosen for this team yet.": "本团队尚未选择 {provider} 图片模型。",
   "Choose one in Team settings": "请在团队设置中选择",
   " · Choose a model": " · 选择模型",
-  "No {provider} video model is chosen for this team yet.": "本团队尚未选择 {provider} 视频模型。"
+  "No {provider} video model is chosen for this team yet.": "本团队尚未选择 {provider} 视频模型。",
+  "Earlier chats": "之前的对话",
+  "New chat — stop the agent or let it finish first": "新对话 — 请先停止智能体或等它完成",
+  "New chat — the app, its README and skills carry over": "新对话 — 应用、README 和技能都会保留",
+  "Earlier chat": "之前的对话",
+  "Chats this app had before New chat. Read them here; the current chat starts from the app itself.": "在“新对话”之前这个应用的对话。可在此查看；当前对话从应用本身开始。",
+  "Could not load the earlier chats.": "无法加载之前的对话。",
+  "All earlier chats": "所有之前的对话",
+  "No earlier chats yet. Start one with New chat at the top of the chat.": "还没有之前的对话。点击聊天顶部的“新对话”开始一个。",
+  "(no messages)": "（无消息）",
+  "messages": "条消息",
+  "That chat is not part of this app.": "该对话不属于此应用。"
 }

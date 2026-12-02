@@ -3695,5 +3695,16 @@
   "No {provider} image model is chosen for this team yet.": "Aún no se ha elegido un modelo de imagen de {provider} para este equipo.",
   "Choose one in Team settings": "Elige uno en Ajustes del equipo",
   " · Choose a model": " · Elegir un modelo",
-  "No {provider} video model is chosen for this team yet.": "Aún no se ha elegido un modelo de vídeo de {provider} para este equipo."
+  "No {provider} video model is chosen for this team yet.": "Aún no se ha elegido un modelo de vídeo de {provider} para este equipo.",
+  "Earlier chats": "Chats anteriores",
+  "New chat — stop the agent or let it finish first": "Nuevo chat — detén al agente o deja que termine primero",
+  "New chat — the app, its README and skills carry over": "Nuevo chat — la app, su README y sus skills se mantienen",
+  "Earlier chat": "Chat anterior",
+  "Chats this app had before New chat. Read them here; the current chat starts from the app itself.": "Chats de esta app antes de Nuevo chat. Léelos aquí; el chat actual parte de la propia app.",
+  "Could not load the earlier chats.": "No se pudieron cargar los chats anteriores.",
+  "All earlier chats": "Todos los chats anteriores",
+  "No earlier chats yet. Start one with New chat at the top of the chat.": "Aún no hay chats anteriores. Empieza uno con Nuevo chat arriba del chat.",
+  "(no messages)": "(sin mensajes)",
+  "messages": "mensajes",
+  "That chat is not part of this app.": "Ese chat no pertenece a esta app."
 }

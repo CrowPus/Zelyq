@@ -854,12 +854,13 @@ export class LocalRuntimeDriver implements RuntimeDriver {
     return tarGz(
       root,
       files.filter(
-        // Tools the agent made for the app, and skills it copied in, stay with the app: they are
-        // never deployed.
+        // Tools the agent made for the app, skills it copied in and long messages saved for it to
+        // read stay with the app: they are never deployed.
         (entry) =>
           entry.type === "file" &&
           !entry.path.startsWith(".zelyq/tools/") &&
-          !entry.path.startsWith(".zelyq/skills/"),
+          !entry.path.startsWith(".zelyq/skills/") &&
+          !entry.path.startsWith(".zelyq/prompts/"),
       ),
     );
   }

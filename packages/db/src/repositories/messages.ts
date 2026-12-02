@@ -1,5 +1,5 @@
 import type { AttachmentRef, Message, MessageRole, ToolCall } from "@zelyq/core";
-import { desc, eq } from "drizzle-orm";
+import { and, asc, count, desc, eq } from "drizzle-orm";
 import type { ZelyqDb } from "../client.js";
 import { messages } from "../schema/sqlite.js";
 
@@ -140,6 +140,21 @@ export function messageRepository(db: ZelyqDb) {
      * `buildAnthropicHistory` can pair tool calls correctly only given a clean
      * start.
      */
+    /** How many messages a chat has and its first words, without loading it. */
+    async outlineForSession(sessionId: string): Promise<{ count: number; firstWords: string }> {
+      const [counted] = await db
+        .select({ n: count() })
+        .from(messages)
+        .where(eq(messages.sessionId, sessionId));
+      const [first] = await db
+        .select({ content: messages.content })
+        .from(messages)
+        .where(and(eq(messages.sessionId, sessionId), eq(messages.role, "user")))
+        .orderBy(asc(messages.createdAt))
+        .limit(1);
+      return { count: Number(counted?.n ?? 0), firstWords: (first?.content ?? "").slice(0, 400) };
+    },
+
     /** The newest message in a session, whatever its size. */
     async lastForSession(sessionId: string): Promise<Message | null> {
       const rows = await db

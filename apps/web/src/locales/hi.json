@@ -3695,5 +3695,16 @@
   "No {provider} image model is chosen for this team yet.": "इस टीम के लिए अभी कोई {provider} इमेज मॉडल नहीं चुना गया है।",
   "Choose one in Team settings": "टीम सेटिंग्स में एक चुनें",
   " · Choose a model": " · मॉडल चुनें",
-  "No {provider} video model is chosen for this team yet.": "इस टीम के लिए अभी कोई {provider} वीडियो मॉडल नहीं चुना गया है।"
+  "No {provider} video model is chosen for this team yet.": "इस टीम के लिए अभी कोई {provider} वीडियो मॉडल नहीं चुना गया है।",
+  "Earlier chats": "पिछली चैट",
+  "New chat — stop the agent or let it finish first": "नई चैट — पहले एजेंट को रोकें या उसे पूरा होने दें",
+  "New chat — the app, its README and skills carry over": "नई चैट — ऐप, उसका README और स्किल्स साथ रहते हैं",
+  "Earlier chat": "पिछली चैट",
+  "Chats this app had before New chat. Read them here; the current chat starts from the app itself.": "नई चैट से पहले इस ऐप की चैट। इन्हें यहाँ पढ़ें; मौजूदा चैट ऐप से ही शुरू होती है।",
+  "Could not load the earlier chats.": "पिछली चैट लोड नहीं हो सकीं।",
+  "All earlier chats": "सभी पिछली चैट",
+  "No earlier chats yet. Start one with New chat at the top of the chat.": "अभी कोई पिछली चैट नहीं। चैट के ऊपर नई चैट से एक शुरू करें।",
+  "(no messages)": "(कोई संदेश नहीं)",
+  "messages": "संदेश",
+  "That chat is not part of this app.": "वह चैट इस ऐप का हिस्सा नहीं है।"
 }

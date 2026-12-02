@@ -13,6 +13,7 @@ import {
   updateProjectSchema,
   ZelyqError,
 } from "@zelyq/core";
+import type { Store } from "@zelyq/db";
 import type { RuntimeDriver } from "@zelyq/runtime";
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
@@ -48,6 +49,8 @@ export function registerProjectRoutes(
       set(key: string, value: string): Promise<void>;
       remove(key: string): Promise<void>;
     };
+    /** An app's chats, for its Earlier chats list. */
+    chats?: Pick<Store, "sessions" | "messages">;
   },
 ): void {
   const { access } = deps;
@@ -111,6 +114,41 @@ export function registerProjectRoutes(
         detail: { fields: ["app tools"], removed: name },
       });
       return { ok: true };
+    },
+  );
+
+  /** The app's chats, newest first: when each began, its first words, how long it ran. */
+  app.get<{ Params: { id: string } }>("/api/projects/:id/chats", async (request) => {
+    const user = access.requireUser(request);
+    await access.requireProject(user, request.params.id, "viewer");
+    if (!deps.chats) return { chats: [] };
+    const sessions = await deps.chats.sessions.listForProject(request.params.id);
+    const chats = [];
+    for (const session of sessions) {
+      const outline = await deps.chats.messages.outlineForSession(session.id);
+      chats.push({
+        id: session.id,
+        open: session.status !== "closed",
+        createdAt: session.createdAt,
+        updatedAt: session.updatedAt,
+        messages: outline.count,
+        title: outline.firstWords.replace(/\s+/g, " ").trim().slice(0, 120),
+      });
+    }
+    return { chats };
+  });
+
+  /** One earlier chat, to read. Only a chat of this app. */
+  app.get<{ Params: { id: string; chatId: string } }>(
+    "/api/projects/:id/chats/:chatId",
+    async (request) => {
+      const user = access.requireUser(request);
+      await access.requireProject(user, request.params.id, "viewer");
+      const session = await deps.chats?.sessions.findById(request.params.chatId);
+      if (!deps.chats || !session || session.projectId !== request.params.id) {
+        throw new ZelyqError("not_found", "That chat is not part of this app.");
+      }
+      return { messages: await deps.chats.messages.listForSession(session.id) };
     },
   );
 

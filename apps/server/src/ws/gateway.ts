@@ -35,6 +35,8 @@ import type { SettingsService } from "../services/settings.js";
 import type { SupabaseBridge } from "../services/supabase-bridge.js";
 import type { UsageService } from "../services/usage.js";
 import type { VideoBridge } from "../services/video-bridge.js";
+import { LONG_PROMPT_CHARS, longPromptNote, promptPath } from "./long-prompt.js";
+import { errorNote, noWordsNote, setupNote, stoppedNote, withNote } from "./turn-notes.js";
 
 /** What a provider actually knows how to embed as an image. */
 const IMAGE_MIME_TYPES = new Set(["image/png", "image/jpeg", "image/webp", "image/gif"]);
@@ -55,6 +57,8 @@ interface Room {
    * conversation with no sign of the build still going. Cleared when the turn
    * ends; see `LIVE_REPLAY_MAX_BYTES`. */
   live: { events: string[]; bytes: number; full: boolean; messageIds: Set<string> };
+  /** A New chat is being opened: a prompt waits for it, a second New chat is ignored. */
+  switching?: boolean;
   /**
    * Said while a turn ran but too late for it (it was ending): each gets a turn of its own,
    * in order, once the running one is over. Already in the transcript.
@@ -285,6 +289,11 @@ export class ChatGateway {
       return;
     }
 
+    if (message.type === "new_chat") {
+      await this.startNewChat(socket, room);
+      return;
+    }
+
     if (message.type === "abort") {
       // Stop means stop: what was said meanwhile stays in the conversation, unanswered.
       room.queued = [];
@@ -317,6 +326,10 @@ export class ChatGateway {
     /** Picked from the chat's own model control, if at all. */
     override: TurnOverride = {},
   ): Promise<void> {
+    // Sent while a New chat opens: it belongs to the new chat, so wait for it.
+    for (let waited = 0; room.switching && waited < 30_000; waited += 50) {
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
     if (room.turn || room.busy) {
       // Files, `/` picks and settings need a turn of their own; only words join a running one.
       if (
@@ -439,6 +452,8 @@ export class ChatGateway {
     const attachmentRefs: AttachmentRef[] = [];
     const imageAttachments: PromptAttachment[] = [];
     let promptForAgent = prompt;
+    // Long texts are saved in the app after the turn's snapshot, and the AI reads them there.
+    const longTexts: Array<{ filename: string; text: string }> = [];
     if (override.attachmentIds?.length) {
       let inlinedText = "";
       for (const id of override.attachmentIds) {
@@ -476,6 +491,10 @@ export class ChatGateway {
             fatal: false,
           });
           return;
+        }
+        if (text.length > LONG_PROMPT_CHARS) {
+          longTexts.push({ filename: found.ref.filename, text });
+          continue;
         }
         inlinedText += `\n\n--- Attached file: ${found.ref.filename} ---\n${text}\n--- End of ${found.ref.filename} ---`;
       }
@@ -572,6 +591,8 @@ export class ChatGateway {
     // Minted for whoever sent this prompt, and sent with it — see `bridgeTokens`
     // in the prompt schema.
     let bridgeTokens: BridgeTokens = {};
+    // The AI this turn runs on, named in the reply if it fails ("Gemini stopped with an error").
+    let turnProvider: string | undefined;
     try {
       // Provider, model, and key come from settings, so a key entered in the
       // app reaches the agent. Without this the agent can only work when its
@@ -773,6 +794,7 @@ export class ChatGateway {
       // than what it happened to be created with — the same gap that let
       // this go unnoticed in the first place.
       await this.store.sessions.setModel(room.sessionId, state.provider, state.model);
+      turnProvider = state.provider;
     } catch (error) {
       // Setup failures are the ones users actually hit (no API key, agent
       // down). Reporting the agent's own message beats letting the turn fail
@@ -798,6 +820,25 @@ export class ChatGateway {
           ? { reason: (error as { details: { reason: string } }).details.reason }
           : {}),
       });
+      // Kept as the reply, so a reload shows why instead of a message nobody answered.
+      await this.store.messages
+        .append({
+          id: newId("message"),
+          sessionId: room.sessionId,
+          role: "assistant",
+          content: setupNote((error as Error).message),
+          thinking: null,
+          toolCalls: [],
+          attachments: [],
+          snapshotId: null,
+          tokensIn: 0,
+          tokensOut: 0,
+          cacheReadTokens: 0,
+          cacheCreationTokens: 0,
+          usageSchema: 1,
+          createdAt: new Date().toISOString(),
+        })
+        .catch((saveError) => this.log.error(saveError, "could not save why a turn did not start"));
       return;
     }
 
@@ -835,6 +876,27 @@ export class ChatGateway {
       snapshotId = snapshot.id;
     } catch (error) {
       this.log.error(error, "could not snapshot before the turn");
+    }
+
+    // A long message goes into the app as a file the AI reads (see long-prompt.ts). Written after
+    // the snapshot, so undoing the turn also takes the file away. Should saving fail, the text is
+    // given to the AI the old way, in the message: the request is never lost.
+    if (longTexts.length) {
+      const at = new Date();
+      const used = new Set<string>();
+      const saved: Array<{ filename: string; path: string; lines: number }> = [];
+      for (const one of longTexts) {
+        const path = promptPath(one.filename, at, (candidate) => used.has(candidate));
+        used.add(path);
+        try {
+          await this.projects.writeText(room.projectId, path, one.text);
+          saved.push({ filename: one.filename, path, lines: one.text.split(/\r?\n/).length });
+        } catch (error) {
+          this.log.error(error, "could not save a long message in the app");
+          promptForAgent += `\n\n--- Attached file: ${one.filename} ---\n${one.text}\n--- End of ${one.filename} ---`;
+        }
+      }
+      if (saved.length) promptForAgent += longPromptNote(saved);
     }
 
     // Real, ordinary git, alongside the snapshot above. Same best-effort
@@ -890,6 +952,8 @@ export class ChatGateway {
       createdAt: new Date().toISOString(),
     });
     let assistant = newAssistant(snapshotId);
+    // The id the page streams the reply under (the agent's), for text the gateway adds to it.
+    let streamingId = "";
     let toolCalls = new Map<string, ToolCall>();
     let turnsSeen = 0;
     // A turn's usage figures are running totals. When a reply is split (the person said something
@@ -991,6 +1055,7 @@ export class ChatGateway {
         // message of its own, and an undo point of its own taken now — between
         // passes — so "Undo this turn" on it rolls back that pass alone.
         if (event.type === "turn.start") {
+          streamingId = event.messageId;
           turnsSeen += 1;
           if (turnsSeen > 1) {
             // A pass that ended in an error sends no `turn.end`, and Auto Mode
@@ -1015,6 +1080,32 @@ export class ChatGateway {
             afterSplit = false;
             earlierParts = "";
           }
+        }
+
+        // A reply never ends blank or unexplained: an error, a stop or silence is said in it,
+        // live (as text, before the event that ends the reply) and in what is saved.
+        if (event.type === "error" || event.type === "aborted") {
+          const note =
+            event.type === "aborted"
+              ? stoppedNote([...toolCalls.values()])
+              : errorNote(event.code, event.message, turnProvider);
+          if (note && !(afterSplit && isEmpty() && event.type === "aborted")) {
+            assistant.content = withNote(assistant.content, note);
+            if (!saved) {
+              this.broadcast(room, {
+                type: "text.delta",
+                sessionId: room.sessionId,
+                messageId: streamingId,
+                text: assistant.content === note ? note : `\n\n${note}`,
+              });
+            } else if (written) {
+              // Said after the reply was saved (an Auto Mode stop): added to the saved reply.
+              await write();
+            }
+          }
+        }
+        if (event.type === "turn.end" && !assistant.content.trim() && !(afterSplit && isEmpty())) {
+          assistant.content = noWordsNote([...toolCalls.values()]);
         }
 
         if (event.type === "turn.end") {
@@ -1123,6 +1214,12 @@ export class ChatGateway {
             assistant.content +=
               afterSplit && !assistant.content ? event.text.trimStart() : event.text;
             break;
+          case "text.retract":
+            assistant.content = assistant.content.slice(
+              0,
+              Math.max(0, assistant.content.length - event.chars),
+            );
+            break;
           case "thinking.delta":
             assistant.thinking = (assistant.thinking ?? "") + event.text;
             break;
@@ -1162,6 +1259,16 @@ export class ChatGateway {
       turnOk = false;
       turnReason ??= "internal";
       this.errors?.capture(error, { route: "agent turn", userId });
+      const note = errorNote("internal", (error as Error).message, turnProvider);
+      if (note && !saved) {
+        assistant.content = withNote(assistant.content, note);
+        this.broadcast(room, {
+          type: "text.delta",
+          sessionId: room.sessionId,
+          messageId: streamingId,
+          text: assistant.content === note ? note : `\n\n${note}`,
+        });
+      }
       this.broadcast(room, {
         type: "error",
         sessionId: room.sessionId,
@@ -1288,6 +1395,61 @@ export class ChatGateway {
       this.log.info(`marked ${stranded.length} turn(s) cut off by the restart as interrupted`);
     }
     return stranded.length;
+  }
+
+  /**
+   * Closes the app's chat and starts a clean one: the agent begins again from the app's files,
+   * README and app skills, not the old transcript. The old chat stays readable (Earlier chats).
+   * Every tab on the app moves to the new chat together.
+   */
+  private async startNewChat(socket: WebSocket, room: Room): Promise<void> {
+    // Claimed before the first await: two clicks (or two tabs) open one new chat, not two.
+    if (room.switching) return;
+    room.switching = true;
+    try {
+      await this.switchChat(socket, room);
+    } finally {
+      room.switching = false;
+    }
+  }
+
+  private async switchChat(socket: WebSocket, room: Room): Promise<void> {
+    // A reply that just ended is still being saved (its commit and snapshot) for a moment:
+    // wait for that instead of telling the person the agent is still working.
+    for (let waited = 0; (room.busy || room.turn) && waited < 20_000; waited += 100) {
+      const session = await this.store.sessions.findById(room.sessionId);
+      if (session?.status === "running") break;
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+    if (room.busy || room.turn) {
+      send(socket, {
+        type: "error",
+        sessionId: room.sessionId,
+        code: "conflict",
+        message: "The agent is still working. Stop it or let it finish, then start a new chat.",
+        fatal: false,
+      });
+      return;
+    }
+    const old = room.sessionId;
+    await this.store.sessions.setStatus(old, "closed");
+    const session = await this.projects.ensureSession(room.projectId);
+    room.sessionId = session.id;
+    room.queued = [];
+    room.steered = [];
+    room.live = { events: [], bytes: 0, full: false, messageIds: new Set() };
+    // The agent's copy of the old conversation is not needed any more.
+    void this.agent.destroySession(old);
+    const fresh = JSON.stringify({
+      type: "connected",
+      sessionId: session.id,
+      projectId: room.projectId,
+      history: [],
+      fresh: true,
+    });
+    for (const one of room.sockets) {
+      if (one.readyState === one.OPEN) one.send(fresh);
+    }
   }
 
   private roomFor(projectId: string, sessionId: string): Room {
@@ -1417,6 +1579,9 @@ export class ChatGateway {
   private broadcast(room: Room, event: AgentEvent): void {
     const payload = JSON.stringify(event);
     if (room.busy) {
+      // A take-back is always kept, even once the words are no longer: a reconnecting tab
+      // then shows too little until the turn ends (the page never cuts below nothing), never
+      // the words that were taken back.
       const isText = event.type === "text.delta" || event.type === "thinking.delta";
       if (room.live.bytes + payload.length > LIVE_REPLAY_MAX_BYTES) room.live.full = true;
       if (!room.live.full || !isText) {

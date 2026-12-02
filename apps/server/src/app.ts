@@ -1078,6 +1078,7 @@ export async function buildServer(config: ServerConfig): Promise<ZelyqServer> {
     github: gitHosts,
     namer: new AppNamer({ settings, agent, projects }),
     appToolRecords: store.settings,
+    chats: store,
   });
   registerGitHubRoutes(app, {
     github,

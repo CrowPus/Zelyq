@@ -301,7 +301,8 @@ test("a pass that ends in an error is still saved when the next pass starts", as
     }
     assert.deepEqual(
       assistants.map((m) => m.content),
-      PASSES.map((p) => p.text),
+      // The errored pass keeps its words and says why it ended (it used to end silently).
+      PASSES.map((p, i) => (i === 0 ? `${p.text}\n\n_busy_` : p.text)),
       "the pass that errored is kept",
     );
     assert.deepEqual(

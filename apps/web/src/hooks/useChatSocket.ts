@@ -48,6 +48,11 @@ export interface ChatState {
   /** Why the last error happened, when the page can do better than show it ("no_key"). */
   errorReason?: string | null;
   /**
+   * The reply an error ended, kept on screen under this id. Some errors are followed by the
+   * turn's end (a refusal, an over-long reply): its saved copy then takes this one's place.
+   */
+  endedByError?: string | null;
+  /**
    * Something worth knowing that is not a failure — a collaborator's commits
    * arriving while a turn ran, say. Separate from `error` so a successful turn
    * is not painted as a broken one, which is how people learn to ignore both.
@@ -282,7 +287,12 @@ export function useChatSocket(projectId: string, onFilesChanged?: (paths: string
     socketRef.current?.send(JSON.stringify({ type: "abort" }));
   }, []);
 
-  return useMemo(() => ({ ...state, send, abort }), [state, send, abort]);
+  /** Ends this chat and opens a new one for the app. The server refuses while a turn runs. */
+  const newChat = useCallback(() => {
+    socketRef.current?.send(JSON.stringify({ type: "new_chat" }));
+  }, []);
+
+  return useMemo(() => ({ ...state, send, abort, newChat }), [state, send, abort, newChat]);
 }
 
 export function reduce(
@@ -307,6 +317,8 @@ export function reduce(
         messages: message.history,
         // The server's history already holds what was added mid-turn.
         addedMidTurn: [],
+        // A new chat starts its counts at zero; a reconnect to the same chat keeps them.
+        ...(message.fresh ? { tokensIn: 0, tokensOut: 0, cacheReadTokens: 0, notice: null } : {}),
       };
 
     case "pong":
@@ -319,6 +331,7 @@ export function reduce(
         split: false,
         error: null,
         errorReason: null,
+        endedByError: null,
         body: onTurnStart(),
         streaming: {
           messageId: message.messageId,
@@ -357,6 +370,20 @@ export function reduce(
             ...state,
             body: onThinking(state.body, Date.now()),
             streaming: { ...state.streaming, text: state.streaming.text + message.text },
+          }
+        : state;
+
+    case "text.retract":
+      return state.streaming
+        ? {
+            ...state,
+            streaming: {
+              ...state.streaming,
+              text: state.streaming.text.slice(
+                0,
+                Math.max(0, state.streaming.text.length - message.chars),
+              ),
+            },
           }
         : state;
 
@@ -448,9 +475,12 @@ export function reduce(
         busy: false,
         streaming: null,
         browser: null,
+        endedByError: null,
         body: onRest(state.body, Date.now()),
         messages: [
-          ...state.messages,
+          ...(state.endedByError
+            ? state.messages.filter((one) => one.id !== state.endedByError)
+            : state.messages),
           // After a split, the last part may have nothing to show: no empty bubble.
           ...(finished.content ||
           finished.thinking ||
@@ -458,7 +488,7 @@ export function reduce(
           state.streaming?.text ||
           state.streaming?.thinking ||
           !state.split
-            ? [{ ...finished, toolCalls: state.streaming?.toolCalls ?? [] }]
+            ? [{ ...finished, toolCalls: state.streaming?.toolCalls ?? finished.toolCalls ?? [] }]
             : []),
           ...state.addedMidTurn,
         ],
@@ -488,7 +518,10 @@ export function reduce(
                   id: state.streaming.messageId,
                   sessionId: "",
                   role: "assistant",
-                  content: `${state.streaming.text}\n\n_Stopped._`,
+                  // The server says it in the reply ("Stopped by you…"); an older one did not.
+                  content: state.streaming.text.includes("_Stopped")
+                    ? state.streaming.text
+                    : `${state.streaming.text}\n\n_Stopped._`,
                   thinking: null,
                   toolCalls: state.streaming.toolCalls,
                   attachments: [],
@@ -557,21 +590,50 @@ export function reduce(
     case "notice":
       return { ...state, notice: message.message };
 
-    case "error":
+    case "error": {
+      // A retry in progress is not the end of the reply: it keeps streaming.
+      if (message.code === "retrying") return { ...state, notice: message.message };
+      // The reply so far stays on screen (it used to vanish until a reload), with the reason the
+      // server added to it.
+      const partial =
+        state.streaming &&
+        (state.streaming.text || state.streaming.thinking || state.streaming.toolCalls.length)
+          ? state.streaming
+          : null;
       return {
         ...state,
         busy: false,
         streaming: null,
+        endedByError: partial ? partial.messageId : state.endedByError,
         // Rest, but keep the strain: a turn that ended in an error should not
         // look the same as one that ended cleanly.
         body: { ...onRest(state.body, Date.now()), tension: Math.max(0.5, state.body.tension) },
         error: message.message,
         errorReason: message.reason ?? null,
-        // What was added mid-turn stays in the conversation, as it was said.
-        ...(state.addedMidTurn.length > 0
-          ? { messages: [...state.messages, ...state.addedMidTurn], addedMidTurn: [] }
-          : {}),
+        messages: [
+          ...state.messages,
+          ...(partial
+            ? [
+                {
+                  id: partial.messageId,
+                  sessionId: "",
+                  role: "assistant" as const,
+                  content: partial.text,
+                  thinking: partial.thinking || null,
+                  toolCalls: partial.toolCalls,
+                  attachments: [],
+                  tokensIn: 0,
+                  tokensOut: 0,
+                  createdAt: new Date().toISOString(),
+                },
+              ]
+            : []),
+          // What was added mid-turn stays in the conversation, as it was said.
+          ...state.addedMidTurn,
+        ],
+        addedMidTurn: [],
       };
+    }
 
     default:
       return state;

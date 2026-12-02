@@ -42,6 +42,9 @@ import {
   loadApprovedAppTools,
   makeToolTool,
 } from "./app-tools.js";
+import { BlindLayoutGuard, visualComplaint } from "./blind-layout.js";
+import { type DriftKind, driftNote, driftNudge, replyDrift } from "./drift.js";
+import { longChatNote, longChatThreshold } from "./long-chat.js";
 import { MediaGuard, mediaGuardMessage } from "./media-guard.js";
 import {
   PROGRAMME_FILE,
@@ -74,8 +77,10 @@ import {
   type ProviderFactory,
   type ProviderId,
   pinsToolPrefixCache,
+  type TurnResult,
 } from "./providers/index.js";
 import { isStarterProject } from "./starter.js";
+import { UNTESTED_CLAIM_NUDGE, untestedClaim } from "./tested-claim.js";
 import { gateToolsForDefaultMode } from "./tool-relevance.js";
 
 /** Every tool that can change the project, refused once Engineer Mode's
@@ -1542,6 +1547,8 @@ export class AgentSession {
   // Presence is capability, not instruction: the prompt and each pass tool's
   // own description already bind these to an explicit user ask.
   private readonly liveTools: ToolDefinition[];
+  /** The long-chat note was said in this chat already (see long-chat.ts). */
+  private longChatNoted = false;
   /** This app's own tools and `make_tool`, run from here and never from the shared list. */
   private readonly appToolsByName = new Map<string, ZelyqTool>();
   /** Recorded tools still to load (at the first turn, which has the app's files to hand). */
@@ -2471,6 +2478,10 @@ export class AgentSession {
           reply += e.text;
           lastText += e.text;
         }
+        if (e.type === "text.retract") {
+          reply = reply.slice(0, Math.max(0, reply.length - e.chars));
+          lastText = lastText.slice(0, Math.max(0, lastText.length - e.chars));
+        }
         if (e.type === "tool.start") afterTool = true;
         if (e.type === "usage") {
           tokIn = e.tokensIn;
@@ -2949,6 +2960,16 @@ export class AgentSession {
     // out mid-work" and only synthesize a fallback in the latter case, or
     // whenever the model's own text is empty regardless of why.
     let stoppedByBreak = false;
+    // One fresh try for a step whose reply went off course (see drift.ts); a second ends the turn.
+    let driftRetryDone = false;
+    // One send-back for a reply that claims testing no tool did (see tested-claim.ts).
+    let testedClaimDone = false;
+    // What the AI read on this turn's last step: the chat's real size right now.
+    let lastPromptTokens = 0;
+    // The last step's reported usage: the estimate for a step stopped before it reported its own.
+    let lastUsage: TurnResult["usage"] | null = null;
+    // The turn ended on a second off-course reply; its note already points to New chat.
+    let driftEndedTurn = false;
     // A refusal already carries its own `error` event with the model's
     // reason — the fallback synthesis below must not run on top of it, or a
     // refusal ends up with a "finished without providing a summary" body
@@ -3051,6 +3072,10 @@ export class AgentSession {
     // file's path; past the limit, refuse further work on THAT path this turn.
     const PATH_CHURN_LIMIT = 8;
     const pathChurnCounts = new Map<string, number>();
+    // A complaint about how the page looks: no third blind change to one layout file.
+    const blindLayout = new BlindLayoutGuard(
+      visualComplaint(userMessage) && this.liveTools.some((tool) => tool.name === "inspect_page"),
+    );
     // The last read_file result per path, to tell a repeat read that learned
     // nothing from one after the file changed.
     const lastReadHashes = new Map<string, string>();
@@ -3207,6 +3232,8 @@ export class AgentSession {
         // Only retried while this attempt has streamed nothing, so a
         // mid-stream failure or a real prose answer is never re-run.
         const textBeforeStep = assistantText.length;
+        // Set when this step's words went off course: the step is dropped, not recorded.
+        let drift: DriftKind | null = null;
         const result = await (async () => {
           for (let attempt = 0; ; attempt++) {
             // Thinking alone is not an answer. A reply that was only thinking
@@ -3241,6 +3268,15 @@ export class AgentSession {
                   textThisAttempt = true;
                   assistantText += text;
                   emit({ type: "text.delta", sessionId: this.id, messageId, text });
+                  // Checked on every piece, on this step's words only, BEFORE asking for the
+                  // next one: a provider records the reply in its history only once its stream
+                  // is finished, so a reply stopped here never reaches the AI's memory, even
+                  // when the off-course words are its very last ones.
+                  drift = replyDrift(assistantText.slice(textBeforeStep));
+                  if (drift) {
+                    await turn.return(undefined as never).catch(() => undefined);
+                    return null;
+                  }
                 } else {
                   thinkingText += event.text;
                   emit({ type: "thinking.delta", sessionId: this.id, messageId, text: event.text });
@@ -3271,10 +3307,49 @@ export class AgentSession {
         })();
         // The next step is a fresh one unless this one was cut off too (set further down).
         resumingCutOff = false;
+        if (result === null) {
+          // Off course: take the words back off the screen and out of the reply.
+          const kind = drift ?? "thinking_aloud";
+          const taken = assistantText.length - textBeforeStep;
+          // The provider never reported usage for a stream stopped midway, but it was paid
+          // for: count it as the last step's prompt again (the closest measure there is)
+          // plus the words it wrote, so plan limits and the gauge do not miss it.
+          if (lastUsage) {
+            const estimate = { ...lastUsage, outputTokens: Math.ceil(taken / 4) };
+            this.tokensIn += estimate.inputTokens;
+            this.tokensOut += estimate.outputTokens;
+            this.cacheReadTokens += estimate.cacheReadInputTokens ?? 0;
+            this.cacheCreationTokens += estimate.cacheCreationInputTokens ?? 0;
+            this.turnTokensIn += estimate.inputTokens;
+            this.turnTokensOut += estimate.outputTokens;
+            this.turnCacheReadTokens += estimate.cacheReadInputTokens ?? 0;
+            this.turnCacheCreationTokens += estimate.cacheCreationInputTokens ?? 0;
+            this.emitUsage(emit);
+          }
+          assistantText = assistantText.slice(0, textBeforeStep);
+          if (taken > 0)
+            emit({ type: "text.retract", sessionId: this.id, messageId, chars: taken });
+          if (!driftRetryDone) {
+            driftRetryDone = true;
+            this.conversation.addUserMessage(driftNudge(kind));
+            continue;
+          }
+          const note = paragraphAfter(assistantText, driftNote(kind));
+          assistantText += note;
+          emit({ type: "text.delta", sessionId: this.id, messageId, text: note });
+          stoppedByBreak = true;
+          driftEndedTurn = true;
+          break;
+        }
+        lastUsage = result.usage;
         this.tokensIn += result.usage.inputTokens;
         this.tokensOut += result.usage.outputTokens;
         this.cacheReadTokens += result.usage.cacheReadInputTokens ?? 0;
         this.cacheCreationTokens += result.usage.cacheCreationInputTokens ?? 0;
+        lastPromptTokens =
+          result.usage.inputTokens +
+          (result.usage.cacheReadInputTokens ?? 0) +
+          (result.usage.cacheCreationInputTokens ?? 0);
         this.turnTokensIn += result.usage.inputTokens;
         this.turnTokensOut += result.usage.outputTokens;
         this.turnCacheReadTokens += result.usage.cacheReadInputTokens ?? 0;
@@ -3406,6 +3481,7 @@ export class AgentSession {
                   // failed check had one of those refusals in effect.
                   finishPhase = true;
                   pathChurnCounts.clear();
+                  blindLayout.standDown();
                   // Check again before the turn ends, even if the model only
                   // answers in words: one sentence must not close a failing
                   // check.
@@ -3420,6 +3496,19 @@ export class AgentSession {
                 }
               }
             }
+          }
+
+          // "Tested and working" from a turn that never looked at the app: take the reply back
+          // and send the AI to check, or to say plainly what it did not check. Once a turn.
+          if (!testedClaimDone && untestedClaim(assistantText.slice(textBeforeStep), toolCalls)) {
+            testedClaimDone = true;
+            const taken = assistantText.length - textBeforeStep;
+            assistantText = assistantText.slice(0, textBeforeStep);
+            if (taken > 0)
+              emit({ type: "text.retract", sessionId: this.id, messageId, chars: taken });
+            finalReplyWasSummary = false;
+            this.conversation.addUserMessage(UNTESTED_CLAIM_NUDGE);
+            continue;
           }
 
           // A shape check, not a semantic one: this confirms the purpose
@@ -3780,6 +3869,7 @@ export class AgentSession {
             // the shell instead.
             const priorChurn = churnPath ? (pathChurnCounts.get(churnPath) ?? 0) : 0;
             const pathChurnCapped = churnPath !== null && priorChurn >= PATH_CHURN_LIMIT;
+            const blindRefusal = blindLayout.check(toolCall.name, churnPath);
             const preOutcome = identicalCallCapped
               ? {
                   output:
@@ -3790,145 +3880,147 @@ export class AgentSession {
                     "call is refused for the rest of the turn.",
                   isError: true,
                 }
-              : pathChurnCapped
-                ? {
-                    output:
-                      `Your work on "${churnPath}" has failed or repeated itself ${priorChurn} times this ` +
-                      "turn without converging. Stop working this file: either the change is larger " +
-                      "than one turn — say so plainly and stop, the user's next message continues it " +
-                      "— or you are going in circles. Do NOT read, search, or edit this file again " +
-                      "this turn. Write your summary of what stands now.",
-                    isError: true,
-                  }
-                : haltBlocked
+              : blindRefusal
+                ? { output: blindRefusal, isError: true }
+                : pathChurnCapped
                   ? {
                       output:
-                        "The user asked you to stop, so no builder is being dispatched. Talk to them: say " +
-                        "where the plan stands and what is still unfinished. If they are insisting you build " +
-                        "it anyway, tell them plainly that what they want now is the Engineer, not the " +
-                        "Architect — you design and do not write application code — and walk them through the " +
-                        "switch (turn Architect Mode off with the compass button, turn Engineer Mode on with " +
-                        "the hard-hat button, describe what they want built). Do not keep interviewing or " +
-                        "designing after that; the decision is theirs to act on.",
+                        `Your work on "${churnPath}" has failed or repeated itself ${priorChurn} times this ` +
+                        "turn without converging. Stop working this file: either the change is larger " +
+                        "than one turn — say so plainly and stop, the user's next message continues it " +
+                        "— or you are going in circles. Do NOT read, search, or edit this file again " +
+                        "this turn. Write your summary of what stands now.",
                       isError: true,
                     }
-                  : toolCall.name === "dispatch_task"
-                    ? await this.dispatchBuildTask(
-                        toolCall.input as Record<string, unknown>,
-                        signal,
-                        toolContext.onFileChanged,
-                        emit,
-                        messageId,
-                      )
-                    : toolCall.name === "design_pass" ||
-                        toolCall.name === "ops_pass" ||
-                        toolCall.name === "qa_pass" ||
-                        toolCall.name === "cinematic_pass"
+                  : haltBlocked
+                    ? {
+                        output:
+                          "The user asked you to stop, so no builder is being dispatched. Talk to them: say " +
+                          "where the plan stands and what is still unfinished. If they are insisting you build " +
+                          "it anyway, tell them plainly that what they want now is the Engineer, not the " +
+                          "Architect — you design and do not write application code — and walk them through the " +
+                          "switch (turn Architect Mode off with the compass button, turn Engineer Mode on with " +
+                          "the hard-hat button, describe what they want built). Do not keep interviewing or " +
+                          "designing after that; the decision is theirs to act on.",
+                        isError: true,
+                      }
+                    : toolCall.name === "dispatch_task"
                       ? await this.dispatchBuildTask(
-                          (() => {
-                            const kind: SpecialistKind =
-                              toolCall.name === "design_pass"
-                                ? "designer"
-                                : toolCall.name === "ops_pass"
-                                  ? "devops"
-                                  : toolCall.name === "cinematic_pass"
-                                    ? "cinematic"
-                                    : "security";
-                            const inp = toolCall.input as { scope?: unknown; notes?: unknown };
-                            return {
-                              task:
-                                typeof inp.scope === "string" && inp.scope.trim()
-                                  ? inp.scope
-                                  : kind === "cinematic"
-                                    ? "the hero of the current screen"
-                                    : "the whole project",
-                              acceptanceCriteria: SPECIALISTS[kind].dod,
-                              ...(typeof inp.notes === "string" ? { notes: inp.notes } : {}),
-                              [kind === "designer"
-                                ? "design"
-                                : kind === "devops"
-                                  ? "ops"
-                                  : kind === "cinematic"
-                                    ? "cinematic"
-                                    : "qa"]: true,
-                            };
-                          })(),
+                          toolCall.input as Record<string, unknown>,
                           signal,
                           toolContext.onFileChanged,
                           emit,
                           messageId,
                         )
-                      : architectBlock
-                        ? {
-                            output:
-                              architectBlock === "exec"
-                                ? `Architect Mode does not run commands or start previews — "${toolCall.name}" is ` +
-                                  "disabled for this session. You are planning, not building. Write the design into " +
-                                  `${ARCHITECT_WRITE_ROOT} and hand build-plan.md to the builder.`
-                                : architectBlock === "artifact"
-                                  ? `Architect Mode writes only the design package under ${ARCHITECT_WRITE_ROOT} — refusing ` +
-                                    `"${String((toolCall.input as { path?: unknown }).path ?? "")}". Allowed: README.md, ` +
-                                    "requirements.md, data-model.md, api.md, DESIGN.md, infrastructure.md, backend.md, " +
-                                    "build-plan.md, build-context.md, risks.md, OPERATIONS.md, QA.md, " +
-                                    "decisions/NNNN-<slug>.md, and report.html. Nothing else — no config, no code, no scripts."
-                                  : `Architect Mode may only write under ${ARCHITECT_WRITE_ROOT} — refusing "${toolCall.name}" ` +
-                                    `on "${String((toolCall.input as { path?: unknown }).path ?? "")}". Put the design in ` +
-                                    `${ARCHITECT_WRITE_ROOT}; the builder writes application code, not you.`,
-                            isError: true,
-                          }
-                        : scopeBlock
+                      : toolCall.name === "design_pass" ||
+                          toolCall.name === "ops_pass" ||
+                          toolCall.name === "qa_pass" ||
+                          toolCall.name === "cinematic_pass"
+                        ? await this.dispatchBuildTask(
+                            (() => {
+                              const kind: SpecialistKind =
+                                toolCall.name === "design_pass"
+                                  ? "designer"
+                                  : toolCall.name === "ops_pass"
+                                    ? "devops"
+                                    : toolCall.name === "cinematic_pass"
+                                      ? "cinematic"
+                                      : "security";
+                              const inp = toolCall.input as { scope?: unknown; notes?: unknown };
+                              return {
+                                task:
+                                  typeof inp.scope === "string" && inp.scope.trim()
+                                    ? inp.scope
+                                    : kind === "cinematic"
+                                      ? "the hero of the current screen"
+                                      : "the whole project",
+                                acceptanceCriteria: SPECIALISTS[kind].dod,
+                                ...(typeof inp.notes === "string" ? { notes: inp.notes } : {}),
+                                [kind === "designer"
+                                  ? "design"
+                                  : kind === "devops"
+                                    ? "ops"
+                                    : kind === "cinematic"
+                                      ? "cinematic"
+                                      : "qa"]: true,
+                              };
+                            })(),
+                            signal,
+                            toolContext.onFileChanged,
+                            emit,
+                            messageId,
+                          )
+                        : architectBlock
                           ? {
                               output:
-                                scopeBlock === "path"
-                                  ? `This specialist has a fixed write scope — refusing "${toolCall.name}" on ` +
-                                    `"${String((toolCall.input as { path?: unknown }).path ?? "")}". It writes only its ` +
-                                    "own spec file and the files it is allowed to implement (see your instructions) — " +
-                                    "not application code, the data model, the server, or other architecture/* files. " +
-                                    "A change outside that scope goes in your review as a report, not the diff."
-                                  : scopeBlock === "pkgjson"
-                                    ? "Refusing this package.json write — a specialist may change the `scripts` block " +
-                                      "only, nothing else (no dependencies, no config). Name what you need in your review " +
-                                      "for the Engineer to add."
-                                    : scopeBlock === "cmd"
-                                      ? `Refusing "${toolCall.name}" — this specialist's shell is scoped to asset work ` +
-                                        "(ffmpeg / ffprobe / gltf-transform) and normal dev commands. No git, no network " +
-                                        "fetches, no deploy. Do the asset processing with the tools you have, or note in " +
-                                        "your review what you could not do."
-                                      : "Refusing this install — this specialist does not add dependencies. Name the " +
-                                        "package you need in your review for the Engineer to add, and work with what is " +
-                                        "already in package.json.",
+                                architectBlock === "exec"
+                                  ? `Architect Mode does not run commands or start previews — "${toolCall.name}" is ` +
+                                    "disabled for this session. You are planning, not building. Write the design into " +
+                                    `${ARCHITECT_WRITE_ROOT} and hand build-plan.md to the builder.`
+                                  : architectBlock === "artifact"
+                                    ? `Architect Mode writes only the design package under ${ARCHITECT_WRITE_ROOT} — refusing ` +
+                                      `"${String((toolCall.input as { path?: unknown }).path ?? "")}". Allowed: README.md, ` +
+                                      "requirements.md, data-model.md, api.md, DESIGN.md, infrastructure.md, backend.md, " +
+                                      "build-plan.md, build-context.md, risks.md, OPERATIONS.md, QA.md, " +
+                                      "decisions/NNNN-<slug>.md, and report.html. Nothing else — no config, no code, no scripts."
+                                    : `Architect Mode may only write under ${ARCHITECT_WRITE_ROOT} — refusing "${toolCall.name}" ` +
+                                      `on "${String((toolCall.input as { path?: unknown }).path ?? "")}". Put the design in ` +
+                                      `${ARCHITECT_WRITE_ROOT}; the builder writes application code, not you.`,
                               isError: true,
                             }
-                          : capped
+                          : scopeBlock
                             ? {
-                                output: newFileCapped
-                                  ? `Engineer Mode's ${NEW_FILE_CHECKPOINT}-file checkpoint was just reached — refusing to ` +
-                                    `create another new file ("${path}"). Nothing that changes the project will run for the ` +
-                                    "rest of this turn, not just new files. Stop here: your final message should summarize " +
-                                    "what exists so far, and if you're not certain this is actually what was asked, ask the " +
-                                    "question that would tell you. If this is genuinely larger, ongoing work, say so plainly " +
-                                    "— the user's next message continues it, with a fresh checkpoint of its own."
-                                  : finishPhase
-                                    ? `Engineer Mode's ${NEW_FILE_CHECKPOINT}-file checkpoint holds for NEW files and deletes — ` +
-                                      `refusing "${toolCall.name}"${path ? ` on "${path}"` : ""}. You're past the checkpoint and ` +
-                                      "into the finish phase: edit_file and run_command on files that already exist still work, " +
-                                      "so use them to typecheck, build, preview, and tune what you built. A new file here means " +
-                                      "this is bigger than one turn — stop, summarize what exists, and let the next message " +
-                                      "continue it with a fresh checkpoint."
-                                    : `Engineer Mode's ${NEW_FILE_CHECKPOINT}-file checkpoint was already reached this turn — ` +
-                                      `refusing to run "${toolCall.name}". Nothing else will run this turn. Write your summary ` +
-                                      "now instead.",
+                                output:
+                                  scopeBlock === "path"
+                                    ? `This specialist has a fixed write scope — refusing "${toolCall.name}" on ` +
+                                      `"${String((toolCall.input as { path?: unknown }).path ?? "")}". It writes only its ` +
+                                      "own spec file and the files it is allowed to implement (see your instructions) — " +
+                                      "not application code, the data model, the server, or other architecture/* files. " +
+                                      "A change outside that scope goes in your review as a report, not the diff."
+                                    : scopeBlock === "pkgjson"
+                                      ? "Refusing this package.json write — a specialist may change the `scripts` block " +
+                                        "only, nothing else (no dependencies, no config). Name what you need in your review " +
+                                        "for the Engineer to add."
+                                      : scopeBlock === "cmd"
+                                        ? `Refusing "${toolCall.name}" — this specialist's shell is scoped to asset work ` +
+                                          "(ffmpeg / ffprobe / gltf-transform) and normal dev commands. No git, no network " +
+                                          "fetches, no deploy. Do the asset processing with the tools you have, or note in " +
+                                          "your review what you could not do."
+                                        : "Refusing this install — this specialist does not add dependencies. Name the " +
+                                          "package you need in your review for the Engineer to add, and work with what is " +
+                                          "already in package.json.",
                                 isError: true,
                               }
-                            : await executeTool(
-                                { ...toolContext, callId: toolCall.id },
-                                toolCall.name,
-                                toolCall.input,
-                                // This app's own tools run from the session, never the shared list.
-                                ...(this.appToolsByName.has(toolCall.name)
-                                  ? [[...this.appToolsByName.values()]]
-                                  : []),
-                              );
+                            : capped
+                              ? {
+                                  output: newFileCapped
+                                    ? `Engineer Mode's ${NEW_FILE_CHECKPOINT}-file checkpoint was just reached — refusing to ` +
+                                      `create another new file ("${path}"). Nothing that changes the project will run for the ` +
+                                      "rest of this turn, not just new files. Stop here: your final message should summarize " +
+                                      "what exists so far, and if you're not certain this is actually what was asked, ask the " +
+                                      "question that would tell you. If this is genuinely larger, ongoing work, say so plainly " +
+                                      "— the user's next message continues it, with a fresh checkpoint of its own."
+                                    : finishPhase
+                                      ? `Engineer Mode's ${NEW_FILE_CHECKPOINT}-file checkpoint holds for NEW files and deletes — ` +
+                                        `refusing "${toolCall.name}"${path ? ` on "${path}"` : ""}. You're past the checkpoint and ` +
+                                        "into the finish phase: edit_file and run_command on files that already exist still work, " +
+                                        "so use them to typecheck, build, preview, and tune what you built. A new file here means " +
+                                        "this is bigger than one turn — stop, summarize what exists, and let the next message " +
+                                        "continue it with a fresh checkpoint."
+                                      : `Engineer Mode's ${NEW_FILE_CHECKPOINT}-file checkpoint was already reached this turn — ` +
+                                        `refusing to run "${toolCall.name}". Nothing else will run this turn. Write your summary ` +
+                                        "now instead.",
+                                  isError: true,
+                                }
+                              : await executeTool(
+                                  { ...toolContext, callId: toolCall.id },
+                                  toolCall.name,
+                                  toolCall.input,
+                                  // This app's own tools run from the session, never the shared list.
+                                  ...(this.appToolsByName.has(toolCall.name)
+                                    ? [[...this.appToolsByName.values()]]
+                                    : []),
+                                );
             // Validate the whole report.html after the write. This is a
             // fail-fast advisory (the render-time sanitiser in PlanPanel is
             // the authoritative control); on a trip it rolls the file back
@@ -3952,10 +4044,11 @@ export class AgentSession {
               ) {
                 lastReadHashes.delete(churnPath);
               }
-              if (outcome.isError || repeatRead) {
+              if ((outcome.isError || repeatRead) && !blindRefusal) {
                 pathChurnCounts.set(churnPath, (pathChurnCounts.get(churnPath) ?? 0) + 1);
               }
             }
+            blindLayout.record(toolCall.name, churnPath, !outcome.isError);
             const finished: ToolCall = {
               ...call,
               result: headAndTail(outcome.output, 4000),
@@ -4313,6 +4406,23 @@ export class AgentSession {
         // does not.
       }
 
+      // A chat long enough to hurt: said once, at the end of a reply that otherwise ended well.
+      const longChat = longChatThreshold();
+      if (
+        longChat > 0 &&
+        lastPromptTokens >= longChat &&
+        !this.longChatNoted &&
+        !driftEndedTurn &&
+        !refused &&
+        !signal.aborted &&
+        assistantText.trim()
+      ) {
+        this.longChatNoted = true;
+        const note = paragraphAfter(assistantText, longChatNote(lastPromptTokens));
+        assistantText += note;
+        emit({ type: "text.delta", sessionId: this.id, messageId, text: note });
+      }
+
       // Said on screen, not left to the model's summary: a turn whose own
       // check still fails is not finished, whatever the reply says.
       if (verifyFailures > 0 && endedBroken && !refused && !signal.aborted) {
@@ -4372,9 +4482,9 @@ export class AgentSession {
           sessionId: this.id,
           code: "context_exhausted",
           message:
-            `This conversation has grown too large for ${this.options.model}. Start a new ` +
-            "session on this project — the code and any plan are on disk, and the new session " +
-            "reads them.",
+            `This chat has grown too large for ${this.options.model}. Start a new chat with ` +
+            "New chat at the top of the chat: the app's files, README and skills carry over, and " +
+            "the new chat reads them.",
           fatal: false,
         });
       } else {

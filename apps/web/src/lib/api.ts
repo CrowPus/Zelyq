@@ -42,6 +42,7 @@ import type {
   InstallGithubSkillsInput,
   InstanceStatus,
   LocalRunnerStatus,
+  Message,
   OAuthAppCreate,
   OAuthAppDeliverySummary,
   OAuthAppSecrets,
@@ -1678,6 +1679,20 @@ export const api = {
 
   previewLogs: (id: string) => request<{ logs: string }>(`/projects/${id}/preview/logs`),
 
+  /** This app's chats, newest first: one is open, the rest are earlier chats to read back. */
+  listChats: (id: string) =>
+    request<{
+      chats: Array<{
+        id: string;
+        open: boolean;
+        createdAt: string;
+        updatedAt: string;
+        messages: number;
+        title: string;
+      }>;
+    }>(`/projects/${id}/chats`),
+  getChat: (id: string, chatId: string) =>
+    request<{ messages: Message[] }>(`/projects/${id}/chats/${chatId}`),
   listSnapshots: (id: string) => request<{ snapshots: Snapshot[] }>(`/projects/${id}/snapshots`),
 
   /** One file as it stood at a snapshot. 404 means the turn created it. */
