@@ -812,20 +812,15 @@ export async function buildServer(config: ServerConfig): Promise<ZelyqServer> {
           const credentials = await chosenModelCredentials(settings, teamId, choice);
           if (!credentials) {
             return {
-              missing: `This team has no key for ${choice.provider} any more, so it cannot check skills. Add one in Team settings → AI keys, or choose another AI for checking skills.`,
+              missing: `This team has no key of its own for ${choice.provider} any more, so it cannot check skills. Add it in Team settings → AI keys, or choose another AI for checking skills.`,
             };
           }
           return { credentials, by: `${choice.provider} · ${choice.model}` };
         }),
     }),
     checkerStore: store.settings,
-    keyFor: async (teamId, provider) =>
-      (await settings.teamKey(teamId, provider))
-        ? "team"
-        : (await settings.apiKeyFor(provider, teamId))
-          ? "server"
-          : "none",
-    providers: async () => (await agent.listProviders()).providers.map((entry) => entry.id),
+    // Whose key each provider has: the same answer Team settings → AI keys shows.
+    keySources: (teamId) => teamKeys.sources(teamId),
     // Its size counts against the team's plan storage.
     storage: {
       check: (teamId, addingMb) => usage.check(teamId, "storageMb", Math.ceil(addingMb)),

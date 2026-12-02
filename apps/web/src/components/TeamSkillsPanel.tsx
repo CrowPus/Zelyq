@@ -577,9 +577,11 @@ function SkillCheckerBox({
   const [model, setModel] = useState("");
   const [editing, setEditing] = useState(false);
 
+  // Installs need a chosen AI whose team key is still there.
+  const ready = Boolean(current) && state.data?.keys[current?.provider ?? ""] === "team";
   useEffect(() => {
-    onChanged(Boolean(current));
-  }, [current, onChanged]);
+    onChanged(ready);
+  }, [ready, onChanged]);
 
   const save = useMutation({
     mutationFn: () => api.teamSkills.setChecker(teamId, { provider, model }),
@@ -589,16 +591,11 @@ function SkillCheckerBox({
     },
   });
 
-  const keyWords = (key: string | undefined) =>
-    key === "team"
-      ? t("the team’s own key")
-      : key === "server"
-        ? t("the server’s key, which this team may use")
-        : t("no key");
   const labelOf = (id: string) =>
     providers.data?.providers.find((entry) => entry.id === id)?.label ?? id;
+  // Only the team's own keys (Team settings → AI keys), never the server's.
   const usable = (providers.data?.providers ?? []).filter(
-    (entry) => (state.data?.keys[entry.id] ?? "none") !== "none",
+    (entry) => state.data?.keys[entry.id] === "team",
   );
   const chosenProvider = providers.data?.providers.find((entry) => entry.id === provider);
   const models = chosenProvider?.models?.length
@@ -627,7 +624,7 @@ function SkillCheckerBox({
       </p>
       <p className="mt-0.5 text-xs text-fg-secondary">
         {t(
-          "Every skill is read by this AI before it is installed. Only this AI is used for that, with the key shown. Nothing is installed until one is chosen.",
+          "Every skill is read by this AI before it is installed, with the team’s own key for it (Team settings → AI keys). Only this AI is used for that, never a server key. Nothing is installed until one is chosen.",
         )}
       </p>
       {state.isLoading && (
@@ -639,11 +636,15 @@ function SkillCheckerBox({
         <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
           {current ? (
             <p className="text-xs text-fg">
-              {t("{provider} · {model}, using {key}", {
-                provider: labelOf(current.provider),
-                model: current.model,
-                key: keyWords(state.data?.keys[current.provider]),
-              })}
+              {state.data?.keys[current.provider] === "team"
+                ? t("{provider} · {model}, with the team’s own key", {
+                    provider: labelOf(current.provider),
+                    model: current.model,
+                  })
+                : t(
+                    "{provider} · {model}: the team has no key of its own for it any more, so no skill can be installed. Add it in AI keys, or choose another.",
+                    { provider: labelOf(current.provider), model: current.model },
+                  )}
             </p>
           ) : (
             <p className="flex items-start gap-1 text-xs text-warning">
@@ -662,7 +663,9 @@ function SkillCheckerBox({
         <div className="mt-3 space-y-2">
           {usable.length === 0 ? (
             <p className="text-xs text-warning">
-              {t("This team has no AI key yet. Add one in Team settings → AI keys first.")}
+              {t(
+                "This team has no AI key of its own yet. Add one in Team settings → AI keys first.",
+              )}
             </p>
           ) : (
             <div className="flex flex-col gap-2 sm:flex-row">
@@ -680,7 +683,7 @@ function SkillCheckerBox({
                 options={usable.map((entry) => ({
                   value: entry.id,
                   label: entry.label,
-                  description: keyWords(state.data?.keys[entry.id]),
+                  description: t("Team’s own key"),
                 }))}
               />
               <Select

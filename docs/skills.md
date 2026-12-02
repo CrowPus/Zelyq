@@ -106,10 +106,11 @@ folder can also be uploaded from your computer.
   the install uses that connection.
 - **Checked first, by the AI the team chose:** at the top of Skills, a team
   admin picks the **AI that checks skills** (provider and model). Only
-  providers the team has a key for are offered, each saying whose key it uses
-  (the team's own, or the server's that the team may use). There is no
-  default and no fallback: until one is chosen nothing is installed, and the
-  check never runs on any other AI or key.
+  providers with the team's own key (Team settings → AI keys, "Team's own
+  key") are offered, and the check uses that key: never a server key. There
+  is no default and no fallback: until one is chosen nothing is installed,
+  and the check never runs on any other AI or key. If the team removes that
+  key later, installs stop until it is added back or another is chosen.
 - **What the check reads:** before a skill is installed (from GitHub, an
   upload, or an update), every line of every file is scanned for risky
   patterns, and the chosen AI reads SKILL.md, the file list, the start of each

@@ -126,15 +126,17 @@ export async function modelCredentials(
     provider,
     model,
     apiKey: await settings.apiKeyFor(provider, teamId),
-    authMode: await settings.authModeFor(provider),
+    // A key the team pasted is an API key, whatever sign-in the server itself uses.
+    authMode: "api_key",
     ...(baseUrl ? { baseUrl } : {}),
     ...(workspace ? { anthropicWorkspaceId: workspace } : {}),
   };
 }
 
 /**
- * The credentials for exactly the provider and model given: no falling back to another provider
- * or to the server's main choice. Null when this team has no key for that provider.
+ * The credentials for exactly the provider and model given, with the team's own key for it (the
+ * one on Team settings → AI keys): never the server's key, never another provider. Null when the
+ * team has no key of its own for that provider.
  */
 export async function chosenModelCredentials(
   settings: SettingsService,
@@ -142,7 +144,7 @@ export async function chosenModelCredentials(
   choice: { provider: string; model: string },
 ) {
   const provider = choice.provider as Awaited<ReturnType<SettingsService["value"]>>;
-  const apiKey = await settings.apiKeyFor(provider, teamId);
+  const apiKey = (await settings.teamKey(teamId, provider)).trim();
   if (!apiKey) return null;
   const baseUrl =
     provider === "openai"

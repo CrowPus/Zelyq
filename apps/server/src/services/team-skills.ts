@@ -136,10 +136,8 @@ export interface TeamSkillsDeps {
     set(key: string, value: string): Promise<void>;
     remove(key: string): Promise<void>;
   };
-  /** Whose key a provider would use for this team: its own, the server's, or none. */
-  keyFor?: (teamId: string, provider: string) => Promise<SkillCheckerKey>;
-  /** The providers this server knows. */
-  providers?: () => Promise<string[]>;
+  /** Whose key each provider has for this team, as Team settings → AI keys shows it. */
+  keySources?: (teamId: string) => Promise<Record<string, SkillCheckerKey>>;
   /** The team's plan storage: refuses what does not fit; told when the skills changed. */
   storage?: {
     check(teamId: string, addingMb: number): Promise<void>;
@@ -192,22 +190,21 @@ export class TeamSkillService {
     }
   }
 
-  /** The choice, and whose key each provider would use, for the Skills page. */
+  /** The choice, and whose key each provider has, for the Skills page. */
   async checkerState(teamId: string): Promise<SkillCheckerState> {
-    const keys: Record<string, SkillCheckerKey> = {};
-    for (const provider of (await this.deps.providers?.()) ?? []) {
-      keys[provider] = (await this.deps.keyFor?.(teamId, provider)) ?? "none";
-    }
-    return { checker: await this.checker(teamId), keys };
+    return {
+      checker: await this.checker(teamId),
+      keys: (await this.deps.keySources?.(teamId)) ?? {},
+    };
   }
 
-  /** Sets the AI for checking skills: only a provider this team has a key for. */
+  /** Sets the AI for checking skills: only a provider the team has its own key for. */
   async setChecker(teamId: string, choice: SkillChecker): Promise<SkillCheckerState> {
     this.skillsDir(teamId);
-    const key = (await this.deps.keyFor?.(teamId, choice.provider)) ?? "none";
-    if (key === "none") {
+    const keys = (await this.deps.keySources?.(teamId)) ?? {};
+    if (keys[choice.provider] !== "team") {
       throw ZelyqError.badRequest(
-        `This team has no key for ${choice.provider}. Add one in Team settings → AI keys, or choose another.`,
+        `This team has no key of its own for ${choice.provider}. Skills are checked only with the team's own keys: add it in Team settings → AI keys, or choose another.`,
       );
     }
     await this.deps.checkerStore?.set(checkerKey(teamId), JSON.stringify(choice));

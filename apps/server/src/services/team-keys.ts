@@ -57,6 +57,15 @@ export class TeamKeys {
     return await peekVault(() => this.statusOf(teamId));
   }
 
+  /**
+   * Whose key each provider has for this team, exactly as the AI keys page shows it: the team's
+   * own, the server's (the team may use it), or none. For checks made on the team's behalf.
+   */
+  async sources(teamId: string): Promise<Record<string, "team" | "server" | "none">> {
+    const { keys } = await peekVault(() => this.statusOf(teamId));
+    return Object.fromEntries(keys.map((key) => [key.provider, key.source]));
+  }
+
   /** The team's AI keys that come from its Vault — for that Vault's "where used". */
   async vaultUsages(teamId: string): Promise<{ key: string; label: string; vaultName: string }[]> {
     const uses: { key: string; label: string; vaultName: string }[] = [];

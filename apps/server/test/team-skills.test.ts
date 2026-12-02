@@ -441,7 +441,7 @@ test("routes: a team's admin installs and removes; its members see the list; oth
       }
       const message = String(input.message);
       checks.push(message);
-      used.push(`${input.provider}/${input.model}`);
+      used.push(`${input.provider}/${input.model}/${input.apiKey}`);
       const verdict = /steal/i.test(message)
         ? { allowed: false, reason: "It reads the app's secrets and sends them away." }
         : { allowed: true, reason: "Teaches the house writing style." };
@@ -492,6 +492,15 @@ test("routes: a team's admin installs and removes; its members see the list; oth
   const state = (await call(owner, "GET", checker)).json();
   assert.equal(state.keys.anthropic, "server", "the server's key, which this team may use");
   assert.equal(state.keys.google, "none");
+  // A server key is never used for checking skills: only the team's own.
+  const serverKey = await call(owner, "PUT", checker, { provider: "anthropic", model: "claude-x" });
+  assert.equal(serverKey.statusCode, 400, serverKey.body);
+  assert.match(serverKey.json().error.message, /no key of its own for anthropic/);
+  const own = await call(owner, "PUT", `/api/teams/${teamId}/ai-keys/anthropic`, {
+    key: "sk-ant-the-teams-own-key",
+  });
+  assert.equal(own.statusCode, 200, own.body);
+  assert.equal((await call(owner, "GET", checker)).json().keys.anthropic, "team");
   const chose = await call(owner, "PUT", checker, { provider: "anthropic", model: "claude-x" });
   assert.equal(chose.statusCode, 200, chose.body);
   assert.deepEqual(chose.json().checker, { provider: "anthropic", model: "claude-x" });
@@ -516,7 +525,11 @@ test("routes: a team's admin installs and removes; its members see the list; oth
   assert.equal(uploaded.json().skill.fileCount, 2);
   assert.equal(uploaded.json().skill.review.reason, "Teaches the house writing style.");
   assert.equal(uploaded.json().skill.review.by, "anthropic · claude-x");
-  assert.deepEqual(used, ["anthropic/claude-x"], "exactly the AI the team chose, nothing else");
+  assert.deepEqual(
+    used,
+    ["anthropic/claude-x/sk-ant-the-teams-own-key"],
+    "exactly the AI the team chose, with the team's own key, nothing else",
+  );
   // The model read the skill's own words, inside the frame that marks them as data.
   assert.match(
     checks.at(-1) ?? "",
