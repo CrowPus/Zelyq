@@ -89,11 +89,15 @@ export function registerProjectRoutes(
     async (request) => {
       const user = access.requireUser(request);
       const { project } = await access.requireProject(user, request.params.id, "editor");
-      const name = request.params.name;
-      if (!/^[a-z][a-z0-9_]{1,30}$/.test(name)) {
-        throw ZelyqError.badRequest("That is not the name of a tool.");
+      // Only a tool Zelyq recorded for this app, by the name it recorded: what the address says
+      // only picks which one.
+      const recorded = await recordedTools(project.id);
+      const tool = recorded.find((entry) => entry.name === request.params.name);
+      if (!tool || !/^[a-z][a-z0-9_]{1,30}$/.test(tool.name)) {
+        throw ZelyqError.notFound("App tool", request.params.name);
       }
-      const kept = (await recordedTools(project.id)).filter((tool) => tool.name !== name);
+      const name = tool.name;
+      const kept = recorded.filter((entry) => entry !== tool);
       await deps.appToolRecords?.set(appToolsKey(project.id), JSON.stringify(kept));
       // The runtime's own delete: it refuses a path that leads out of the app.
       await deps.runtime.deleteFile(project.id, `.zelyq/tools/${name}`).catch(() => undefined);

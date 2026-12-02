@@ -488,6 +488,13 @@ test("app tools: off unless switched on; a tool made is recorded, listed and rem
     headers: { cookie },
   });
   assert.deepEqual(after.json().tools, []);
+  // Only a recorded tool can be removed: the address does not get to name any folder.
+  const ghost = await server.app.inject({
+    method: "DELETE",
+    url: `/api/projects/${projectId}/app-tools/ghost`,
+    headers: { cookie },
+  });
+  assert.equal(ghost.statusCode, 404);
   agentState.firstFlags = {};
 });
 
