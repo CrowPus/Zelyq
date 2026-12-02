@@ -117,6 +117,9 @@ export interface ServerConfig {
    * for a directory both processes need to agree on.
    */
   uploadedSkillsDir: string;
+  /** Skills each team installed (from GitHub or a folder), one folder per team. The agent is
+   * handed the team's folder with every chat, so both processes must share this disk. */
+  teamSkillsDir?: string;
   /** Pipeline artifacts, and the folders of runs on the host local runner. */
   pipelinesDir?: string;
   /** The address people open Zelyq at, for links sent outside it. */
@@ -322,6 +325,17 @@ export function loadServerConfig(): ServerConfig {
     uploadedSkillsDir: resolveFromRepoRoot(
       process.env.ZELYQ_SKILLS_UPLOAD_DIR ??
         path.join(dataDirFrom(process.env.DATABASE_URL), "skills"),
+    ),
+    // The agent must read it too. Beside a file database (data/, or /data in Docker); with
+    // Postgres there is no such folder, so beside the workspace both processes share.
+    teamSkillsDir: resolveFromRepoRoot(
+      process.env.ZELYQ_TEAM_SKILLS_DIR ??
+        (process.env.ZELYQ_WORKSPACE_DIR && /^postgres/i.test(process.env.DATABASE_URL ?? "")
+          ? path.join(
+              path.dirname(resolveFromRepoRoot(process.env.ZELYQ_WORKSPACE_DIR)),
+              "team-skills",
+            )
+          : path.join(dataDirFrom(process.env.DATABASE_URL), "team-skills")),
     ),
     pipelinesDir: resolveFromRepoRoot(
       process.env.ZELYQ_PIPELINES_DIR ??

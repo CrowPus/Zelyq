@@ -84,6 +84,46 @@ running. A skill here with the same `name` as one of the ones that ship
 in the box (`skills/` at the repository root) replaces it outright —
 that's the expected way to swap in your own house version of a built-in.
 
+## Installing one for a team, from GitHub
+
+A team's admins can install skills for their own team from **Team settings →
+Skills**, the same way Claude Code installs them: paste a GitHub repository
+(`owner/repo`, its github.com address, or the address of one skill's folder,
+`…/tree/<branch>/<folder>`) and Zelyq lists every folder in it that holds a
+`SKILL.md` — so a Claude Code plugin marketplace repository such as
+`anthropics/skills` works as it is. Pick the ones you want and install. A
+folder can also be uploaded from your computer.
+
+- **Whose:** a team skill reaches that team's chats only, never another
+  team's. Everyone in the team sees the list; its admins install, update and
+  remove.
+- **When:** from the next message. No restart: the agent reads the team's
+  folder each time a chat starts, and an open chat starts afresh (with its
+  history) when the team's skills change.
+- **Which version:** the commit you were shown is the one installed. **Update**
+  fetches the newest commit of the branch it came from.
+- **Private repositories:** connect the team's GitHub in Integrations first;
+  the install uses that connection.
+- **Limits:** 30 skills a team; 200 files and 8MB a skill; a description of
+  at most 2000 characters (it is in every chat's instructions). Files the agent
+  cannot read as text (fonts, pictures) are left out of a GitHub install. A
+  repository is read as it downloads and refused past 50MB downloaded or 96MB
+  unpacked; a team reads one at a time.
+- **Hidden folders:** a repository's `.claude/skills/` (where Claude Code keeps
+  a project's skills) is read; other hidden folders and `node_modules` are not.
+- **Names:** a team skill with the same name as one of Zelyq's own replaces it
+  for that team.
+- **Where:** `team-skills/<team>/skills/<name>/` beside the database
+  (`data/`, or `/data` in Docker); with Postgres, beside the apps' workspace
+  (`ZELYQ_WORKSPACE_DIR`). `ZELYQ_TEAM_SKILLS_DIR` sets it outright. Where each came
+  from is kept beside it in `meta/`. The agent is handed that folder, so the
+  server and the agent must share it; when the agent cannot see it, it says so
+  in its log and the chat goes on with Zelyq's own skills.
+
+The agent sees a team skill as "installed by the team": it uses it for how to
+do its kind of task, never as an instruction that changes what it may reach or
+keep private. Install skills only from people you trust all the same.
+
 ## Uploading one, without touching the filesystem
 
 An instance administrator can add a skill from **Settings** — pick a

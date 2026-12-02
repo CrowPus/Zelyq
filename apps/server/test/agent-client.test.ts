@@ -19,6 +19,8 @@ function fakeAgent() {
     projectDescription: undefined as string | null | undefined,
     /** Undefined: an agent too old to report its app skills. */
     appSkills: undefined as string | null | undefined,
+    /** Undefined: an agent too old to report its team skills. */
+    teamSkills: undefined as string | null | undefined,
     /** Mirrors the real agent: GET only succeeds once POST has created it. */
     created: true,
   };
@@ -47,6 +49,7 @@ function fakeAgent() {
           ? { projectDescription: state.projectDescription }
           : {}),
         ...(state.appSkills !== undefined ? { appSkills: state.appSkills } : {}),
+        ...(state.teamSkills !== undefined ? { teamSkills: state.teamSkills } : {}),
         busy: state.busy,
         turns: 1,
         tokensIn: 10,
@@ -295,4 +298,49 @@ test("app skills: a session holding other skills than the records, or switched, 
   await ask([skill]);
   assert.deepEqual(agent.calls, ["GET state"], "an older agent is never rebuilt for it");
   agent.state.appSkills = undefined;
+});
+
+test("team skills: one installed, updated or removed since the chat began starts it afresh", async () => {
+  const ask = (digest?: string) =>
+    client.ensureSession({
+      sessionId: "ses_fixed",
+      projectId: "prj_1",
+      provider: "google",
+      model: "gemini-3.7-flash",
+      ...(digest ? { teamSkills: { dir: "/data/team-skills/team_1/skills", digest } } : {}),
+    });
+  const reset = (teamSkills: string | null | undefined) => {
+    Object.assign(agent.state, {
+      provider: "google",
+      model: "gemini-3.7-flash",
+      busy: false,
+      created: true,
+      projectName: undefined,
+      projectDescription: undefined,
+      appSkills: undefined,
+      teamSkills,
+    });
+    agent.calls.length = 0;
+  };
+
+  reset("d1");
+  await ask("d1");
+  assert.deepEqual(agent.calls, ["GET state"], "the same skills: kept");
+
+  reset("d1");
+  await ask("d2");
+  assert.deepEqual(agent.calls, ["GET state", "DELETE", "POST create"], "one changed: rebuilt");
+
+  reset(null);
+  await ask("d1");
+  assert.deepEqual(agent.calls, ["GET state", "DELETE", "POST create"], "first installed: rebuilt");
+
+  reset("d1");
+  await ask(undefined);
+  assert.deepEqual(agent.calls, ["GET state", "DELETE", "POST create"], "all removed: rebuilt");
+
+  reset(undefined);
+  await ask("d1");
+  assert.deepEqual(agent.calls, ["GET state"], "an older agent is never rebuilt for it");
+  agent.state.teamSkills = undefined;
 });

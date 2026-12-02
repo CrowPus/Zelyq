@@ -32,12 +32,14 @@ import type {
   FreeSpaceResult,
   GitBranchInput,
   GitFetchInput,
+  GithubSkillPreview,
   GitPullInput,
   GitStatus,
   ImageCapabilities,
   ImageGeneration,
   ImageGenerationInput,
   ImageHistory,
+  InstallGithubSkillsInput,
   InstanceStatus,
   LocalRunnerStatus,
   OAuthAppCreate,
@@ -92,6 +94,7 @@ import type {
   SshRunnerUpdate,
   TeamMember,
   TeamMembership,
+  TeamSkillSummary,
   TeamSshKeySummary,
   TeamUsage,
   TriggerInput,
@@ -1231,6 +1234,32 @@ export const api = {
       method: "PUT",
       body: JSON.stringify(changes),
     }),
+  /** Skills the team installed for its agent, from GitHub or a folder. */
+  teamSkills: {
+    list: (teamId: string) => request<{ skills: TeamSkillSummary[] }>(`/teams/${teamId}/skills`),
+    preview: (teamId: string, source: string) =>
+      request<{ preview: GithubSkillPreview }>(`/teams/${teamId}/skills/github/preview`, {
+        method: "POST",
+        body: JSON.stringify({ source }),
+      }),
+    install: (teamId: string, input: InstallGithubSkillsInput) =>
+      request<{ skills: TeamSkillSummary[] }>(`/teams/${teamId}/skills/github/install`, {
+        method: "POST",
+        body: JSON.stringify(input),
+      }),
+    upload: (teamId: string, input: UploadSkillInput) =>
+      request<{ skill: TeamSkillSummary }>(`/teams/${teamId}/skills/upload`, {
+        method: "POST",
+        body: JSON.stringify(input),
+      }),
+    update: (teamId: string, name: string) =>
+      request<{ skill: TeamSkillSummary; changed: boolean }>(
+        `/teams/${teamId}/skills/${encodeURIComponent(name)}/update`,
+        { method: "POST" },
+      ),
+    remove: (teamId: string, name: string) =>
+      request<void>(`/teams/${teamId}/skills/${encodeURIComponent(name)}`, { method: "DELETE" }),
+  },
   /** Outside tools the team registered (OAuth), and the yes people gave tools. */
   oauthApps: {
     list: (teamId: string) => request<{ apps: OAuthAppSummary[] }>(`/teams/${teamId}/oauth-apps`),

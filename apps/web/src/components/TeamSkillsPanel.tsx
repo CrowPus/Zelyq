@@ -1,0 +1,445 @@
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import type { GithubSkillPreview, TeamSkillSummary } from "@zelyq/core";
+import { CircleAlert, FolderUp, GraduationCap, RefreshCw, Search, Trash2 } from "lucide-react";
+import { type FormEvent, useEffect, useRef, useState } from "react";
+import { api } from "../lib/api";
+import { buildSkillUploadFiles } from "../lib/files";
+import { t } from "../lib/i18n";
+import { Badge, Button, Checkbox, confirmAction, Input, RelativeTime, Spinner } from "./ui";
+
+/**
+ * Team settings → Skills: what the team's agent knows how to do beyond Zelyq's own skills.
+ * Installed from a GitHub repository (the skill folders Claude Code installs: a folder with a
+ * SKILL.md) or uploaded as a folder; they work from the next message, in this team's apps only.
+ */
+export function TeamSkillsPanel({ teamId, canManage }: { teamId: string; canManage: boolean }) {
+  const queryClient = useQueryClient();
+  const skills = useQuery({
+    queryKey: ["team-skills", teamId],
+    queryFn: () => api.teamSkills.list(teamId),
+    enabled: Boolean(teamId),
+  });
+  const refresh = () => void queryClient.invalidateQueries({ queryKey: ["team-skills", teamId] });
+  const [notice, setNotice] = useState<string | null>(null);
+
+  const update = useMutation({
+    mutationFn: (name: string) => api.teamSkills.update(teamId, name),
+    onSuccess: ({ skill, changed }) => {
+      setNotice(
+        changed
+          ? t("{name} is updated. The next message uses the new version.", { name: skill.name })
+          : t("{name} is already the newest version.", { name: skill.name }),
+      );
+      refresh();
+    },
+  });
+  const remove = useMutation({
+    mutationFn: (name: string) => api.teamSkills.remove(teamId, name),
+    onSuccess: () => {
+      setNotice(null);
+      refresh();
+    },
+  });
+
+  const list = skills.data?.skills ?? [];
+
+  return (
+    <section aria-label={t("Skills")}>
+      <h2 className="text-sm font-medium text-fg">{t("Skills")}</h2>
+      <p className="mt-0.5 text-xs text-fg-secondary">
+        {t(
+          "Skills teach this team’s agent how to do a kind of task: a document format, a house style, a framework. Install them from a GitHub repository (the same skill folders Claude Code uses) or upload a folder. They work from the next message, in this team’s apps only.",
+        )}
+      </p>
+
+      {canManage && <InstallFromGithub teamId={teamId} onInstalled={refresh} />}
+      {canManage && <UploadFolder teamId={teamId} onUploaded={refresh} />}
+
+      <div className="mt-5 overflow-hidden rounded-lg border border-border-default bg-surface">
+        {skills.isLoading && (
+          <div className="flex items-center gap-2 px-4 py-6 text-xs text-fg-muted">
+            <Spinner /> {t("Loading skills…")}
+          </div>
+        )}
+        {skills.isError && (
+          <p className="px-4 py-4 text-xs text-danger">{(skills.error as Error).message}</p>
+        )}
+        {!skills.isLoading && !skills.isError && list.length === 0 && (
+          <p className="px-4 py-5 text-xs text-fg-secondary">
+            {t("No skills installed yet. The agent uses Zelyq’s own skills.")}
+          </p>
+        )}
+        {list.map((skill) => (
+          <SkillRow
+            key={skill.name}
+            skill={skill}
+            canManage={canManage}
+            busy={
+              (update.isPending && update.variables === skill.name) ||
+              (remove.isPending && remove.variables === skill.name)
+            }
+            onUpdate={() => {
+              setNotice(null);
+              update.mutate(skill.name);
+            }}
+            onRemove={async () => {
+              const yes = await confirmAction({
+                title: t("Remove {name}?", { name: skill.name }),
+                description: t(
+                  "The agent stops using it from the next message. You can install it again later.",
+                ),
+                confirmLabel: t("Remove skill"),
+                danger: true,
+              });
+              if (yes) remove.mutate(skill.name);
+            }}
+          />
+        ))}
+      </div>
+      {notice && <p className="mt-2 text-xs text-success">{notice}</p>}
+      {(update.isError || remove.isError) && (
+        <p className="mt-2 flex items-start gap-1 text-xs text-danger">
+          <CircleAlert size={13} strokeWidth={1.75} className="mt-px shrink-0" />
+          {((update.error ?? remove.error) as Error).message}
+        </p>
+      )}
+    </section>
+  );
+}
+
+function SkillRow({
+  skill,
+  canManage,
+  busy,
+  onUpdate,
+  onRemove,
+}: {
+  skill: TeamSkillSummary;
+  canManage: boolean;
+  busy: boolean;
+  onUpdate(): void;
+  onRemove(): void;
+}) {
+  const source = skill.source;
+  return (
+    <div className="flex items-start gap-3 border-b border-border-default px-4 py-3 last:border-b-0">
+      <GraduationCap size={15} strokeWidth={1.75} className="mt-0.5 shrink-0 text-fg-muted" />
+      <div className="min-w-0 flex-1">
+        <p className="text-sm font-medium break-words text-fg">{skill.name}</p>
+        <p className="mt-0.5 text-xs break-words text-fg-secondary">{skill.description}</p>
+        <p className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-2xs text-fg-muted">
+          {source.kind === "github" ? (
+            <a
+              href={`https://github.com/${source.repo}/tree/${source.commit}${source.path ? `/${source.path}` : ""}`}
+              target="_blank"
+              rel="noreferrer"
+              className="break-all underline underline-offset-2 hover:text-fg"
+            >
+              {t("From {repo} ({ref}, {commit})", {
+                repo: source.repo,
+                ref: source.ref,
+                commit: source.commit.slice(0, 7),
+              })}
+            </a>
+          ) : (
+            <span>{t("Uploaded folder")}</span>
+          )}
+          <span aria-hidden>·</span>
+          <span>
+            {t("{count, plural, one {# file} other {# files}}", { count: skill.fileCount })}
+          </span>
+          <span aria-hidden>·</span>
+          <RelativeTime value={skill.installedAt} />
+        </p>
+      </div>
+      {canManage && (
+        <div className="flex shrink-0 items-center gap-1">
+          {source.kind === "github" && (
+            <Button
+              size="sm"
+              variant="ghost"
+              icon={<RefreshCw size={13} strokeWidth={1.75} />}
+              disabled={busy}
+              onClick={onUpdate}
+              title={t("Fetch the newest version from {ref}", { ref: source.ref })}
+            >
+              {t("Update")}
+            </Button>
+          )}
+          <Button
+            size="sm"
+            variant="ghost"
+            icon={<Trash2 size={13} strokeWidth={1.75} />}
+            disabled={busy}
+            onClick={onRemove}
+            aria-label={t("Remove {name}", { name: skill.name })}
+          >
+            <span className="hidden sm:inline">{t("Remove")}</span>
+          </Button>
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** A repository name, the same in every language. */
+const EXAMPLE_REPOSITORY = "anthropics/skills";
+
+function InstallFromGithub({ teamId, onInstalled }: { teamId: string; onInstalled(): void }) {
+  const [source, setSource] = useState("");
+  const [preview, setPreview] = useState<{ source: string; result: GithubSkillPreview } | null>(
+    null,
+  );
+  const [chosen, setChosen] = useState<Set<string>>(new Set());
+  const [done, setDone] = useState<string | null>(null);
+
+  const find = useMutation({
+    mutationFn: (value: string) => api.teamSkills.preview(teamId, value),
+    onSuccess: ({ preview: result }, value) => {
+      setPreview({ source: value, result });
+      // One skill: it is what they came for. Several: they pick, so the prompt stays short.
+      setChosen(new Set(result.skills.length === 1 ? [result.skills[0]!.path] : []));
+    },
+  });
+  const install = useMutation({
+    mutationFn: () =>
+      api.teamSkills.install(teamId, {
+        source: preview!.source,
+        commit: preview!.result.commit,
+        paths: [...chosen],
+      }),
+    onSuccess: ({ skills }) => {
+      setDone(
+        t(
+          "Installed {names}. The agent can use {count, plural, one {it} other {them}} from the next message.",
+          { names: skills.map((skill) => skill.name).join(", "), count: skills.length },
+        ),
+      );
+      setPreview(null);
+      setSource("");
+      setChosen(new Set());
+      onInstalled();
+    },
+  });
+
+  const submit = (event: FormEvent) => {
+    event.preventDefault();
+    setDone(null);
+    install.reset();
+    if (source.trim()) find.mutate(source.trim());
+  };
+  const toggle = (path: string, on: boolean) =>
+    setChosen((current) => {
+      const next = new Set(current);
+      if (on) next.add(path);
+      else next.delete(path);
+      return next;
+    });
+  const all = preview?.result.skills ?? [];
+
+  return (
+    <div className="mt-4 rounded-lg border border-border-default bg-surface p-4">
+      <p className="text-sm font-medium text-fg">{t("Install from GitHub")}</p>
+      <p className="mt-0.5 text-xs text-fg-secondary">
+        {t(
+          "Paste a repository (owner/repo) or the address of one skill’s folder. Zelyq lists the skills in it before anything is installed. For a private repository, connect the team’s GitHub in Integrations first.",
+        )}
+      </p>
+      <form onSubmit={submit} className="mt-3 flex flex-col gap-2 sm:flex-row">
+        <Input
+          value={source}
+          onChange={(event) => setSource(event.target.value)}
+          placeholder={EXAMPLE_REPOSITORY}
+          aria-label={t("GitHub repository")}
+          className="min-w-0 sm:flex-1"
+          spellCheck={false}
+          autoCapitalize="off"
+        />
+        <Button
+          type="submit"
+          size="sm"
+          variant="secondary"
+          icon={find.isPending ? <Spinner /> : <Search size={13} strokeWidth={1.75} />}
+          disabled={find.isPending || !source.trim()}
+        >
+          {find.isPending ? t("Looking…") : t("Find skills")}
+        </Button>
+      </form>
+      {find.isError && (
+        <p className="mt-2 flex items-start gap-1 text-xs text-danger">
+          <CircleAlert size={13} strokeWidth={1.75} className="mt-px shrink-0" />
+          {(find.error as Error).message}
+        </p>
+      )}
+
+      {preview && (
+        <div className="mt-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <p className="text-xs text-fg-secondary">
+              {t("{count, plural, one {# skill} other {# skills}} in {repo} ({ref}, {commit})", {
+                count: all.length,
+                repo: preview.result.repo,
+                ref: preview.result.ref,
+                commit: preview.result.commit.slice(0, 7),
+              })}
+            </p>
+            {all.length > 1 && (
+              <Button
+                size="sm"
+                variant="ghost"
+                onClick={() =>
+                  setChosen(
+                    chosen.size === all.length ? new Set() : new Set(all.map((s) => s.path)),
+                  )
+                }
+              >
+                {chosen.size === all.length ? t("Clear") : t("Choose all")}
+              </Button>
+            )}
+          </div>
+          <ul className="mt-2 max-h-80 divide-y divide-border-default overflow-y-auto rounded-md border border-border-default">
+            {all.map((skill) => {
+              const id = `skill-${skill.path || "root"}`;
+              return (
+                <li key={skill.path} className="flex items-start gap-3 px-3 py-2.5">
+                  <div className="pt-0.5">
+                    <Checkbox
+                      id={id}
+                      checked={chosen.has(skill.path)}
+                      onCheckedChange={(on) => toggle(skill.path, on)}
+                      label={skill.name}
+                    />
+                  </div>
+                  <label htmlFor={id} className="min-w-0 flex-1 cursor-pointer">
+                    <span className="flex flex-wrap items-center gap-1.5 text-sm text-fg">
+                      <span className="break-words">{skill.name}</span>
+                      {skill.installed && <Badge tone="info">{t("Installed: replaces it")}</Badge>}
+                    </span>
+                    <span className="mt-0.5 block text-xs break-words text-fg-secondary">
+                      {skill.description}
+                    </span>
+                    <span className="mt-0.5 block text-2xs break-all text-fg-muted">
+                      {skill.path || "/"} ·{" "}
+                      {t("{count, plural, one {# file} other {# files}}", {
+                        count: skill.fileCount,
+                      })}
+                    </span>
+                  </label>
+                </li>
+              );
+            })}
+          </ul>
+          {preview.result.skipped.length > 0 && (
+            <details className="mt-2 text-xs text-fg-secondary">
+              <summary className="cursor-pointer">
+                {t("{count, plural, one {# folder} other {# folders}} cannot be installed", {
+                  count: preview.result.skipped.length,
+                })}
+              </summary>
+              <ul className="mt-1 space-y-1 pl-4">
+                {preview.result.skipped.map((entry) => (
+                  <li key={entry.path} className="break-words">
+                    <span className="font-medium">{entry.path}</span>: {entry.reason}
+                  </li>
+                ))}
+              </ul>
+            </details>
+          )}
+          <p className="mt-3 text-2xs text-fg-muted">
+            {t(
+              "Install skills only from people you trust: the agent follows a skill’s instructions when a task matches it.",
+            )}
+          </p>
+          <div className="mt-2 flex flex-wrap gap-2">
+            <Button
+              size="sm"
+              disabled={chosen.size === 0 || install.isPending}
+              onClick={() => install.mutate()}
+              icon={install.isPending ? <Spinner /> : undefined}
+            >
+              {install.isPending
+                ? t("Installing…")
+                : t("Install {count, plural, one {# skill} other {# skills}}", {
+                    count: chosen.size,
+                  })}
+            </Button>
+            <Button
+              size="sm"
+              variant="ghost"
+              disabled={install.isPending}
+              onClick={() => setPreview(null)}
+            >
+              {t("Cancel")}
+            </Button>
+          </div>
+          {install.isError && (
+            <p className="mt-2 flex items-start gap-1 text-xs text-danger">
+              <CircleAlert size={13} strokeWidth={1.75} className="mt-px shrink-0" />
+              {(install.error as Error).message}
+            </p>
+          )}
+        </div>
+      )}
+      {done && <p className="mt-3 text-xs text-success">{done}</p>}
+    </div>
+  );
+}
+
+function UploadFolder({ teamId, onUploaded }: { teamId: string; onUploaded(): void }) {
+  const inputRef = useRef<HTMLInputElement>(null);
+  const [done, setDone] = useState<string | null>(null);
+  useEffect(() => {
+    if (inputRef.current) {
+      (inputRef.current as HTMLInputElement & { webkitdirectory: boolean }).webkitdirectory = true;
+    }
+  }, []);
+  const upload = useMutation({
+    // A File[] captured before the input is reset (a FileList would be emptied by then).
+    mutationFn: async (files: File[]) =>
+      api.teamSkills.upload(teamId, { files: await buildSkillUploadFiles(files) }),
+    onSuccess: ({ skill }) => {
+      setDone(
+        t(
+          "Installed {names}. The agent can use {count, plural, one {it} other {them}} from the next message.",
+          {
+            names: skill.name,
+            count: 1,
+          },
+        ),
+      );
+      onUploaded();
+    },
+  });
+  return (
+    <div className="mt-2">
+      <input
+        ref={inputRef}
+        type="file"
+        multiple
+        className="hidden"
+        onChange={(event) => {
+          setDone(null);
+          const files = Array.from(event.target.files ?? []);
+          if (files.length > 0) upload.mutate(files);
+          event.target.value = "";
+        }}
+      />
+      <Button
+        size="sm"
+        variant="ghost"
+        icon={upload.isPending ? <Spinner /> : <FolderUp size={13} strokeWidth={1.75} />}
+        disabled={upload.isPending}
+        onClick={() => inputRef.current?.click()}
+      >
+        {upload.isPending ? t("Uploading…") : t("Upload a skill folder")}
+      </Button>
+      {upload.isError && (
+        <p className="mt-1 flex items-start gap-1 text-xs text-danger">
+          <CircleAlert size={13} strokeWidth={1.75} className="mt-px shrink-0" />
+          {(upload.error as Error).message}
+        </p>
+      )}
+      {done && <p className="mt-1 text-xs text-success">{done}</p>}
+    </div>
+  );
+}

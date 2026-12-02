@@ -192,6 +192,8 @@ export class AgentClient {
     appTools?: { approved: Array<{ name: string; hash: string }> };
     /** App skills on for this app, with the app's recorded skills. Absent: off. */
     appSkills?: { skills: AppSkill[] };
+    /** The folder of skills the team installed, and a fingerprint of them. Absent: none. */
+    teamSkills?: { dir: string; digest: string };
     apiKey?: string;
     /** Whether `apiKey` is a classic key or a CLI-sourced subscription
      * token. */
@@ -236,6 +238,9 @@ export class AgentClient {
         // Switched on or off, or the skills changed somewhere else (one removed in Settings).
         (state.appSkills !== undefined &&
           (input.appSkills ? appSkillsDigest(input.appSkills.skills) : null) !== state.appSkills) ||
+        // A team skill installed, updated or removed since this chat began.
+        (state.teamSkills !== undefined &&
+          (input.teamSkills?.digest ?? null) !== state.teamSkills) ||
         // The prompt was written with the app's name and description as they
         // were then. Edited since (a description added after the first
         // message), an open session would never see it: a fresh one does,

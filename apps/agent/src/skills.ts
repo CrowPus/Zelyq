@@ -13,7 +13,7 @@ export interface Skill {
   /** Absolute. Internal only — never shown to the model, only used to resolve a requested path safely. */
   dir: string;
   /** Where this came from, for the boot log and /health — never shown to the model. */
-  source: "built-in" | "operator" | "uploaded";
+  source: "built-in" | "operator" | "uploaded" | "team";
 }
 
 export interface SkillLoadResult {
@@ -154,7 +154,11 @@ export async function listResources(dir: string): Promise<string[]> {
  * entirely when no skills loaded, so a Zelyq checkout with an empty
  * `skills/` directory never advertises a tool with nothing behind it.
  */
-export function buildUseSkillTool(skills: Skill[]): ZelyqTool {
+export function buildUseSkillTool(
+  skills: Skill[],
+  /** For a chat whose team installed skills: the server-wide tool, for every other name. */
+  fallback?: { tool: ZelyqTool; names: string[] },
+): ZelyqTool {
   const byName = new Map(skills.map((skill) => [skill.name, skill]));
   return defineTool({
     name: "use_skill",
@@ -176,10 +180,12 @@ export function buildUseSkillTool(skills: Skill[]): ZelyqTool {
         .optional()
         .describe("A heading in the skill, to read that section in full"),
     }),
-    async run(_context, input): Promise<ToolResult> {
+    async run(context, input): Promise<ToolResult> {
       const skill = byName.get(input.name);
+      if (!skill && fallback?.names.includes(input.name)) return fallback.tool.run(context, input);
       if (!skill) {
-        const known = [...byName.keys()].join(", ") || "none loaded";
+        const known =
+          [...new Set([...byName.keys(), ...(fallback?.names ?? [])])].join(", ") || "none loaded";
         return { output: `No skill named "${input.name}". Available: ${known}`, isError: true };
       }
 
@@ -232,4 +238,48 @@ export function buildUseSkillTool(skills: Skill[]): ZelyqTool {
       return { output: truncate(raw, 20_000) };
     },
   });
+}
+
+/**
+ * The skills a team installed, for one chat: read from the team's folder when the chat starts
+ * (so an install counts from the next message), merged over the server's own skills — a team's
+ * skill of the same name wins for that team — with a `use_skill` that reads both.
+ */
+export async function teamSkillOptions(
+  dir: string,
+  global: {
+    skills: Array<{ name: string; description: string; body: string; resources?: string[] }>;
+    tool: ZelyqTool | undefined;
+  },
+): Promise<{
+  skills: Array<{
+    name: string;
+    description: string;
+    body: string;
+    resources: string[];
+    installed?: boolean;
+  }>;
+  tool: ZelyqTool;
+} | null> {
+  const quiet = { info() {}, warn() {} };
+  const { skills: team } = await loadSkills(undefined, dir, undefined, quiet);
+  if (team.length === 0) return null;
+  const teamNames = new Set(team.map((skill) => skill.name));
+  const kept = global.skills
+    .filter((skill) => !teamNames.has(skill.name))
+    .map((skill) => ({ ...skill, resources: skill.resources ?? [] }));
+  const installed = await Promise.all(
+    team.map(async (skill) => ({
+      name: skill.name,
+      description: skill.description,
+      body: skill.body,
+      resources: await listResources(skill.dir),
+      installed: true,
+    })),
+  );
+  const tool = buildUseSkillTool(
+    team.map((skill) => ({ ...skill, source: "team" as const })),
+    global.tool ? { tool: global.tool, names: kept.map((skill) => skill.name) } : undefined,
+  );
+  return { skills: [...kept, ...installed], tool };
 }

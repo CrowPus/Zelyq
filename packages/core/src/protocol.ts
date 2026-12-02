@@ -243,6 +243,11 @@ export const createAgentSessionSchema = z.object({
     .optional(),
   /** App skills on for this app, with the skills Zelyq recorded for it. Absent: off. */
   appSkills: z.object({ skills: z.array(appSkillSchema).max(MAX_APP_SKILLS) }).optional(),
+  /** The team's installed skills: the folder they are in (on the disk the agent shares with the
+   * server) and their fingerprint. Absent: the team has none. */
+  teamSkills: z
+    .object({ dir: z.string().min(1).max(1000), digest: z.string().min(1).max(64) })
+    .optional(),
   /** Guarantees the senior-engineering behavior profile for this session
    * instead of the default fast-implementer prompt.
    * Requires `effort` at `high` or above — the agent refuses otherwise. */
@@ -419,6 +424,9 @@ export const agentSessionStateSchema = z.object({
   /** The app's skills this session holds (`appSkillsDigest`), or null when App skills are off.
    * Absent from an older agent. Recreated when it no longer matches the records. */
   appSkills: z.string().nullable().optional(),
+  /** The fingerprint of the team's installed skills this session loaded, or null for none.
+   * Absent from an older agent. Recreated when it no longer matches. */
+  teamSkills: z.string().nullable().optional(),
   /** Whether this session is authenticated with a classic key or a
    * CLI-sourced subscription token. `ensureSession` recreates the
    * session when this changes, the same as a changed provider already does. */

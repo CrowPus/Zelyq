@@ -9,7 +9,7 @@ import {
   ZelyqError,
 } from "@zelyq/core";
 import { createRuntimeDriver, type RuntimeDriver } from "@zelyq/runtime";
-import { capturePage } from "@zelyq/tools";
+import { capturePage, findTool } from "@zelyq/tools";
 import Fastify, { type FastifyInstance, LogController } from "fastify";
 import { ZodError } from "zod";
 import { assetSessionOptions } from "./assets.js";
@@ -25,6 +25,7 @@ import {
   speaksOpenAIDialect,
 } from "./providers/index.js";
 import { AgentSession } from "./session.js";
+import { teamSkillOptions } from "./skills.js";
 
 export interface AgentServer {
   app: FastifyInstance;
@@ -333,6 +334,25 @@ export function buildAgentServer(config: AgentConfig, deps: AgentServerDeps = {}
         : planFile
       : undefined;
 
+    const teamSkills = input.teamSkills
+      ? await teamSkillOptions(input.teamSkills.dir, {
+          skills: deps.skills ?? [],
+          tool: findTool("use_skill"),
+        })
+          .catch((error: Error) => {
+            request.log.warn(`team skills could not be read: ${error.message}`);
+            return null;
+          })
+          .then((loaded) => {
+            if (!loaded) {
+              request.log.warn(
+                `no team skills in ${input.teamSkills?.dir}: the agent must share that folder with the server (ZELYQ_TEAM_SKILLS_DIR)`,
+              );
+            }
+            return loaded;
+          })
+      : null;
+
     const session = new AgentSession({
       sessionId: input.sessionId,
       projectId: input.projectId,
@@ -394,6 +414,16 @@ export function buildAgentServer(config: AgentConfig, deps: AgentServerDeps = {}
       // Skills, design references, UI guidelines and the AI provider library:
       // the same helper the eval harness uses, so both build one prompt.
       ...assetSessionOptions(deps),
+      // The team's installed skills, over the server's own (a team's skill of the same name wins).
+      ...(teamSkills ? assetSessionOptions({ ...deps, skills: teamSkills.skills }) : {}),
+      ...(input.teamSkills
+        ? {
+            teamSkills: {
+              digest: input.teamSkills.digest,
+              ...(teamSkills ? { tool: teamSkills.tool } : {}),
+            },
+          }
+        : {}),
       ...(deps.providerFactory ? { providerFactory: deps.providerFactory } : {}),
     });
 

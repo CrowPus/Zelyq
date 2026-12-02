@@ -50,6 +50,7 @@ import { registerSnapshotRoutes } from "./routes/snapshots.js";
 import { registerSupabaseBridgeRoutes } from "./routes/supabase-bridge.js";
 import { registerSupabaseConnectionRoutes } from "./routes/supabase-connections.js";
 import { registerSupportRoutes } from "./routes/support.js";
+import { registerTeamSkillRoutes } from "./routes/team-skills.js";
 import { registerTeamRoutes } from "./routes/teams.js";
 import { registerVaultRoutes } from "./routes/vault.js";
 import { registerVaultKeyRoutes } from "./routes/vault-keys.js";
@@ -127,6 +128,7 @@ import { SupabaseBridge } from "./services/supabase-bridge.js";
 import { SupabaseConnectionService } from "./services/supabase-connections.js";
 import { SupportService } from "./services/support.js";
 import { TeamKeys } from "./services/team-keys.js";
+import { TeamSkillService } from "./services/team-skills.js";
 import { TeamStatusService } from "./services/team-status.js";
 import { tellPerson } from "./services/tell-person.js";
 import { ThumbnailStore } from "./services/thumbnails.js";
@@ -789,6 +791,16 @@ export async function buildServer(config: ServerConfig): Promise<ZelyqServer> {
     service.limits = usage;
   }
   const skillUploads = new SkillUploadService(config.uploadedSkillsDir);
+  const teamSkills = new TeamSkillService(
+    config.teamSkillsDir ?? path.join(path.dirname(config.uploadedSkillsDir), "team-skills"),
+    { githubToken: (teamId, repo) => gitHosts.tokenFor(teamId, repo) },
+  );
+  // A team that goes takes its installed skills with it.
+  const removeTeamRecords = store.teams.remove.bind(store.teams);
+  store.teams.remove = async (teamId) => {
+    await removeTeamRecords(teamId);
+    await teamSkills.removeTeam(teamId).catch(() => undefined);
+  };
   const speech = new SpeechService();
 
   await app.register(cors, {
@@ -920,6 +932,7 @@ export async function buildServer(config: ServerConfig): Promise<ZelyqServer> {
     ...(appSleep ? { usage } : {}),
   });
   registerSkillRoutes(app, { skillUploads, access });
+  registerTeamSkillRoutes(app, { teamSkills, access });
   registerProviderRoutes(app, { agent, access, settings });
   registerPlanRoutes(app, { usage, access, store });
   const directory = new AdminDirectory(store, auth, accounts, usage);
@@ -1361,6 +1374,7 @@ export async function buildServer(config: ServerConfig): Promise<ZelyqServer> {
   gateway.activity = activity;
   gateway.errors = errors;
   gateway.teamStatus = teamStatus;
+  gateway.teamSkills = teamSkills;
   // Before anyone connects: turns the last process was running when it went
   // down are marked interrupted, and their projects released.
   await gateway

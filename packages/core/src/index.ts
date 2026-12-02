@@ -27,6 +27,7 @@ export * from "./registry.js";
 export * from "./roles.js";
 export * from "./settings.js";
 export * from "./skill-file.js";
+export * from "./team-skills.js";
 export * from "./tools.js";
 export * from "./topology.js";
 export * from "./vault.js";
