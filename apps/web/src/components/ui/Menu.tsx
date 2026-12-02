@@ -79,8 +79,11 @@ export function MenuItem({
       {icon && (
         <span className="grid size-4 shrink-0 place-items-center text-fg-muted">{icon}</span>
       )}
-      <span className="min-w-0 flex-1 truncate">{children}</span>
-      {shortcut && <span className="text-xs text-fg-muted">{shortcut}</span>}
+      {/* The name is never cut; the shortcut beside it gives way. */}
+      <span className="max-w-full shrink-0 truncate">{children}</span>
+      {shortcut && (
+        <span className="ml-auto min-w-0 truncate pl-2 text-xs text-fg-muted">{shortcut}</span>
+      )}
     </RadixMenu.Item>
   );
 }
@@ -103,8 +106,16 @@ export function MenuCheckItem({
           <Check size={14} strokeWidth={2} className="text-accent" />
         </RadixMenu.ItemIndicator>
       </span>
-      <span className="min-w-0 flex-1 truncate">{children}</span>
-      {hint && <span className="text-xs text-fg-muted">{hint}</span>}
+      {/* The name is never cut: the hint beside it shrinks to "…", with the whole of it on hover. */}
+      <span className="max-w-full shrink-0 truncate">{children}</span>
+      {hint && (
+        <span
+          className="ml-auto min-w-0 truncate pl-2 text-xs text-fg-muted"
+          title={typeof hint === "string" ? hint : undefined}
+        >
+          {hint}
+        </span>
+      )}
     </RadixMenu.CheckboxItem>
   );
 }
