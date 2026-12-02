@@ -30,6 +30,13 @@ import {
   VIDEO_TOOL_NAMES,
   type ZelyqTool,
 } from "@zelyq/tools";
+import {
+  type ApprovedAppTool,
+  appTool,
+  type LoadedAppTool,
+  loadApprovedAppTools,
+  makeToolTool,
+} from "./app-tools.js";
 import { MediaGuard, mediaGuardMessage } from "./media-guard.js";
 import {
   PROGRAMME_FILE,
@@ -74,6 +81,8 @@ import { gateToolsForDefaultMode } from "./tool-relevance.js";
  * `search_files`, preview inspection) are deliberately absent — the model
  * can still look at what exists to write an accurate summary. */
 const MUTATING_TOOL_NAMES = new Set(["write_file", "edit_file", "delete_file", "run_command"]);
+/** A tool the agent made for the app runs a command like run_command, and counts as one. */
+const isAppToolCall = (name: string) => name === "make_tool" || name.startsWith("app_");
 
 /** Running any of these in a turn flips Engineer Mode from its "build"
  * phase into its "finish" phase. The distinction matters only once the
@@ -325,6 +334,12 @@ const GENERATED_LOCKFILE_NAMES = new Set([
 ]);
 
 export interface SessionOptions {
+  /**
+   * App tools, switched on for this chat: the agent may build tools for this app
+   * (`make_tool`), and the ones Zelyq recorded for it load if their files still match.
+   * Absent: off, and no app tool loads.
+   */
+  appTools?: { approved: ApprovedAppTool[] };
   sessionId: string;
   projectId: string;
   projectName: string;
@@ -1506,6 +1521,12 @@ export class AgentSession {
   // Presence is capability, not instruction: the prompt and each pass tool's
   // own description already bind these to an explicit user ask.
   private readonly liveTools: ToolDefinition[];
+  /** This app's own tools and `make_tool`, run from here and never from the shared list. */
+  private readonly appToolsByName = new Map<string, ZelyqTool>();
+  /** Recorded tools still to load (at the first turn, which has the app's files to hand). */
+  private appToolsToLoad: ApprovedAppTool[] | null = null;
+  /** Tools made during the current step, for the server to record. */
+  private readonly appToolsMade: Array<{ name: string; hash: string }> = [];
   /** The exact system prompt this session sends. Read by the eval harness so a
    * score is tied to the prompt users actually get, not a reconstruction. */
   readonly systemPrompt: string;
@@ -1707,6 +1728,18 @@ export class AgentSession {
     // pick can grant a specialist's pass tool without rebuilding the session.
     const liveTools = toolDefinitions(toolPool);
     this.liveTools = liveTools;
+    if (options.appTools && !leanBuilder && !options.architectMode) {
+      const make = makeToolTool({
+        count: () => [...this.appToolsByName.keys()].filter((n) => n !== "make_tool").length,
+        onMade: (loaded) => {
+          this.addAppTool(loaded);
+          this.appToolsMade.push({ name: loaded.manifest.name, hash: loaded.hash });
+        },
+      });
+      this.appToolsByName.set(make.name, make);
+      liveTools.push(...toolDefinitions([make]));
+      this.appToolsToLoad = options.appTools.approved;
+    }
 
     const systemPrompt =
       // A lean specialist child (systemPrompt + toolNames) gets
@@ -1723,6 +1756,8 @@ export class AgentSession {
               : ""
           }`
         : buildSystemPrompt({
+            ...(options.appTools && !options.architectMode ? { appTools: true } : {}),
+            modelName: options.model,
             projectName: options.projectName,
             ...(options.projectDescription
               ? { projectDescription: options.projectDescription }
@@ -1800,6 +1835,7 @@ export class AgentSession {
       engineerMode: this.options.engineerMode ?? false,
       architectMode: this.options.architectMode ?? false,
       autoMode: this.orchestration.auto,
+      appTools: Boolean(this.options.appTools),
       authMode: this.options.authMode ?? "api_key",
       projectName: this.options.projectName ?? null,
       projectDescription: this.options.projectDescription ?? null,
@@ -1813,6 +1849,15 @@ export class AgentSession {
   abort(): void {
     this.stopRequested = true;
     this.abortController?.abort();
+  }
+
+  /** Adds (or replaces) one of this app's tools in the session. */
+  private addAppTool(loaded: LoadedAppTool): void {
+    const tool = appTool(loaded);
+    this.appToolsByName.set(tool.name, tool);
+    const at = this.liveTools.findIndex((definition) => definition.name === tool.name);
+    if (at >= 0) this.liveTools.splice(at, 1);
+    this.liveTools.push(...toolDefinitions([tool]));
   }
 
   /** What the person said while this turn runs, waiting for the agent's next step. */
@@ -2984,6 +3029,18 @@ export class AgentSession {
         : {}),
     };
 
+    if (this.appToolsToLoad) {
+      const approved = this.appToolsToLoad;
+      this.appToolsToLoad = null;
+      for (const loaded of await loadApprovedAppTools(
+        this.options.runtime,
+        this.projectId,
+        approved,
+      ).catch(() => [])) {
+        this.addAppTool(loaded);
+      }
+    }
+
     try {
       for (let iteration = 0; iteration < this.options.maxIterations; iteration++) {
         if (signal.aborted) break;
@@ -3482,7 +3539,7 @@ export class AgentSession {
             const blockedByCheckpoint =
               this.options.engineerMode &&
               checkpointReached &&
-              MUTATING_TOOL_NAMES.has(toolCall.name) &&
+              (MUTATING_TOOL_NAMES.has(toolCall.name) || isAppToolCall(toolCall.name)) &&
               !finishPhaseException;
             // Not in Engineer Auto Mode — see `fileCheckpointApplies`. Found
             // live: a spec naming nine files hit the checkpoint at the sixth
@@ -3768,6 +3825,10 @@ export class AgentSession {
                                 { ...toolContext, callId: toolCall.id },
                                 toolCall.name,
                                 toolCall.input,
+                                // This app's own tools run from the session, never the shared list.
+                                ...(this.appToolsByName.has(toolCall.name)
+                                  ? [[...this.appToolsByName.values()]]
+                                  : []),
                               );
             // Validate the whole report.html after the write. This is a
             // fail-fast advisory (the render-time sanitiser in PlanPanel is
@@ -3813,6 +3874,16 @@ export class AgentSession {
                 ? { ...finished, shots: outcome.shots.slice(0, MAX_SHOTS_PER_STEP) }
                 : finished,
             });
+            // A tool made in this step: the server records its fingerprint, so it loads again in
+            // a later chat, and only while its files still match.
+            for (const made of this.appToolsMade.splice(0)) {
+              emit({
+                type: "notice",
+                sessionId: this.id,
+                code: "app_tool_made",
+                message: JSON.stringify(made),
+              });
+            }
 
             return {
               id: toolCall.id,
@@ -3873,7 +3944,7 @@ export class AgentSession {
         // check can promise.
         if (
           this.options.engineerMode &&
-          result.toolCalls.some((call) => call.name === "run_command")
+          result.toolCalls.some((call) => call.name === "run_command" || isAppToolCall(call.name))
         ) {
           const currentFiles = await this.listAllFilePaths();
           const newlyAppeared = [...currentFiles].filter(
@@ -4734,6 +4805,35 @@ export class AgentSession {
       }
     }
     if (check.script) {
+      // Packages not installed yet (a fresh app whose preview never started): install them here,
+      // once, instead of failing with "tsc: not found" and leaving the model to spend a round on
+      // an install and another on checking again. Never while the preview is starting (it is
+      // installing in the same folder), and only with the app's own package manager: a lockfile
+      // it does not have would be a change nobody asked for.
+      const starting = await context.runtime
+        .previewStatus(context.projectId)
+        .then((preview) => preview.status === "starting")
+        .catch(() => false);
+      if (!starting) {
+        const install = await context.runtime
+          .exec(context.projectId, {
+            command:
+              "if [ -f package.json ] && [ ! -d node_modules ] && " +
+              "grep -qE '\"(dev)?[dD]ependencies\"' package.json; then " +
+              "if [ -f pnpm-lock.yaml ]; then corepack pnpm install --frozen-lockfile; " +
+              "elif [ -f yarn.lock ]; then corepack yarn install --frozen-lockfile; " +
+              "elif [ -f package-lock.json ]; then npm ci --no-audit --no-fund; " +
+              "else npm install --no-audit --no-fund; fi; fi",
+            timeoutMs: 300_000,
+            signal: context.signal,
+          })
+          .catch(() => null);
+        if (install && install.exitCode !== 0 && !install.stopped) {
+          parts.push(
+            `Installing the packages failed (exit ${install.exitCode}):\n${stripAnsi(install.stderr || install.stdout).slice(-2000)}`,
+          );
+        }
+      }
       const result = await context.runtime.exec(context.projectId, {
         command: `npm run ${check.script}`,
         timeoutMs: 120_000,

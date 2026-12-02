@@ -853,7 +853,10 @@ export class LocalRuntimeDriver implements RuntimeDriver {
     const files = await this.listFiles(projectId, { depth: 32 });
     return tarGz(
       root,
-      files.filter((entry) => entry.type === "file"),
+      files.filter(
+        // Tools the agent made for the app stay with the app: they are never deployed.
+        (entry) => entry.type === "file" && !entry.path.startsWith(".zelyq/tools/"),
+      ),
     );
   }
 

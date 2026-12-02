@@ -186,6 +186,8 @@ export class AgentClient {
     architectMode?: boolean;
     /** Only with architectMode. */
     autoMode?: boolean;
+    /** App tools on for this chat, with the app's recorded tools. Absent: off. */
+    appTools?: { approved: Array<{ name: string; hash: string }> };
     apiKey?: string;
     /** Whether `apiKey` is a classic key or a CLI-sourced subscription
      * token. */
@@ -225,6 +227,8 @@ export class AgentClient {
         (input.engineerMode !== undefined && input.engineerMode !== state.engineerMode) ||
         (input.architectMode !== undefined && input.architectMode !== state.architectMode) ||
         (input.autoMode !== undefined && input.autoMode !== state.autoMode) ||
+        // An agent too old to report it would otherwise be rebuilt every turn.
+        (state.appTools !== undefined && Boolean(input.appTools) !== state.appTools) ||
         // The prompt was written with the app's name and description as they
         // were then. Edited since (a description added after the first
         // message), an open session would never see it: a fresh one does,

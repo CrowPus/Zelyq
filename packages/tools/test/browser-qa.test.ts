@@ -4,6 +4,7 @@ import type { AddressInfo } from "node:net";
 import { after, before, describe, it } from "node:test";
 import { executeTool } from "../src/index.js";
 import type { ToolContext } from "../src/types.js";
+import { closeWarmBrowsers } from "../src/warm-browser.js";
 
 /**
  * The browser checks against a real Chromium and a real page. The case that
@@ -36,7 +37,10 @@ before(async () => {
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/`;
 });
-after(() => new Promise<void>((resolve) => server.close(() => resolve())));
+after(async () => {
+  await closeWarmBrowsers();
+  await new Promise<void>((resolve) => server.close(() => resolve()));
+});
 
 function context(status: "running" | "stopped" = "running"): ToolContext {
   return {

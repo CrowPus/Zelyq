@@ -234,6 +234,12 @@ export const createAgentSessionSchema = z.object({
   provider: providerIdSchema.optional(),
   model: z.string().optional(),
   effort: effortSchema.optional(),
+  /** App tools on for this chat, with the tools Zelyq recorded for the app (name + fingerprint). */
+  appTools: z
+    .object({
+      approved: z.array(z.object({ name: z.string().max(40), hash: z.string().max(80) })).max(10),
+    })
+    .optional(),
   /** Guarantees the senior-engineering behavior profile for this session
    * instead of the default fast-implementer prompt.
    * Requires `effort` at `high` or above — the agent refuses otherwise. */
@@ -405,6 +411,8 @@ export const agentSessionStateSchema = z.object({
   architectMode: z.boolean(),
   /** `ensureSession` recreates the session when this changes. */
   autoMode: z.boolean(),
+  /** App tools on for this chat. Absent from an older agent. Recreated when it changes. */
+  appTools: z.boolean().optional(),
   /** Whether this session is authenticated with a classic key or a
    * CLI-sourced subscription token. `ensureSession` recreates the
    * session when this changes, the same as a changed provider already does. */
@@ -443,6 +451,8 @@ export const clientMessageSchema = z.discriminatedUnion("type", [
     plugins: z.array(z.string()).optional(),
     /** Picked from the `/agent` section — specialist names only. */
     agents: z.array(z.string()).optional(),
+    /** App tools: the agent may build tools for this app. Off unless the person turns it on. */
+    appTools: z.boolean().optional(),
     /** Engineer Mode toggle. Omitted or false means the default
      * fast-implementer behavior, unchanged. */
     engineerMode: z.boolean().optional(),

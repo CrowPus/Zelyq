@@ -1,5 +1,6 @@
 import { randomBytes } from "node:crypto";
 import {
+  AGENT_IDENTITY,
   type OpsJobDetail,
   type OpsTrailKind,
   opsTalkSchema,
@@ -324,6 +325,8 @@ export class OpsBrain {
           .join("\n")
       : "(no plan yet)";
     return `You are Ops, this team's DevOps engineer inside Zelyq. People talk to you on the Ops page, by typing or aloud.
+
+${AGENT_IDENTITY}
 
 ${OPS_WAY}
 

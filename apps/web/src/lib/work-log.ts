@@ -75,7 +75,15 @@ export function stepWords(call: ToolCall): string {
       if (/\b(install|add)\b/.test(command)) return t("Installing packages");
       if (/\bbuild\b/.test(command)) return t("Building the app");
       return t("Running a command");
+    case "make_tool": {
+      const name = typeof input.name === "string" ? input.name : "";
+      return name ? t("Making a tool: {name}", { name }) : t("Making a tool");
+    }
     default:
+      // A tool the agent made for this app.
+      if (call.name.startsWith("app_")) {
+        return t("Using its tool {name}", { name: call.name.slice("app_".length) });
+      }
       if (PAGE_CHECKS.has(call.name)) return t("Checking the page");
       return t("Working");
   }

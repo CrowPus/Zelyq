@@ -3606,5 +3606,20 @@
   "Checking the page": "Verificando a página",
   "Phone · {width} px": "Celular · {width} px",
   "Tablet · {width} px": "Tablet · {width} px",
-  "Desktop · {width} px": "Desktop · {width} px"
+  "Desktop · {width} px": "Desktop · {width} px",
+  "Removed the tool {name}": "Ferramenta {name} removida",
+  "Remove the tool {name}?": "Remover a ferramenta {name}?",
+  "The agent can no longer use it in this app. It can make a new one if a task needs it again.": "O agente não poderá mais usá-la neste app. Ele pode criar uma nova se uma tarefa precisar.",
+  "Remove tool": "Remover ferramenta",
+  "Tools the agent made": "Ferramentas criadas pelo agente",
+  "With App tools on in the chat (+ menu), the agent can build a tool of its own when a task needs one. Tools stay with this app, run in its sandbox, and are never pushed or deployed.": "Com as ferramentas de app ativadas no chat (menu +), o agente pode criar sua própria ferramenta quando uma tarefa precisar. As ferramentas ficam neste app, rodam no seu ambiente isolado e nunca são enviadas nem implantadas.",
+  "Its files are gone. It no longer loads.": "Os arquivos dela sumiram. Ela não carrega mais.",
+  "Builds its own tools when needed": "Cria as próprias ferramentas quando precisa",
+  "App tools": "Ferramentas de app",
+  "Making a tool: {name}": "Criando uma ferramenta: {name}",
+  "Making a tool": "Criando uma ferramenta",
+  "Using its tool {name}": "Usando a ferramenta {name}",
+  "Zelyq was updated": "O Zelyq foi atualizado",
+  "Reload to get the latest version.": "Recarregue para ter a versão mais recente.",
+  "Reload": "Recarregar"
 }

@@ -1705,6 +1705,17 @@ export const api = {
     }),
 
   /** A model names a new app from what was asked for (best effort: the app as it ends up). */
+  /** Tools the agent made for an app (App tools). */
+  listAppTools: (projectId: string) =>
+    request<{ tools: Array<{ name: string; description: string; present: boolean }> }>(
+      `/projects/${projectId}/app-tools`,
+    ),
+
+  removeAppTool: (projectId: string, name: string) =>
+    request<{ ok: true }>(`/projects/${projectId}/app-tools/${encodeURIComponent(name)}`, {
+      method: "DELETE",
+    }),
+
   nameAppFromRequest: (projectId: string, input: { request: string; provisional: string }) =>
     request<{ project: Project }>(`/projects/${projectId}/name-from-request`, {
       method: "POST",

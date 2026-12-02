@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -300,4 +301,47 @@ test("a project's own .gitignore is left to decide for itself", async () => {
     .then((f) => f.content)
     .catch(() => "");
   assert.doesNotMatch(exclude, /node_modules/, "Zelyq must not override the project's own rules");
+});
+
+test("tools the agent made for an app are kept but never committed, so never pushed", async () => {
+  await driver.ensureProject("prj_tools");
+  await driver.scaffold("prj_tools", [
+    { path: "index.html", content: "<html></html>" },
+    { path: ".gitignore", content: "node_modules/\n" },
+  ]);
+  await projects.ensureGitRepo("prj_tools");
+  await driver.writeFile("prj_tools", ".zelyq/tools/shout/tool.json", "{}", "utf8");
+  await driver.writeFile("prj_tools", ".zelyq/tools/shout/run.mjs", "console.log(1)", "utf8");
+  await projects.commitTurn("prj_tools", "make a tool");
+  const tracked = await driver.exec("prj_tools", { command: "git ls-files" });
+  assert.doesNotMatch(tracked.stdout, /\.zelyq\/tools/);
+  assert.match(tracked.stdout, /index\.html/);
+
+  await driver.writeFile("prj_tools", "index.html", "<html>2</html>", "utf8");
+  await projects.commitTurn("prj_tools", "next turn");
+  const after = await driver.exec("prj_tools", { command: "git ls-files" });
+  assert.doesNotMatch(after.stdout, /\.zelyq\/tools/);
+  const files = await driver.exec("prj_tools", { command: "ls .zelyq/tools/shout" });
+  assert.match(files.stdout, /run\.mjs/, "kept with the app");
+});
+
+test("tools the agent made are left out of what is deployed", async () => {
+  await driver.ensureProject("prj_deploy_tools");
+  await driver.scaffold("prj_deploy_tools", [
+    { path: "index.html", content: "<html></html>" },
+    { path: ".zelyq/tools/shout/run.mjs", content: "console.log(1)" },
+  ]);
+  const archive = await driver.archive("prj_deploy_tools");
+  const listed = await new Promise<string>((resolve, reject) => {
+    const child = spawn("tar", ["-tzf", "-"]);
+    let out = "";
+    child.stdout.on("data", (chunk: Buffer) => {
+      out += chunk.toString();
+    });
+    child.on("close", () => resolve(out));
+    child.on("error", reject);
+    child.stdin.end(archive);
+  });
+  assert.match(listed, /index\.html/);
+  assert.doesNotMatch(listed, /\.zelyq\/tools/);
 });

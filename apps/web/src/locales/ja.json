@@ -3606,5 +3606,20 @@
   "Checking the page": "ページを確認中",
   "Phone · {width} px": "スマホ · {width} px",
   "Tablet · {width} px": "タブレット · {width} px",
-  "Desktop · {width} px": "デスクトップ · {width} px"
+  "Desktop · {width} px": "デスクトップ · {width} px",
+  "Removed the tool {name}": "ツール {name} を削除しました",
+  "Remove the tool {name}?": "ツール {name} を削除しますか？",
+  "The agent can no longer use it in this app. It can make a new one if a task needs it again.": "このアプリでエージェントはもう使えなくなります。必要になれば新しく作れます。",
+  "Remove tool": "ツールを削除",
+  "Tools the agent made": "エージェントが作ったツール",
+  "With App tools on in the chat (+ menu), the agent can build a tool of its own when a task needs one. Tools stay with this app, run in its sandbox, and are never pushed or deployed.": "チャットの + メニューでアプリツールをオンにすると、作業に必要なときエージェントが自分でツールを作れます。ツールはこのアプリだけのもので、サンドボックス内で動き、プッシュやデプロイはされません。",
+  "Its files are gone. It no longer loads.": "ファイルがありません。読み込まれません。",
+  "Builds its own tools when needed": "必要なときに自分でツールを作る",
+  "App tools": "アプリツール",
+  "Making a tool: {name}": "ツールを作成中：{name}",
+  "Making a tool": "ツールを作成中",
+  "Using its tool {name}": "ツール {name} を使用中",
+  "Zelyq was updated": "Zelyq が更新されました",
+  "Reload to get the latest version.": "最新版にするには再読み込みしてください。",
+  "Reload": "再読み込み"
 }

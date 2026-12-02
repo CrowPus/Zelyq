@@ -15,6 +15,7 @@ import { AppSkeleton } from "./components/AppSkeleton";
 import { paletteOpen, setPaletteOpen, usePaletteOpen } from "./components/command-palette-store";
 import { useHelpState } from "./components/help/help-store";
 import { OpsChatButton } from "./components/OpsChatButton";
+import { UpdateCheck } from "./components/UpdateCheck";
 import {
   buttonClass,
   ConfirmHost,
@@ -386,6 +387,7 @@ function Providers({ children }: { children: ReactNode }) {
           <HelpHost />
           <ConfirmHost />
           <Toaster />
+          <UpdateCheck />
           <TitleTooltips />
         </BrowserRouter>
       </TooltipProvider>

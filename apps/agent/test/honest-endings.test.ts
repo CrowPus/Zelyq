@@ -235,6 +235,42 @@ test("a check that passes after one repair ends the turn normally", async () => 
   assert.equal(last.call.isError, false);
 });
 
+test("packages that were never installed are installed by the check, not left to the model", async () => {
+  const write = (id: string, path: string, content: string) => ({
+    id,
+    name: "write_file",
+    input: { path, content },
+  });
+  const { events } = await run([
+    {
+      events: [],
+      result: {
+        toolCalls: [
+          write("w1", "dep/package.json", JSON.stringify({ name: "dep", version: "1.0.0" })),
+          write(
+            "w2",
+            "package.json",
+            JSON.stringify({
+              name: "x",
+              dependencies: { dep: "file:./dep" },
+              // Passes only once the package is installed.
+              scripts: { typecheck: "test -d node_modules/dep" },
+            }),
+          ),
+        ],
+        stopReason: "tool_use",
+        usage,
+      },
+    },
+    say("Done."),
+  ]);
+  const verify = events.filter(
+    (e) => e.type === "tool.end" && (e.call as { name: string }).name === "verify",
+  ) as Array<{ call: { isError: boolean; result?: string } }>;
+  assert.equal(verify.length, 1, "checked once, not again after a repair round");
+  assert.equal(verify[0]?.call.isError, false, verify[0]?.call.result);
+});
+
 test("successful edits to one file never trip the per-file limit", async () => {
   const writes: Step[] = Array.from({ length: 10 }, (_, n) => ({
     events: [],
