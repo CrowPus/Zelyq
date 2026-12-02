@@ -1,5 +1,5 @@
 import { type Preview, previewAddress } from "@zelyq/core";
-import type { RuntimeDriver } from "@zelyq/runtime";
+import { previewFailureReason, type RuntimeDriver } from "@zelyq/runtime";
 import type { FastifyInstance } from "fastify";
 import type { AccessControl } from "../services/access.js";
 import { ensureInspectorScript } from "../services/inspector-script.js";
@@ -90,7 +90,13 @@ export function registerPreviewRoutes(
       if (!already) {
         deps.activity?.record(preview.status === "crashed" ? "preview.failed" : "preview.started", {
           ...where,
-          detail: { seconds: (Date.now() - started) / 1000 },
+          detail: {
+            seconds: (Date.now() - started) / 1000,
+            // Why it failed, counted: every failure on production had none.
+            ...(preview.status === "crashed"
+              ? { reason: previewFailureReason(preview.lastError) }
+              : {}),
+          },
         });
       }
       return { preview: show(project.project, preview) };

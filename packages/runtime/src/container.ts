@@ -27,6 +27,7 @@ import {
   readRuntimeManifest,
 } from "./managed.js";
 import { allocatePort, previewUrl, releasePort } from "./ports.js";
+import { looksOutOfMemory, oomKillCount, outOfMemoryMessage } from "./preview-failure.js";
 import {
   ensureSandbox,
   ensureSandboxNetwork,
@@ -786,6 +787,9 @@ export class ContainerRuntimeDriver implements RuntimeDriver {
         ...(manifest ? { ZELYQ_BACKEND_ENV: JSON.stringify(options.backendEnv ?? {}) } : {}),
       };
 
+      // The container's count of processes the kernel killed for memory, before this start:
+      // a rise after it means this dev server ran out of memory.
+      const oomBefore = await this.oomKills(name);
       const spawned = await this.spawnDetached(name, command, env);
       if (!spawned.pid) {
         releasePort(port);
@@ -812,9 +816,15 @@ export class ContainerRuntimeDriver implements RuntimeDriver {
       let shortDeadline: number | null = null;
       let elsewhere: number | null = null;
       let ready = false;
-      while (Date.now() < (shortDeadline ?? deadline)) {
+      let died = false;
+      for (let round = 0; Date.now() < (shortDeadline ?? deadline); round++) {
         if (await this.probeInContainer(name, port)) {
           ready = true;
+          break;
+        }
+        // A dev server that died (killed for memory, a crash) is not waited on for minutes.
+        if (round % 10 === 9 && !(await this.processAliveInContainer(name, spawned.pid))) {
+          died = true;
           break;
         }
         if (elsewhere === null) {
@@ -851,6 +861,21 @@ export class ContainerRuntimeDriver implements RuntimeDriver {
       releasePort(port);
       await clearPreviewRecord(this.workspaceDir, projectId);
 
+      const oomAfter = await this.oomKills(name);
+      const log = await this.readLog(name);
+      if (
+        (oomBefore !== null && oomAfter !== null && oomAfter > oomBefore) ||
+        looksOutOfMemory(log)
+      ) {
+        return this.fail(projectId, outOfMemoryMessage(this.memory));
+      }
+      if (died) {
+        const last = log.trim().split("\n").slice(-5).join("\n");
+        return this.fail(
+          projectId,
+          `The dev server stopped while starting.${last ? ` Its last lines:\n${last}` : ""}`,
+        );
+      }
       return this.fail(
         projectId,
         elsewhere === null
@@ -905,6 +930,10 @@ export class ContainerRuntimeDriver implements RuntimeDriver {
     const alive = await this.processAliveInContainer(name, record.pid);
     if (!alive) {
       await clearPreviewRecord(this.workspaceDir, projectId);
+      // Killed for memory while it ran (a big page, a heavy build): said, not shown as "stopped".
+      if (looksOutOfMemory(await this.readLog(name))) {
+        return this.fail(projectId, outOfMemoryMessage(this.memory));
+      }
       return this.lastFailure.get(projectId) ?? stoppedPreview(projectId);
     }
 
@@ -983,6 +1012,21 @@ export class ContainerRuntimeDriver implements RuntimeDriver {
   }
 
   /** Bounded, so a dev server that never stops talking cannot grow this without limit. */
+  /** How many processes the kernel killed for memory in this container, or null if unknown. */
+  private async oomKills(name: string): Promise<number | null> {
+    const result = await this.engineRun(
+      [
+        "exec",
+        name,
+        "bash",
+        "-c",
+        "cat /sys/fs/cgroup/memory.events 2>/dev/null || cat /sys/fs/cgroup/memory/memory.oom_control 2>/dev/null",
+      ],
+      5_000,
+    ).catch(() => null);
+    return result && result.exitCode === 0 ? oomKillCount(result.stdout) : null;
+  }
+
   private async readLog(name: string): Promise<string> {
     const result = await this.engineRun(
       ["exec", name, "tail", "-c", "65536", "/tmp/preview.log"],
