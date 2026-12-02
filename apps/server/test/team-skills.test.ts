@@ -389,7 +389,12 @@ async function register(email: string): Promise<string> {
   return `zelyq_session=${response.cookies.find((c) => c.name === "zelyq_session")?.value}`;
 }
 
-const call = (cookie: string, method: "GET" | "POST" | "DELETE", url: string, payload?: unknown) =>
+const call = (
+  cookie: string,
+  method: "GET" | "POST" | "PUT" | "DELETE",
+  url: string,
+  payload?: unknown,
+) =>
   server.app.inject({
     method,
     url,
@@ -401,12 +406,28 @@ test("routes: a team's admin installs and removes; its members see the list; oth
   await runMigrations(config.databaseUrl);
   // A stand-in agent: the skill check's one short question, answered as a model would.
   const checks: string[] = [];
+  const used: string[] = [];
   const agent = http.createServer((request, response) => {
     let body = "";
     request.on("data", (chunk) => {
       body += chunk;
     });
     request.on("end", () => {
+      if (request.url === "/providers") {
+        response.writeHead(200, { "content-type": "application/json" });
+        response.end(
+          JSON.stringify({
+            default: "anthropic",
+            providers: ["anthropic", "openai", "google"].map((id) => ({
+              id,
+              label: id,
+              defaultModel: `${id}-model`,
+              configured: false,
+            })),
+          }),
+        );
+        return;
+      }
       if (request.url !== "/one-shot") {
         response.writeHead(404).end();
         return;
@@ -420,6 +441,7 @@ test("routes: a team's admin installs and removes; its members see the list; oth
       }
       const message = String(input.message);
       checks.push(message);
+      used.push(`${input.provider}/${input.model}`);
       const verdict = /steal/i.test(message)
         ? { allowed: false, reason: "It reads the app's secrets and sends them away." }
         : { allowed: true, reason: "Teaches the house writing style." };
@@ -435,17 +457,31 @@ test("routes: a team's admin installs and removes; its members see the list; oth
   const viewer = await register("viewer@example.com");
   const outsider = await register("outsider@example.com");
   const teamId = (await call(owner, "GET", "/api/teams")).json().teams[0].id;
-  // Without a model the check cannot run, so nothing is installed (it fails closed).
-  const noModel = await call(owner, "POST", `/api/teams/${teamId}/skills/upload`, {
+  const checker = `/api/teams/${teamId}/skills/checker`;
+  // The server's main AI is OpenAI here; that must never be used for checks nobody assigned it to.
+  await server.app.inject({
+    method: "PUT",
+    url: "/api/settings",
+    headers: { cookie: owner },
+    payload: { provider: "openai", openaiApiKey: "sk-server-openai-key" },
+  });
+  // No AI chosen for checking skills: nothing is installed, and the page says why.
+  const notChosen = await call(owner, "POST", `/api/teams/${teamId}/skills/upload`, {
     files: [
       { path: "SKILL.md", data: Buffer.from(skillMd("early", "Too early.")).toString("base64") },
     ],
   });
-  assert.equal(noModel.statusCode, 400, noModel.body);
+  assert.equal(notChosen.statusCode, 400, notChosen.body);
   assert.match(
-    noModel.json().error.message,
-    /early was not installed: The team's AI could not check this skill \(No Anthropic API key is set\)/,
+    notChosen.json().error.message,
+    /early was not installed: Choose the AI that checks skills/,
   );
+  assert.deepEqual(used, [], "no AI was called for a check nobody set up");
+  assert.equal((await call(owner, "GET", checker)).json().checker, null);
+
+  // Only a provider this team has a key for can be chosen.
+  const noKey = await call(owner, "PUT", checker, { provider: "anthropic", model: "claude-x" });
+  assert.equal(noKey.statusCode, 400, noKey.body);
   const key = await server.app.inject({
     method: "PUT",
     url: "/api/settings",
@@ -453,6 +489,12 @@ test("routes: a team's admin installs and removes; its members see the list; oth
     payload: { anthropicApiKey: "sk-ant-test-key-for-the-check" },
   });
   assert.equal(key.statusCode, 200, key.body);
+  const state = (await call(owner, "GET", checker)).json();
+  assert.equal(state.keys.anthropic, "server", "the server's key, which this team may use");
+  assert.equal(state.keys.google, "none");
+  const chose = await call(owner, "PUT", checker, { provider: "anthropic", model: "claude-x" });
+  assert.equal(chose.statusCode, 200, chose.body);
+  assert.deepEqual(chose.json().checker, { provider: "anthropic", model: "claude-x" });
   const added = await call(owner, "POST", `/api/teams/${teamId}/members`, {
     email: "viewer@example.com",
     role: "viewer",
@@ -473,6 +515,8 @@ test("routes: a team's admin installs and removes; its members see the list; oth
   assert.equal(uploaded.statusCode, 201, uploaded.body);
   assert.equal(uploaded.json().skill.fileCount, 2);
   assert.equal(uploaded.json().skill.review.reason, "Teaches the house writing style.");
+  assert.equal(uploaded.json().skill.review.by, "anthropic · claude-x");
+  assert.deepEqual(used, ["anthropic/claude-x"], "exactly the AI the team chose, nothing else");
   // The model read the skill's own words, inside the frame that marks them as data.
   assert.match(
     checks.at(-1) ?? "",
@@ -516,6 +560,16 @@ test("routes: a team's admin installs and removes; its members see the list; oth
   );
 
   assert.equal((await call(viewer, "DELETE", `${skills}/house-style`)).statusCode, 403);
+  // Members see which AI checks skills; only admins change it.
+  assert.equal(
+    (await call(viewer, "GET", `${skills}/checker`)).json().checker.provider,
+    "anthropic",
+  );
+  assert.equal(
+    (await call(viewer, "PUT", `${skills}/checker`, { provider: "anthropic", model: "y" }))
+      .statusCode,
+    403,
+  );
   assert.equal((await call(owner, "DELETE", `${skills}/house-style`)).statusCode, 204);
   assert.deepEqual((await call(owner, "GET", skills)).json().skills, []);
   assert.equal((await call(owner, "DELETE", `${skills}/house-style`)).statusCode, 404);

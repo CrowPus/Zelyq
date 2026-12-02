@@ -3670,5 +3670,16 @@
   "— {nameCount, plural, one {# variable} other {# variables}} set {at}. Read them with {code}.": "— {nameCount, plural, other {# 個の変数}}を {at} に設定。{code} で読み取れます。",
   "“{name}” is ready. Copy the key now: it is not shown again.": "「{name}」の準備ができました。今すぐキーをコピーしてください。再表示されません。",
   "→ the run it started: #{number}": "→ 開始した実行：#{number}",
-  "−{removed} removed": "−{removed} 件削除"
+  "−{removed} removed": "−{removed} 件削除",
+  "Checked by {by}: {reason}": "{by} が確認：{reason}",
+  "Choose the AI that checks skills (above) to install.": "インストールするには、上でスキルを確認する AI を選んでください。",
+  "the team’s own key": "チーム自身のキー",
+  "the server’s key, which this team may use": "サーバーのキー（このチームが使用可）",
+  "no key": "キーなし",
+  "AI that checks skills": "スキルを確認する AI",
+  "Every skill is read by this AI before it is installed. Only this AI is used for that, with the key shown. Nothing is installed until one is chosen.": "各スキルはインストール前にこの AI が読みます。確認にはこの AI だけを、表示されたキーで使います。選ぶまで何もインストールされません。",
+  "{provider} · {model}, using {key}": "{provider} · {model}、{key}を使用",
+  "None chosen yet, so no skill can be installed.": "まだ選ばれていないため、スキルはインストールできません。",
+  "Choose an AI": "AI を選ぶ",
+  "This team has no AI key yet. Add one in Team settings → AI keys first.": "このチームにはまだ AI キーがありません。先に「チーム設定 → AI キー」で追加してください。"
 }

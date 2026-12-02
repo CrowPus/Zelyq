@@ -9,11 +9,11 @@ import {
   ShieldCheck,
   Trash2,
 } from "lucide-react";
-import { type FormEvent, useEffect, useRef, useState } from "react";
+import { type FormEvent, useCallback, useEffect, useRef, useState } from "react";
 import { api } from "../lib/api";
 import { buildSkillUploadFiles } from "../lib/files";
 import { t } from "../lib/i18n";
-import { Badge, Button, Checkbox, confirmAction, Input, RelativeTime, Spinner } from "./ui";
+import { Badge, Button, Checkbox, confirmAction, Input, RelativeTime, Select, Spinner } from "./ui";
 
 /**
  * Team settings → Skills: what the team's agent knows how to do beyond Zelyq's own skills.
@@ -29,6 +29,8 @@ export function TeamSkillsPanel({ teamId, canManage }: { teamId: string; canMana
   });
   const refresh = () => void queryClient.invalidateQueries({ queryKey: ["team-skills", teamId] });
   const [notice, setNotice] = useState<string | null>(null);
+  const [checkerChosen, setCheckerChosen] = useState(true);
+  const onCheckerChanged = useCallback((chosen: boolean) => setCheckerChosen(chosen), []);
 
   const update = useMutation({
     mutationFn: (name: string) => api.teamSkills.update(teamId, name),
@@ -67,7 +69,10 @@ export function TeamSkillsPanel({ teamId, canManage }: { teamId: string; canMana
         )}
       </p>
 
-      {canManage && <InstallFromGithub teamId={teamId} onInstalled={refresh} />}
+      <SkillCheckerBox teamId={teamId} canManage={canManage} onChanged={onCheckerChanged} />
+      {canManage && (
+        <InstallFromGithub teamId={teamId} onInstalled={refresh} ready={checkerChosen} />
+      )}
       {canManage && <UploadFolder teamId={teamId} onUploaded={refresh} />}
 
       <div className="mt-5 overflow-hidden rounded-lg border border-border-default bg-surface">
@@ -179,7 +184,9 @@ function SkillRow({
         {usable ? (
           <p className="mt-1 flex items-start gap-1 text-2xs text-success">
             <ShieldCheck size={12} strokeWidth={1.75} className="mt-px shrink-0" />
-            {t("Checked: {reason}", { reason: skill.review?.reason ?? "" })}
+            {skill.review?.by
+              ? t("Checked by {by}: {reason}", { by: skill.review.by, reason: skill.review.reason })
+              : t("Checked: {reason}", { reason: skill.review?.reason ?? "" })}
           </p>
         ) : (
           <p className="mt-1 flex items-start gap-1 text-2xs text-warning">
@@ -240,7 +247,16 @@ function sizeOf(bytes: number): string {
 /** A repository name, the same in every language. */
 const EXAMPLE_REPOSITORY = "anthropics/skills";
 
-function InstallFromGithub({ teamId, onInstalled }: { teamId: string; onInstalled(): void }) {
+function InstallFromGithub({
+  teamId,
+  onInstalled,
+  ready,
+}: {
+  teamId: string;
+  onInstalled(): void;
+  /** An AI is chosen for checking skills; without one nothing can be installed. */
+  ready: boolean;
+}) {
   const [source, setSource] = useState("");
   const [preview, setPreview] = useState<{ source: string; result: GithubSkillPreview } | null>(
     null,
@@ -415,10 +431,15 @@ function InstallFromGithub({ teamId, onInstalled }: { teamId: string; onInstalle
               "Install skills only from people you trust: the agent follows a skill’s instructions when a task matches it.",
             )}
           </p>
+          {!ready && (
+            <p className="mt-1 text-xs text-warning">
+              {t("Choose the AI that checks skills (above) to install.")}
+            </p>
+          )}
           <div className="mt-2 flex flex-wrap gap-2">
             <Button
               size="sm"
-              disabled={chosen.size === 0 || install.isPending}
+              disabled={chosen.size === 0 || install.isPending || !ready}
               onClick={() => install.mutate()}
               icon={install.isPending ? <Spinner /> : undefined}
             >
@@ -522,6 +543,170 @@ function UploadFolder({ teamId, onUploaded }: { teamId: string; onUploaded(): vo
         </p>
       )}
       {done && <p className="mt-1 text-xs text-success">{done}</p>}
+    </div>
+  );
+}
+
+/**
+ * The AI that checks every skill before it is installed. The team's admin picks it: there is no
+ * default, so a check never runs on an AI or a key nobody assigned to it. Only providers this team
+ * has a key for are offered, each saying whose key it would use.
+ */
+function SkillCheckerBox({
+  teamId,
+  canManage,
+  onChanged,
+}: {
+  teamId: string;
+  canManage: boolean;
+  onChanged(chosen: boolean): void;
+}) {
+  const queryClient = useQueryClient();
+  const state = useQuery({
+    queryKey: ["skill-checker", teamId],
+    queryFn: () => api.teamSkills.checker(teamId),
+    enabled: Boolean(teamId),
+  });
+  const providers = useQuery({
+    queryKey: ["providers", teamId],
+    queryFn: () => api.getProviders(teamId),
+    enabled: Boolean(teamId),
+  });
+  const current = state.data?.checker ?? null;
+  const [provider, setProvider] = useState("");
+  const [model, setModel] = useState("");
+  const [editing, setEditing] = useState(false);
+
+  useEffect(() => {
+    onChanged(Boolean(current));
+  }, [current, onChanged]);
+
+  const save = useMutation({
+    mutationFn: () => api.teamSkills.setChecker(teamId, { provider, model }),
+    onSuccess: (next) => {
+      queryClient.setQueryData(["skill-checker", teamId], next);
+      setEditing(false);
+    },
+  });
+
+  const keyWords = (key: string | undefined) =>
+    key === "team"
+      ? t("the team’s own key")
+      : key === "server"
+        ? t("the server’s key, which this team may use")
+        : t("no key");
+  const labelOf = (id: string) =>
+    providers.data?.providers.find((entry) => entry.id === id)?.label ?? id;
+  const usable = (providers.data?.providers ?? []).filter(
+    (entry) => (state.data?.keys[entry.id] ?? "none") !== "none",
+  );
+  const chosenProvider = providers.data?.providers.find((entry) => entry.id === provider);
+  const models = chosenProvider?.models?.length
+    ? chosenProvider.models.map((option) => ({ value: option.value, label: option.label }))
+    : chosenProvider
+      ? [{ value: chosenProvider.defaultModel, label: chosenProvider.defaultModel }]
+      : [];
+
+  const startEditing = () => {
+    const first = current?.provider ?? usable[0]?.id ?? "";
+    setProvider(first);
+    setModel(
+      current?.provider === first
+        ? current.model
+        : (providers.data?.providers.find((entry) => entry.id === first)?.defaultModel ?? ""),
+    );
+    save.reset();
+    setEditing(true);
+  };
+
+  return (
+    <div className="mt-4 rounded-lg border border-border-default bg-surface p-4">
+      <p className="flex items-center gap-1.5 text-sm font-medium text-fg">
+        <ShieldCheck size={14} strokeWidth={1.75} className="shrink-0 text-fg-muted" />
+        {t("AI that checks skills")}
+      </p>
+      <p className="mt-0.5 text-xs text-fg-secondary">
+        {t(
+          "Every skill is read by this AI before it is installed. Only this AI is used for that, with the key shown. Nothing is installed until one is chosen.",
+        )}
+      </p>
+      {state.isLoading && (
+        <p className="mt-2 flex items-center gap-2 text-xs text-fg-muted">
+          <Spinner /> {t("Loading…")}
+        </p>
+      )}
+      {!state.isLoading && !editing && (
+        <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
+          {current ? (
+            <p className="text-xs text-fg">
+              {t("{provider} · {model}, using {key}", {
+                provider: labelOf(current.provider),
+                model: current.model,
+                key: keyWords(state.data?.keys[current.provider]),
+              })}
+            </p>
+          ) : (
+            <p className="flex items-start gap-1 text-xs text-warning">
+              <CircleAlert size={13} strokeWidth={1.75} className="mt-px shrink-0" />
+              {t("None chosen yet, so no skill can be installed.")}
+            </p>
+          )}
+          {canManage && (
+            <Button size="sm" variant="secondary" onClick={startEditing}>
+              {current ? t("Change") : t("Choose an AI")}
+            </Button>
+          )}
+        </div>
+      )}
+      {editing && (
+        <div className="mt-3 space-y-2">
+          {usable.length === 0 ? (
+            <p className="text-xs text-warning">
+              {t("This team has no AI key yet. Add one in Team settings → AI keys first.")}
+            </p>
+          ) : (
+            <div className="flex flex-col gap-2 sm:flex-row">
+              <Select
+                value={provider}
+                onValueChange={(next) => {
+                  setProvider(next);
+                  setModel(
+                    providers.data?.providers.find((entry) => entry.id === next)?.defaultModel ??
+                      "",
+                  );
+                }}
+                aria-label={t("Provider")}
+                className="sm:w-72"
+                options={usable.map((entry) => ({
+                  value: entry.id,
+                  label: entry.label,
+                  description: keyWords(state.data?.keys[entry.id]),
+                }))}
+              />
+              <Select
+                value={model}
+                onValueChange={setModel}
+                aria-label={t("Model")}
+                className="min-w-0 sm:flex-1"
+                options={models}
+              />
+            </div>
+          )}
+          <div className="flex flex-wrap gap-2">
+            <Button
+              size="sm"
+              disabled={!provider || !model || save.isPending}
+              onClick={() => save.mutate()}
+            >
+              {t("Save")}
+            </Button>
+            <Button size="sm" variant="ghost" onClick={() => setEditing(false)}>
+              {t("Cancel")}
+            </Button>
+          </div>
+          {save.isError && <p className="text-xs text-danger">{(save.error as Error).message}</p>}
+        </div>
+      )}
     </div>
   );
 }

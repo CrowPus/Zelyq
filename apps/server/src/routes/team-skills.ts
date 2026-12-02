@@ -1,6 +1,7 @@
 import {
   installGithubSkillsSchema,
   previewGithubSkillsSchema,
+  skillCheckerSchema,
   uploadSkillSchema,
   ZelyqError,
 } from "@zelyq/core";
@@ -31,6 +32,17 @@ export function registerTeamSkillRoutes(
     const user = access.requireUser(request);
     await access.requireTeamRole(user, request.params.teamId, "viewer");
     return { skills: await teamSkills.list(request.params.teamId) };
+  });
+
+  app.get<Team>("/api/teams/:teamId/skills/checker", async (request) => {
+    const user = access.requireUser(request);
+    await access.requireTeamRole(user, request.params.teamId, "viewer");
+    return teamSkills.checkerState(request.params.teamId);
+  });
+
+  app.put<Team>("/api/teams/:teamId/skills/checker", async (request) => {
+    await admin(request, request.params.teamId);
+    return teamSkills.setChecker(request.params.teamId, skillCheckerSchema.parse(request.body));
   });
 
   app.post<Team>("/api/teams/:teamId/skills/github/preview", async (request) => {

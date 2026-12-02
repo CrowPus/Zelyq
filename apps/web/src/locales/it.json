@@ -3670,5 +3670,16 @@
   "— {nameCount, plural, one {# variable} other {# variables}} set {at}. Read them with {code}.": "— {nameCount, plural, one {# variabile impostata} other {# variabili impostate}} {at}. Leggile con {code}.",
   "“{name}” is ready. Copy the key now: it is not shown again.": "“{name}” è pronta. Copia la chiave ora: non verrà più mostrata.",
   "→ the run it started: #{number}": "→ l’esecuzione che ha avviato: n. {number}",
-  "−{removed} removed": "−{removed} rimossi"
+  "−{removed} removed": "−{removed} rimossi",
+  "Checked by {by}: {reason}": "Controllata da {by}: {reason}",
+  "Choose the AI that checks skills (above) to install.": "Scegli l’IA che controlla le skill (sopra) per installare.",
+  "the team’s own key": "la chiave del team",
+  "the server’s key, which this team may use": "la chiave del server, che questo team può usare",
+  "no key": "nessuna chiave",
+  "AI that checks skills": "IA che controlla le skill",
+  "Every skill is read by this AI before it is installed. Only this AI is used for that, with the key shown. Nothing is installed until one is chosen.": "Ogni skill viene letta da questa IA prima di essere installata. Solo questa IA viene usata, con la chiave indicata. Nulla viene installato finché non se ne sceglie una.",
+  "{provider} · {model}, using {key}": "{provider} · {model}, con {key}",
+  "None chosen yet, so no skill can be installed.": "Nessuna scelta per ora, quindi nessuna skill può essere installata.",
+  "Choose an AI": "Scegli un’IA",
+  "This team has no AI key yet. Add one in Team settings → AI keys first.": "Questo team non ha ancora una chiave IA. Aggiungine una prima in Impostazioni del team → Chiavi IA."
 }

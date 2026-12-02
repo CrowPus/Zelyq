@@ -104,14 +104,22 @@ folder can also be uploaded from your computer.
   fetches the newest commit of the branch it came from.
 - **Private repositories:** connect the team's GitHub in Integrations first;
   the install uses that connection.
-- **Checked first:** before a skill is installed (from GitHub, an upload, or an
-  update), the team's own AI reads its SKILL.md, its file list and the start of
-  each script, and allows it only when it is for making software and has
-  nothing harmful in it (taking secrets or personal data, reaching servers the
-  task does not need, hiding what it does, getting around rules, malware, spam,
-  and the like). Anything else is refused with the reason. It fails closed: no
-  AI set up, the AI unreachable, or an unclear answer means not installed. One
-  short AI call per skill, on the team's own AI.
+- **Checked first, by the AI the team chose:** at the top of Skills, a team
+  admin picks the **AI that checks skills** (provider and model). Only
+  providers the team has a key for are offered, each saying whose key it uses
+  (the team's own, or the server's that the team may use). There is no
+  default and no fallback: until one is chosen nothing is installed, and the
+  check never runs on any other AI or key.
+- **What the check reads:** before a skill is installed (from GitHub, an
+  upload, or an update), every line of every file is scanned for risky
+  patterns, and the chosen AI reads SKILL.md, the file list, the start of each
+  script and every scan finding (file:line). It allows the skill only when it
+  is for making software and has nothing harmful in it (taking secrets or
+  personal data, reaching servers the task does not need, hiding what it does,
+  getting around rules, malware, spam, and the like). Anything else is refused
+  with the reason. It fails closed: no AI chosen, no key, the AI unreachable,
+  or an unclear answer means not installed. One short AI call per skill; each
+  installed skill shows which AI checked it.
 - **The agent enforces it too:** it uses a team skill only when its record says
   the check allowed it *and* the folder still has the fingerprint (every path
   and byte) that was checked. A skill changed afterwards, or installed before

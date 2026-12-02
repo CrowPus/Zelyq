@@ -3670,5 +3670,16 @@
   "— {nameCount, plural, one {# variable} other {# variables}} set {at}. Read them with {code}.": "— {nameCount, plural, other {# वेरिएबल}} {at} सेट किए गए। इन्हें {code} से पढ़ें।",
   "“{name}” is ready. Copy the key now: it is not shown again.": "“{name}” तैयार है। की अभी कॉपी करें: यह दोबारा नहीं दिखाई जाएगी।",
   "→ the run it started: #{number}": "→ इसने जो रन शुरू किया: #{number}",
-  "−{removed} removed": "−{removed} हटाए गए"
+  "−{removed} removed": "−{removed} हटाए गए",
+  "Checked by {by}: {reason}": "{by} ने जाँचा: {reason}",
+  "Choose the AI that checks skills (above) to install.": "इंस्टॉल करने के लिए ऊपर स्किल्स जाँचने वाला AI चुनें।",
+  "the team’s own key": "टीम की अपनी key",
+  "the server’s key, which this team may use": "सर्वर की key, जिसे यह टीम इस्तेमाल कर सकती है",
+  "no key": "कोई key नहीं",
+  "AI that checks skills": "स्किल्स जाँचने वाला AI",
+  "Every skill is read by this AI before it is installed. Only this AI is used for that, with the key shown. Nothing is installed until one is chosen.": "हर स्किल इंस्टॉल होने से पहले यह AI पढ़ता है। इसके लिए सिर्फ़ यही AI, दिखाई गई key के साथ, इस्तेमाल होता है। जब तक कोई चुना नहीं जाता, कुछ भी इंस्टॉल नहीं होता।",
+  "{provider} · {model}, using {key}": "{provider} · {model}, {key} के साथ",
+  "None chosen yet, so no skill can be installed.": "अभी कोई नहीं चुना गया, इसलिए कोई स्किल इंस्टॉल नहीं हो सकती।",
+  "Choose an AI": "AI चुनें",
+  "This team has no AI key yet. Add one in Team settings → AI keys first.": "इस टीम के पास अभी कोई AI key नहीं है। पहले टीम सेटिंग्स → AI keys में एक जोड़ें।"
 }

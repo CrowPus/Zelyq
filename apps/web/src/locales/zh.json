@@ -3670,5 +3670,16 @@
   "— {nameCount, plural, one {# variable} other {# variables}} set {at}. Read them with {code}.": "——已于 {at} 设置 {nameCount, plural, other {# 个变量}}。使用 {code} 读取。",
   "“{name}” is ready. Copy the key now: it is not shown again.": "“{name}”已就绪。请立即复制密钥：之后不会再显示。",
   "→ the run it started: #{number}": "→ 它启动的运行：#{number}",
-  "−{removed} removed": "−{removed} 行删除"
+  "−{removed} removed": "−{removed} 行删除",
+  "Checked by {by}: {reason}": "由 {by} 检查：{reason}",
+  "Choose the AI that checks skills (above) to install.": "请先在上方选择检查技能的 AI，才能安装。",
+  "the team’s own key": "团队自己的密钥",
+  "the server’s key, which this team may use": "服务器的密钥（本团队可以使用）",
+  "no key": "没有密钥",
+  "AI that checks skills": "检查技能的 AI",
+  "Every skill is read by this AI before it is installed. Only this AI is used for that, with the key shown. Nothing is installed until one is chosen.": "每个技能在安装前都会由这个 AI 阅读。只有这个 AI 用于检查，并使用所示的密钥。在选定之前不会安装任何技能。",
+  "{provider} · {model}, using {key}": "{provider} · {model}，使用{key}",
+  "None chosen yet, so no skill can be installed.": "尚未选择，因此无法安装任何技能。",
+  "Choose an AI": "选择 AI",
+  "This team has no AI key yet. Add one in Team settings → AI keys first.": "本团队还没有 AI 密钥。请先在“团队设置 → AI 密钥”中添加。"
 }

@@ -16,6 +16,8 @@ export interface SkillReview {
   /** One plain sentence: what the skill is for, or why it was refused. */
   reason: string;
   at: string;
+  /** The AI that checked it, as the person chose it ("openai · gpt-6"). */
+  by?: string;
 }
 
 /** The model the check runs on, or null when the team has none set up. */
@@ -215,22 +217,26 @@ export class SkillReviewer {
   constructor(
     private readonly deps: {
       agent: Pick<AgentClient, "oneShot">;
-      /** The team's model, inside the team's settings. */
-      credentialsFor: (teamId: string) => Promise<Awaited<ReturnType<ReviewCredentials>>>;
+      /**
+       * The AI the team chose for checking skills, with its key; or, when it cannot be used, the
+       * plain reason why (none chosen, no key for it). Never some other AI in its place.
+       */
+      credentialsFor: (
+        teamId: string,
+      ) => Promise<
+        | { credentials: NonNullable<Awaited<ReturnType<ReviewCredentials>>>; by: string }
+        | { missing: string }
+      >;
     },
   ) {}
 
   async review(teamId: string, files: SkillFileBytes[]): Promise<SkillReview> {
     const at = new Date().toISOString();
-    const credentials = await this.deps.credentialsFor(teamId).catch(() => null);
-    if (!credentials) {
-      return {
-        allowed: false,
-        reason:
-          "No AI is set up for this team, so the skill could not be checked. Add an AI key in Team settings → AI keys, then try again.",
-        at,
-      };
-    }
+    const chosen = await this.deps
+      .credentialsFor(teamId)
+      .catch(() => ({ missing: "The AI that checks skills could not be read. Try again." }));
+    if ("missing" in chosen) return { allowed: false, reason: chosen.missing, at };
+    const { credentials, by } = chosen;
     let answer: string;
     try {
       answer = (
@@ -245,8 +251,9 @@ export class SkillReviewer {
       const why = (error as Error).message?.trim().replace(/\.$/, "");
       return {
         allowed: false,
-        reason: `The team's AI could not check this skill${why ? ` (${why})` : ""}, so it was not installed. Try again in a moment.`,
+        reason: `${by} could not check this skill${why ? ` (${why})` : ""}, so it was not installed. Try again, or choose another AI for checking skills.`,
         at,
+        by,
       };
     }
     const verdict = readVerdict(answer);
@@ -255,8 +262,9 @@ export class SkillReviewer {
         allowed: false,
         reason: "The check did not give a clear answer, so the skill was not installed. Try again.",
         at,
+        by,
       };
     }
-    return { ...verdict, at };
+    return { ...verdict, at, by };
   }
 }

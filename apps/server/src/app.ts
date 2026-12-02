@@ -67,7 +67,7 @@ import { AgentOAuthService } from "./services/agent-oauth.js";
 import { AgentPlatform } from "./services/agent-platform.js";
 import { AgentReferenceStore } from "./services/agent-references.js";
 import { AgentService } from "./services/agents.js";
-import { AppNamer, modelCredentials } from "./services/app-namer.js";
+import { AppNamer, chosenModelCredentials } from "./services/app-namer.js";
 import { AttachmentService } from "./services/attachments.js";
 import { AuthService } from "./services/auth.js";
 import { CommunityStars, ZELYQ_REPOSITORY } from "./services/community.js";
@@ -797,12 +797,35 @@ export async function buildServer(config: ServerConfig): Promise<ZelyqServer> {
   const skillUploads = new SkillUploadService(config.uploadedSkillsDir);
   const teamSkills = new TeamSkillService(teamSkillsDir, {
     githubToken: (teamId, repo) => gitHosts.tokenFor(teamId, repo),
-    // Every skill is checked by the team's own model before it is installed.
+    // Every skill is checked before it is installed, by the AI the team chose for that and only it.
     reviewer: new SkillReviewer({
       agent,
       credentialsFor: (teamId) =>
-        settings.forTeam(teamId, () => modelCredentials(settings, teamId)),
+        settings.forTeam(teamId, async () => {
+          const choice = await teamSkills.checker(teamId);
+          if (!choice) {
+            return {
+              missing:
+                "Choose the AI that checks skills (above, in Skills) first. Nothing is installed until a team picks one.",
+            };
+          }
+          const credentials = await chosenModelCredentials(settings, teamId, choice);
+          if (!credentials) {
+            return {
+              missing: `This team has no key for ${choice.provider} any more, so it cannot check skills. Add one in Team settings → AI keys, or choose another AI for checking skills.`,
+            };
+          }
+          return { credentials, by: `${choice.provider} · ${choice.model}` };
+        }),
     }),
+    checkerStore: store.settings,
+    keyFor: async (teamId, provider) =>
+      (await settings.teamKey(teamId, provider))
+        ? "team"
+        : (await settings.apiKeyFor(provider, teamId))
+          ? "server"
+          : "none",
+    providers: async () => (await agent.listProviders()).providers.map((entry) => entry.id),
     // Its size counts against the team's plan storage.
     storage: {
       check: (teamId, addingMb) => usage.check(teamId, "storageMb", Math.ceil(addingMb)),

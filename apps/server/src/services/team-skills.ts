@@ -8,6 +8,10 @@ import {
   MAX_TEAM_SKILLS,
   parseSkillFile,
   type RefusedSkill,
+  type SkillChecker,
+  type SkillCheckerKey,
+  type SkillCheckerState,
+  skillCheckerSchema,
   type TeamSkillSource,
   type TeamSkillSummary,
   ZelyqError,
@@ -126,6 +130,16 @@ export interface TeamSkillsDeps {
   githubApi?: string;
   /** The guard each skill passes before it is installed. */
   reviewer: Pick<SkillReviewer, "review">;
+  /** Where each team's choice of AI for checking skills is kept. */
+  checkerStore?: {
+    get(key: string): Promise<string | null | undefined>;
+    set(key: string, value: string): Promise<void>;
+    remove(key: string): Promise<void>;
+  };
+  /** Whose key a provider would use for this team: its own, the server's, or none. */
+  keyFor?: (teamId: string, provider: string) => Promise<SkillCheckerKey>;
+  /** The providers this server knows. */
+  providers?: () => Promise<string[]>;
   /** The team's plan storage: refuses what does not fit; told when the skills changed. */
   storage?: {
     check(teamId: string, addingMb: number): Promise<void>;
@@ -166,6 +180,40 @@ export class TeamSkillService {
     this.api = (deps.githubApi ?? "https://api.github.com").replace(/\/+$/, "");
   }
 
+  /** The AI this team chose for checking skills, or null (then nothing is installed). */
+  async checker(teamId: string): Promise<SkillChecker | null> {
+    const raw = await this.deps.checkerStore?.get(checkerKey(teamId));
+    if (!raw) return null;
+    try {
+      const parsed = skillCheckerSchema.safeParse(JSON.parse(raw));
+      return parsed.success ? parsed.data : null;
+    } catch {
+      return null;
+    }
+  }
+
+  /** The choice, and whose key each provider would use, for the Skills page. */
+  async checkerState(teamId: string): Promise<SkillCheckerState> {
+    const keys: Record<string, SkillCheckerKey> = {};
+    for (const provider of (await this.deps.providers?.()) ?? []) {
+      keys[provider] = (await this.deps.keyFor?.(teamId, provider)) ?? "none";
+    }
+    return { checker: await this.checker(teamId), keys };
+  }
+
+  /** Sets the AI for checking skills: only a provider this team has a key for. */
+  async setChecker(teamId: string, choice: SkillChecker): Promise<SkillCheckerState> {
+    this.skillsDir(teamId);
+    const key = (await this.deps.keyFor?.(teamId, choice.provider)) ?? "none";
+    if (key === "none") {
+      throw ZelyqError.badRequest(
+        `This team has no key for ${choice.provider}. Add one in Team settings → AI keys, or choose another.`,
+      );
+    }
+    await this.deps.checkerStore?.set(checkerKey(teamId), JSON.stringify(choice));
+    return this.checkerState(teamId);
+  }
+
   /** The folder the agent reads for this team. */
   skillsDir(teamId: string): string {
     if (!/^[A-Za-z0-9_-]+$/.test(teamId)) throw ZelyqError.badRequest("Not a team.");
@@ -195,7 +243,12 @@ export class TeamSkillService {
         installedAt: meta?.installedAt ?? new Date(0).toISOString(),
         installedBy: meta?.installedBy ?? null,
         review: meta?.review
-          ? { allowed: meta.review.allowed, reason: meta.review.reason, at: meta.review.at }
+          ? {
+              allowed: meta.review.allowed,
+              reason: meta.review.reason,
+              at: meta.review.at,
+              ...(meta.review.by ? { by: meta.review.by } : {}),
+            }
           : null,
       });
     }
@@ -442,6 +495,7 @@ export class TeamSkillService {
   /** Everything a team removes when it goes away. */
   async removeTeam(teamId: string): Promise<void> {
     await fs.rm(path.join(this.root, teamId), { recursive: true, force: true });
+    await this.deps.checkerStore?.remove(checkerKey(teamId)).catch(() => undefined);
   }
 
   private async checkRoom(
@@ -704,4 +758,8 @@ async function readFolder(dir: string): Promise<SkillFileBytes[]> {
   }
   await walk(dir, "");
   return files;
+}
+
+function checkerKey(teamId: string): string {
+  return `team:${teamId}:skillChecker`;
 }

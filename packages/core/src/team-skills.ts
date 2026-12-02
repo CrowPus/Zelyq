@@ -37,6 +37,26 @@ export interface TeamSkillReview {
   /** One plain sentence: what it is for, or why it was refused. */
   reason: string;
   at: string;
+  /** The AI that checked it ("openai · gpt-6"), when it got that far. */
+  by?: string;
+}
+
+/**
+ * The AI a team chose to check skills with. There is no default: until a team's admin picks one,
+ * nothing is installed, so a check never runs on an AI or a key nobody assigned to it.
+ */
+export const skillCheckerSchema = z
+  .object({ provider: z.string().min(1).max(40), model: z.string().min(1).max(120) })
+  .strict();
+export type SkillChecker = z.infer<typeof skillCheckerSchema>;
+
+/** Whose key a provider would use for this team. */
+export type SkillCheckerKey = "team" | "server" | "none";
+
+export interface SkillCheckerState {
+  checker: SkillChecker | null;
+  /** For each provider: the team's own key, the server's (the team may use it), or none. */
+  keys: Record<string, SkillCheckerKey>;
 }
 
 export interface TeamSkillSummary {

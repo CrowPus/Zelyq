@@ -9,10 +9,8 @@ const files = [
   { path: "scripts/a.py", bytes: Buffer.from("print('hello')") },
 ];
 const credentials = async () => ({
-  provider: "anthropic",
-  model: "m",
-  apiKey: "k",
-  authMode: "api_key",
+  credentials: { provider: "anthropic", model: "m", apiKey: "k", authMode: "api_key" },
+  by: "anthropic · m",
 });
 
 test("only a clear JSON yes or no is read as a verdict", () => {
@@ -80,9 +78,11 @@ test("however big the skill, the message fits the one-shot limit", () => {
 test("it fails closed: no model, an error, or an unclear answer all refuse", async () => {
   const none = new SkillReviewer({
     agent: { oneShot: async () => ({ text: '{"allowed": true, "reason": "ok"}' }) },
-    credentialsFor: async () => null,
+    credentialsFor: async () => ({ missing: "Choose the AI that checks skills first." }),
   });
-  assert.equal((await none.review("t", files)).allowed, false);
+  const notChosen = await none.review("t", files);
+  assert.equal(notChosen.allowed, false);
+  assert.equal(notChosen.reason, "Choose the AI that checks skills first.");
 
   const failing = new SkillReviewer({
     agent: {
@@ -94,7 +94,7 @@ test("it fails closed: no model, an error, or an unclear answer all refuse", asy
   });
   const failed = await failing.review("t", files);
   assert.equal(failed.allowed, false);
-  assert.match(failed.reason, /could not check this skill \(rate limited\)/);
+  assert.match(failed.reason, /^anthropic · m could not check this skill \(rate limited\)/);
 
   const vague = new SkillReviewer({
     agent: { oneShot: async () => ({ text: "Looks fine to me." }) },
@@ -108,6 +108,6 @@ test("it fails closed: no model, an error, or an unclear answer all refuse", asy
   });
   assert.deepEqual(
     { ...(await clear.review("t", files)), at: "" },
-    { allowed: true, reason: "Builds UIs.", at: "" },
+    { allowed: true, reason: "Builds UIs.", at: "", by: "anthropic · m" },
   );
 });

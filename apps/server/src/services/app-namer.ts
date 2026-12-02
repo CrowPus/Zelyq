@@ -131,3 +131,34 @@ export async function modelCredentials(
     ...(workspace ? { anthropicWorkspaceId: workspace } : {}),
   };
 }
+
+/**
+ * The credentials for exactly the provider and model given: no falling back to another provider
+ * or to the server's main choice. Null when this team has no key for that provider.
+ */
+export async function chosenModelCredentials(
+  settings: SettingsService,
+  teamId: string,
+  choice: { provider: string; model: string },
+) {
+  const provider = choice.provider as Awaited<ReturnType<SettingsService["value"]>>;
+  const apiKey = await settings.apiKeyFor(provider, teamId);
+  if (!apiKey) return null;
+  const baseUrl =
+    provider === "openai"
+      ? await settings.openAIBaseUrl()
+      : provider === "anthropic"
+        ? await settings.anthropicBaseUrl()
+        : provider === "google"
+          ? await settings.googleBaseUrl()
+          : "";
+  const workspace = provider === "anthropic" ? await settings.value("anthropicWorkspaceId") : "";
+  return {
+    provider,
+    model: choice.model,
+    apiKey,
+    authMode: await settings.authModeFor(provider),
+    ...(baseUrl ? { baseUrl } : {}),
+    ...(workspace ? { anthropicWorkspaceId: workspace } : {}),
+  };
+}

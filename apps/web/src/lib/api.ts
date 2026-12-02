@@ -90,6 +90,8 @@ import type {
   SetGitRemoteInput,
   SettingsResponse,
   SignedInSession,
+  SkillChecker,
+  SkillCheckerState,
   Snapshot,
   SshRunnerInput,
   SshRunnerUpdate,
@@ -1261,6 +1263,12 @@ export const api = {
         `/teams/${teamId}/skills/${encodeURIComponent(name)}/update`,
         { method: "POST" },
       ),
+    checker: (teamId: string) => request<SkillCheckerState>(`/teams/${teamId}/skills/checker`),
+    setChecker: (teamId: string, choice: SkillChecker) =>
+      request<SkillCheckerState>(`/teams/${teamId}/skills/checker`, {
+        method: "PUT",
+        body: JSON.stringify(choice),
+      }),
     check: (teamId: string, name: string) =>
       request<{ skill: TeamSkillSummary }>(
         `/teams/${teamId}/skills/${encodeURIComponent(name)}/check`,
