@@ -1180,6 +1180,12 @@ export class ChatGateway {
             assistant.content +=
               afterSplit && !assistant.content ? event.text.trimStart() : event.text;
             break;
+          case "text.retract":
+            assistant.content = assistant.content.slice(
+              0,
+              Math.max(0, assistant.content.length - event.chars),
+            );
+            break;
           case "thinking.delta":
             assistant.thinking = (assistant.thinking ?? "") + event.text;
             break;
@@ -1528,7 +1534,11 @@ export class ChatGateway {
   private broadcast(room: Room, event: AgentEvent): void {
     const payload = JSON.stringify(event);
     if (room.busy) {
-      const isText = event.type === "text.delta" || event.type === "thinking.delta";
+      // A take-back belongs with the words it takes back: kept or dropped together.
+      const isText =
+        event.type === "text.delta" ||
+        event.type === "thinking.delta" ||
+        event.type === "text.retract";
       if (room.live.bytes + payload.length > LIVE_REPLAY_MAX_BYTES) room.live.full = true;
       if (!room.live.full || !isText) {
         room.live.events.push(payload);

@@ -373,6 +373,20 @@ export function reduce(
           }
         : state;
 
+    case "text.retract":
+      return state.streaming
+        ? {
+            ...state,
+            streaming: {
+              ...state.streaming,
+              text: state.streaming.text.slice(
+                0,
+                Math.max(0, state.streaming.text.length - message.chars),
+              ),
+            },
+          }
+        : state;
+
     case "thinking.delta":
       return state.streaming
         ? {

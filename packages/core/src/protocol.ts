@@ -41,6 +41,17 @@ export const agentEventSchema = z.discriminatedUnion("type", [
     text: z.string(),
   }),
 
+  /**
+   * Take back the last `chars` characters of the reply's prose: a step that went off course
+   * (thinking aloud in circles, pasted web text) is removed before the AI tries it again.
+   */
+  z.object({
+    type: z.literal("text.retract"),
+    sessionId: z.string(),
+    messageId: z.string(),
+    chars: z.number().int().nonnegative(),
+  }),
+
   /** Streamed reasoning summary, when the model is configured to return one. */
   z.object({
     type: z.literal("thinking.delta"),

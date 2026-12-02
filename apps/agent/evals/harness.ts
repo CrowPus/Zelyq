@@ -161,6 +161,9 @@ export async function runCase(evalCase: EvalCase, options: RunOptions): Promise<
           case "text.delta":
             result.reply += event.text;
             break;
+          case "text.retract":
+            result.reply = result.reply.slice(0, Math.max(0, result.reply.length - event.chars));
+            break;
           case "tool.start":
             result.toolCalls += 1;
             break;

@@ -42,6 +42,7 @@ import {
   loadApprovedAppTools,
   makeToolTool,
 } from "./app-tools.js";
+import { type DriftKind, driftNote, driftNudge, replyDrift } from "./drift.js";
 import { MediaGuard, mediaGuardMessage } from "./media-guard.js";
 import {
   PROGRAMME_FILE,
@@ -2471,6 +2472,10 @@ export class AgentSession {
           reply += e.text;
           lastText += e.text;
         }
+        if (e.type === "text.retract") {
+          reply = reply.slice(0, Math.max(0, reply.length - e.chars));
+          lastText = lastText.slice(0, Math.max(0, lastText.length - e.chars));
+        }
         if (e.type === "tool.start") afterTool = true;
         if (e.type === "usage") {
           tokIn = e.tokensIn;
@@ -2949,6 +2954,8 @@ export class AgentSession {
     // out mid-work" and only synthesize a fallback in the latter case, or
     // whenever the model's own text is empty regardless of why.
     let stoppedByBreak = false;
+    // One fresh try for a step whose reply went off course (see drift.ts); a second ends the turn.
+    let driftRetryDone = false;
     // A refusal already carries its own `error` event with the model's
     // reason — the fallback synthesis below must not run on top of it, or a
     // refusal ends up with a "finished without providing a summary" body
@@ -3207,12 +3214,15 @@ export class AgentSession {
         // Only retried while this attempt has streamed nothing, so a
         // mid-stream failure or a real prose answer is never re-run.
         const textBeforeStep = assistantText.length;
+        // Set when this step's words went off course: the step is dropped, not recorded.
+        let drift: DriftKind | null = null;
         const result = await (async () => {
           for (let attempt = 0; ; attempt++) {
             // Thinking alone is not an answer. A reply that was only thinking
             // (or a Gemini MALFORMED_FUNCTION_CALL, which maps to "other" with
             // nothing else) used to skip the retry and end the turn as done.
             let textThisAttempt = false;
+            let driftCheckedAt = 0;
             const backoff = async (why: string): Promise<void> => {
               const waitMs = MODEL_RETRY_BASE_MS * 2 ** attempt;
               emit({
@@ -3241,6 +3251,17 @@ export class AgentSession {
                   textThisAttempt = true;
                   assistantText += text;
                   emit({ type: "text.delta", sessionId: this.id, messageId, text });
+                  // Checked every few hundred characters, on this step's words only.
+                  const stepText = assistantText.slice(textBeforeStep);
+                  if (stepText.length - driftCheckedAt >= 300) {
+                    driftCheckedAt = stepText.length;
+                    drift = replyDrift(stepText);
+                    if (drift) {
+                      // Stop the stream; the provider never records this reply in the history.
+                      await turn.return(undefined as never).catch(() => undefined);
+                      return null;
+                    }
+                  }
                 } else {
                   thinkingText += event.text;
                   emit({ type: "thinking.delta", sessionId: this.id, messageId, text: event.text });
@@ -3248,6 +3269,13 @@ export class AgentSession {
                 next = await turn.next();
               }
               const value = next.value;
+              // The last words of a reply with no tool calls, which the checks above may not
+              // have reached yet ("Also Read: … Share it Let Friends Know" at its very end).
+              const stepText = assistantText.slice(textBeforeStep);
+              if (value.toolCalls.length === 0 && stepText.length > driftCheckedAt) {
+                drift = replyDrift(stepText);
+                if (drift) return null;
+              }
               const emptyCompletion =
                 !textThisAttempt &&
                 value.toolCalls.length === 0 &&
@@ -3271,6 +3299,24 @@ export class AgentSession {
         })();
         // The next step is a fresh one unless this one was cut off too (set further down).
         resumingCutOff = false;
+        if (result === null) {
+          // Off course: take the words back off the screen and out of the reply.
+          const kind = drift ?? "thinking_aloud";
+          const taken = assistantText.length - textBeforeStep;
+          assistantText = assistantText.slice(0, textBeforeStep);
+          if (taken > 0)
+            emit({ type: "text.retract", sessionId: this.id, messageId, chars: taken });
+          if (!driftRetryDone) {
+            driftRetryDone = true;
+            this.conversation.addUserMessage(driftNudge(kind));
+            continue;
+          }
+          const note = paragraphAfter(assistantText, driftNote(kind));
+          assistantText += note;
+          emit({ type: "text.delta", sessionId: this.id, messageId, text: note });
+          stoppedByBreak = true;
+          break;
+        }
         this.tokensIn += result.usage.inputTokens;
         this.tokensOut += result.usage.outputTokens;
         this.cacheReadTokens += result.usage.cacheReadInputTokens ?? 0;
