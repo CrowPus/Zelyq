@@ -1,6 +1,14 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import type { GithubSkillPreview, TeamSkillSummary } from "@zelyq/core";
-import { CircleAlert, FolderUp, GraduationCap, RefreshCw, Search, Trash2 } from "lucide-react";
+import type { GithubSkillPreview, RefusedSkill, TeamSkillSummary } from "@zelyq/core";
+import {
+  CircleAlert,
+  FolderUp,
+  GraduationCap,
+  RefreshCw,
+  Search,
+  ShieldCheck,
+  Trash2,
+} from "lucide-react";
 import { type FormEvent, useEffect, useRef, useState } from "react";
 import { api } from "../lib/api";
 import { buildSkillUploadFiles } from "../lib/files";
@@ -33,6 +41,13 @@ export function TeamSkillsPanel({ teamId, canManage }: { teamId: string; canMana
       refresh();
     },
   });
+  const check = useMutation({
+    mutationFn: (name: string) => api.teamSkills.check(teamId, name),
+    onSuccess: () => {
+      setNotice(null);
+      refresh();
+    },
+  });
   const remove = useMutation({
     mutationFn: (name: string) => api.teamSkills.remove(teamId, name),
     onSuccess: () => {
@@ -48,7 +63,7 @@ export function TeamSkillsPanel({ teamId, canManage }: { teamId: string; canMana
       <h2 className="text-sm font-medium text-fg">{t("Skills")}</h2>
       <p className="mt-0.5 text-xs text-fg-secondary">
         {t(
-          "Skills teach this team’s agent how to do a kind of task: a document format, a house style, a framework. Install them from a GitHub repository (the same skill folders Claude Code uses) or upload a folder. They work from the next message, in this team’s apps only.",
+          "Skills teach this team’s agent how to do a kind of task: a document format, a house style, a framework. Install them from a GitHub repository (the same skill folders Claude Code uses) or upload a folder. Each one is checked by the team’s AI first: only skills for making software, with nothing harmful in them, are installed. They work from the next message, in this team’s apps only, and count toward the plan’s storage.",
         )}
       </p>
 
@@ -76,8 +91,13 @@ export function TeamSkillsPanel({ teamId, canManage }: { teamId: string; canMana
             canManage={canManage}
             busy={
               (update.isPending && update.variables === skill.name) ||
-              (remove.isPending && remove.variables === skill.name)
+              (remove.isPending && remove.variables === skill.name) ||
+              (check.isPending && check.variables === skill.name)
             }
+            onCheck={() => {
+              setNotice(null);
+              check.mutate(skill.name);
+            }}
             onUpdate={() => {
               setNotice(null);
               update.mutate(skill.name);
@@ -97,10 +117,10 @@ export function TeamSkillsPanel({ teamId, canManage }: { teamId: string; canMana
         ))}
       </div>
       {notice && <p className="mt-2 text-xs text-success">{notice}</p>}
-      {(update.isError || remove.isError) && (
+      {(update.isError || remove.isError || check.isError) && (
         <p className="mt-2 flex items-start gap-1 text-xs text-danger">
           <CircleAlert size={13} strokeWidth={1.75} className="mt-px shrink-0" />
-          {((update.error ?? remove.error) as Error).message}
+          {((update.error ?? remove.error ?? check.error) as Error).message}
         </p>
       )}
     </section>
@@ -112,15 +132,18 @@ function SkillRow({
   canManage,
   busy,
   onUpdate,
+  onCheck,
   onRemove,
 }: {
   skill: TeamSkillSummary;
   canManage: boolean;
   busy: boolean;
   onUpdate(): void;
+  onCheck(): void;
   onRemove(): void;
 }) {
   const source = skill.source;
+  const usable = skill.review?.allowed === true;
   return (
     <div className="flex items-start gap-3 border-b border-border-default px-4 py-3 last:border-b-0">
       <GraduationCap size={15} strokeWidth={1.75} className="mt-0.5 shrink-0 text-fg-muted" />
@@ -149,11 +172,37 @@ function SkillRow({
             {t("{count, plural, one {# file} other {# files}}", { count: skill.fileCount })}
           </span>
           <span aria-hidden>·</span>
+          <span>{sizeOf(skill.bytes)}</span>
+          <span aria-hidden>·</span>
           <RelativeTime value={skill.installedAt} />
         </p>
+        {usable ? (
+          <p className="mt-1 flex items-start gap-1 text-2xs text-success">
+            <ShieldCheck size={12} strokeWidth={1.75} className="mt-px shrink-0" />
+            {t("Checked: {reason}", { reason: skill.review?.reason ?? "" })}
+          </p>
+        ) : (
+          <p className="mt-1 flex items-start gap-1 text-2xs text-warning">
+            <CircleAlert size={12} strokeWidth={1.75} className="mt-px shrink-0" />
+            {skill.review
+              ? t("The agent does not use this skill: {reason}", { reason: skill.review.reason })
+              : t("Not checked yet, so the agent does not use it. Check it to start using it.")}
+          </p>
+        )}
       </div>
       {canManage && (
-        <div className="flex shrink-0 items-center gap-1">
+        <div className="flex shrink-0 flex-wrap items-center justify-end gap-1">
+          {!usable && (
+            <Button
+              size="sm"
+              variant="secondary"
+              icon={<ShieldCheck size={13} strokeWidth={1.75} />}
+              disabled={busy}
+              onClick={onCheck}
+            >
+              {busy ? t("Checking…") : t("Check")}
+            </Button>
+          )}
           {source.kind === "github" && (
             <Button
               size="sm"
@@ -182,6 +231,12 @@ function SkillRow({
   );
 }
 
+/** A size in plain words. */
+function sizeOf(bytes: number): string {
+  if (bytes < 1024 * 1024) return `${Math.max(1, Math.round(bytes / 1024))} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
 /** A repository name, the same in every language. */
 const EXAMPLE_REPOSITORY = "anthropics/skills";
 
@@ -192,6 +247,7 @@ function InstallFromGithub({ teamId, onInstalled }: { teamId: string; onInstalle
   );
   const [chosen, setChosen] = useState<Set<string>>(new Set());
   const [done, setDone] = useState<string | null>(null);
+  const [refused, setRefused] = useState<RefusedSkill[]>([]);
 
   const find = useMutation({
     mutationFn: (value: string) => api.teamSkills.preview(teamId, value),
@@ -208,13 +264,16 @@ function InstallFromGithub({ teamId, onInstalled }: { teamId: string; onInstalle
         commit: preview!.result.commit,
         paths: [...chosen],
       }),
-    onSuccess: ({ skills }) => {
+    onSuccess: ({ skills, refused: turnedDown }) => {
       setDone(
-        t(
-          "Installed {names}. The agent can use {count, plural, one {it} other {them}} from the next message.",
-          { names: skills.map((skill) => skill.name).join(", "), count: skills.length },
-        ),
+        skills.length
+          ? t(
+              "Installed {names}. The agent can use {count, plural, one {it} other {them}} from the next message.",
+              { names: skills.map((skill) => skill.name).join(", "), count: skills.length },
+            )
+          : null,
       );
+      setRefused(turnedDown);
       setPreview(null);
       setSource("");
       setChosen(new Set());
@@ -225,6 +284,7 @@ function InstallFromGithub({ teamId, onInstalled }: { teamId: string; onInstalle
   const submit = (event: FormEvent) => {
     event.preventDefault();
     setDone(null);
+    setRefused([]);
     install.reset();
     if (source.trim()) find.mutate(source.trim());
   };
@@ -297,45 +357,50 @@ function InstallFromGithub({ teamId, onInstalled }: { teamId: string; onInstalle
               </Button>
             )}
           </div>
-          <ul className="mt-2 max-h-80 divide-y divide-border-default overflow-y-auto rounded-md border border-border-default">
-            {all.map((skill) => {
-              const id = `skill-${skill.path || "root"}`;
-              return (
-                <li key={skill.path} className="flex items-start gap-3 px-3 py-2.5">
-                  <div className="pt-0.5">
-                    <Checkbox
-                      id={id}
-                      checked={chosen.has(skill.path)}
-                      onCheckedChange={(on) => toggle(skill.path, on)}
-                      label={skill.name}
-                    />
-                  </div>
-                  <label htmlFor={id} className="min-w-0 flex-1 cursor-pointer">
-                    <span className="flex flex-wrap items-center gap-1.5 text-sm text-fg">
-                      <span className="break-words">{skill.name}</span>
-                      {skill.installed && <Badge tone="info">{t("Installed: replaces it")}</Badge>}
-                    </span>
-                    <span className="mt-0.5 block text-xs break-words text-fg-secondary">
-                      {skill.description}
-                    </span>
-                    <span className="mt-0.5 block text-2xs break-all text-fg-muted">
-                      {skill.path || "/"} ·{" "}
-                      {t("{count, plural, one {# file} other {# files}}", {
-                        count: skill.fileCount,
-                      })}
-                    </span>
-                  </label>
-                </li>
-              );
-            })}
-          </ul>
+          {all.length > 0 && (
+            <ul className="mt-2 max-h-80 divide-y divide-border-default overflow-y-auto rounded-md border border-border-default">
+              {all.map((skill) => {
+                const id = `skill-${skill.path || "root"}`;
+                return (
+                  <li key={skill.path} className="flex items-start gap-3 px-3 py-2.5">
+                    <div className="pt-0.5">
+                      <Checkbox
+                        id={id}
+                        checked={chosen.has(skill.path)}
+                        onCheckedChange={(on) => toggle(skill.path, on)}
+                        label={skill.name}
+                      />
+                    </div>
+                    <label htmlFor={id} className="min-w-0 flex-1 cursor-pointer">
+                      <span className="flex flex-wrap items-center gap-1.5 text-sm text-fg">
+                        <span className="break-words">{skill.name}</span>
+                        {skill.installed && (
+                          <Badge tone="info">{t("Installed: replaces it")}</Badge>
+                        )}
+                      </span>
+                      <span className="mt-0.5 block text-xs break-words text-fg-secondary">
+                        {skill.description}
+                      </span>
+                      <span className="mt-0.5 block text-2xs break-all text-fg-muted">
+                        {skill.path || "/"} ·{" "}
+                        {t("{count, plural, one {# file} other {# files}}", {
+                          count: skill.fileCount,
+                        })}
+                      </span>
+                    </label>
+                  </li>
+                );
+              })}
+            </ul>
+          )}
           {preview.result.skipped.length > 0 && (
-            <details className="mt-2 text-xs text-fg-secondary">
-              <summary className="cursor-pointer">
+            <div className="mt-2 rounded-md border border-warning/25 bg-warning-subtle px-3 py-2 text-xs text-warning">
+              <p className="flex items-start gap-1 font-medium">
+                <CircleAlert size={13} strokeWidth={1.75} className="mt-px shrink-0" />
                 {t("{count, plural, one {# folder} other {# folders}} cannot be installed", {
                   count: preview.result.skipped.length,
                 })}
-              </summary>
+              </p>
               <ul className="mt-1 space-y-1 pl-4">
                 {preview.result.skipped.map((entry) => (
                   <li key={entry.path} className="break-words">
@@ -343,7 +408,7 @@ function InstallFromGithub({ teamId, onInstalled }: { teamId: string; onInstalle
                   </li>
                 ))}
               </ul>
-            </details>
+            </div>
           )}
           <p className="mt-3 text-2xs text-fg-muted">
             {t(
@@ -358,7 +423,7 @@ function InstallFromGithub({ teamId, onInstalled }: { teamId: string; onInstalle
               icon={install.isPending ? <Spinner /> : undefined}
             >
               {install.isPending
-                ? t("Installing…")
+                ? t("Checking and installing…")
                 : t("Install {count, plural, one {# skill} other {# skills}}", {
                     count: chosen.size,
                   })}
@@ -381,6 +446,23 @@ function InstallFromGithub({ teamId, onInstalled }: { teamId: string; onInstalle
         </div>
       )}
       {done && <p className="mt-3 text-xs text-success">{done}</p>}
+      {refused.length > 0 && (
+        <div className="mt-3 rounded-md border border-warning/25 bg-warning-subtle px-3 py-2 text-xs text-warning">
+          <p className="flex items-start gap-1 font-medium">
+            <CircleAlert size={13} strokeWidth={1.75} className="mt-px shrink-0" />
+            {t("{count, plural, one {# skill was} other {# skills were}} not installed", {
+              count: refused.length,
+            })}
+          </p>
+          <ul className="mt-1 space-y-1 pl-4">
+            {refused.map((entry) => (
+              <li key={entry.path} className="break-words">
+                <span className="font-medium">{entry.name}</span>: {entry.reason}
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
     </div>
   );
 }

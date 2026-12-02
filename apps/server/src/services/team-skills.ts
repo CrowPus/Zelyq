@@ -7,10 +7,13 @@ import {
   type InstallGithubSkillsInput,
   MAX_TEAM_SKILLS,
   parseSkillFile,
+  type RefusedSkill,
   type TeamSkillSource,
   type TeamSkillSummary,
   ZelyqError,
 } from "@zelyq/core";
+import { skillFingerprint } from "@zelyq/core/node";
+import type { SkillReview, SkillReviewer } from "./skill-review.js";
 import {
   checkSkillFiles as checkAny,
   type SkillFileBytes,
@@ -29,7 +32,7 @@ function isText(bytes: Buffer): boolean {
 /** A repository download larger than this is refused: a skill is text, not a monorepo. */
 const MAX_DOWNLOAD_BYTES = 50 * 1024 * 1024;
 /** One file larger than this is never part of a skill. */
-const MAX_FILE_BYTES = TEAM_SKILL_LIMITS.bytes;
+const MAX_FILE_BYTES = 8 * 1024 * 1024;
 /** What one repository may hand over after skipping large files. */
 const MAX_KEPT_BYTES = 64 * 1024 * 1024;
 /** A repository that unpacks past this is refused (anthropics/skills unpacks to ~13MB). */
@@ -37,7 +40,7 @@ const MAX_UNPACKED_BYTES = 96 * 1024 * 1024;
 /** Repository reads at once on this server, all teams together. */
 const MAX_READS_AT_ONCE = 3;
 /** A read kept for the install that follows its preview, when it is this small. */
-const MAX_CACHED_BYTES = 16 * 1024 * 1024;
+const MAX_CACHED_BYTES = 32 * 1024 * 1024;
 /** Hidden folders a skill repository keeps its skills in (Claude Code's own layout). */
 const SKILL_DOT_FOLDERS = new Set([".claude", ".agents"]);
 const SKIPPED_FOLDERS = new Set(["node_modules", ".git"]);
@@ -121,12 +124,24 @@ export interface TeamSkillsDeps {
   fetch?: typeof fetch;
   /** GitHub's API address; a test points it at its own server. */
   githubApi?: string;
+  /** The guard each skill passes before it is installed. */
+  reviewer: Pick<SkillReviewer, "review">;
+  /** The team's plan storage: refuses what does not fit; told when the skills changed. */
+  storage?: {
+    check(teamId: string, addingMb: number): Promise<void>;
+    changed(teamId: string): void;
+  };
 }
 
+/**
+ * Where a skill came from and the guard's verdict, beside it. The agent reads `review` and uses
+ * the skill only when it is allowed and `fingerprint` still matches the folder.
+ */
 interface Meta {
   source: TeamSkillSource;
   installedAt: string;
   installedBy: string | null;
+  review?: SkillReview & { fingerprint: string };
 }
 
 /**
@@ -145,7 +160,7 @@ export class TeamSkillService {
 
   constructor(
     private readonly root: string,
-    private readonly deps: TeamSkillsDeps = {},
+    private readonly deps: TeamSkillsDeps,
   ) {
     this.fetch = deps.fetch ?? fetch;
     this.api = (deps.githubApi ?? "https://api.github.com").replace(/\/+$/, "");
@@ -170,13 +185,18 @@ export class TeamSkillService {
       const parsed = parseSkillFile(raw);
       if (typeof parsed === "string") continue;
       const meta = await this.readMeta(teamId, entry.name);
+      const folder = path.join(dir, entry.name);
       skills.push({
         name: parsed.name,
         description: parsed.description,
-        fileCount: await countFiles(path.join(dir, entry.name)),
+        fileCount: await countFiles(folder),
+        bytes: await folderBytes(folder),
         source: meta?.source ?? { kind: "upload" },
         installedAt: meta?.installedAt ?? new Date(0).toISOString(),
         installedBy: meta?.installedBy ?? null,
+        review: meta?.review
+          ? { allowed: meta.review.allowed, reason: meta.review.reason, at: meta.review.at }
+          : null,
       });
     }
     return skills;
@@ -190,7 +210,7 @@ export class TeamSkillService {
     const skills = await this.list(teamId).catch(() => []);
     if (skills.length === 0) return null;
     const digest = createHash("sha256")
-      .update(JSON.stringify(skills.map((s) => [s.name, s.installedAt, s.source])))
+      .update(JSON.stringify(skills.map((s) => [s.name, s.installedAt, s.source, s.review])))
       .digest("hex")
       .slice(0, 16);
     return { dir: this.skillsDir(teamId), digest };
@@ -233,12 +253,15 @@ export class TeamSkillService {
     };
   }
 
-  /** Installs the chosen folders of a repository, at the commit the person was shown. */
+  /**
+   * Installs the chosen folders of a repository, at the commit the person was shown. Each is
+   * checked first; one the check turns down is not installed and comes back with the reason.
+   */
   async installFromGithub(
     teamId: string,
     userId: string | null,
     input: InstallGithubSkillsInput,
-  ): Promise<TeamSkillSummary[]> {
+  ): Promise<{ skills: TeamSkillSummary[]; refused: RefusedSkill[] }> {
     const ref = parseGithubSource(input.source);
     const downloaded = await this.download(teamId, ref, input.commit);
     const chosen = [...new Set(input.paths)].map((wanted) => {
@@ -254,8 +277,18 @@ export class TeamSkillService {
     if (new Set(names).size !== names.length) {
       throw ZelyqError.badRequest("Two of the chosen folders hold skills with the same name.");
     }
-    await this.checkRoom(teamId, names);
+    await this.checkRoom(
+      teamId,
+      chosen.map(({ found, parsed }) => ({ name: parsed.name, files: found.files })),
+    );
+    const installed: string[] = [];
+    const refused: RefusedSkill[] = [];
     for (const { found, parsed } of chosen) {
+      const review = await this.deps.reviewer.review(teamId, found.files);
+      if (!review.allowed) {
+        refused.push({ path: found.path, name: parsed.name, reason: review.reason });
+        continue;
+      }
       await this.write(teamId, parsed.name, found.files, {
         source: {
           kind: "github",
@@ -266,26 +299,64 @@ export class TeamSkillService {
         },
         installedAt: new Date().toISOString(),
         installedBy: userId,
+        review: { ...review, fingerprint: skillFingerprint(found.files) },
       });
+      installed.push(parsed.name);
     }
+    if (installed.length) this.deps.storage?.changed(teamId);
     const all = await this.list(teamId);
-    return all.filter((skill) => names.includes(skill.name));
+    return { skills: all.filter((skill) => installed.includes(skill.name)), refused };
   }
 
-  /** A skill folder uploaded from the person's computer. */
+  /** A skill folder uploaded from the person's computer; checked like any other. */
   async upload(
     teamId: string,
     userId: string | null,
     files: SkillFileBytes[],
   ): Promise<TeamSkillSummary> {
     const parsed = checkSkillFiles(files);
-    await this.checkRoom(teamId, [parsed.name]);
+    await this.checkRoom(teamId, [{ name: parsed.name, files }]);
+    const review = await this.deps.reviewer.review(teamId, files);
+    if (!review.allowed) {
+      throw ZelyqError.badRequest(`${parsed.name} was not installed: ${review.reason}`);
+    }
     await this.write(teamId, parsed.name, files, {
       source: { kind: "upload" },
       installedAt: new Date().toISOString(),
       installedBy: userId,
+      review: { ...review, fingerprint: skillFingerprint(files) },
     });
+    this.deps.storage?.changed(teamId);
     return (await this.list(teamId)).find((skill) => skill.name === parsed.name)!;
+  }
+
+  /**
+   * Checks an installed skill again (one installed before skills were checked, or one the check
+   * could not reach). Returns it with the new verdict; the agent follows that verdict.
+   */
+  async recheck(teamId: string, name: string): Promise<TeamSkillSummary> {
+    if (!/^[a-z][a-z0-9-]*$/.test(name)) throw ZelyqError.notFound("Skill", name);
+    const meta = await this.readMeta(teamId, name);
+    const dir = path.join(this.skillsDir(teamId), name);
+    const files = await readFolder(dir).catch(() => null);
+    if (!files?.length) throw ZelyqError.notFound("Skill", name);
+    const review = await this.deps.reviewer.review(teamId, files);
+    const metaFile = this.metaFile(teamId, name);
+    await fs.mkdir(path.dirname(metaFile), { recursive: true });
+    await fs.writeFile(
+      metaFile,
+      `${JSON.stringify(
+        {
+          source: meta?.source ?? { kind: "upload" },
+          installedAt: meta?.installedAt ?? new Date().toISOString(),
+          installedBy: meta?.installedBy ?? null,
+          review: { ...review, fingerprint: skillFingerprint(files) },
+        } satisfies Meta,
+        null,
+        2,
+      )}\n`,
+    );
+    return (await this.list(teamId)).find((skill) => skill.name === name)!;
   }
 
   /**
@@ -326,11 +397,20 @@ export class TeamSkillService {
         `That folder now holds a skill named "${parsed.name}". Remove "${name}" and install it again.`,
       );
     }
+    await this.checkRoom(teamId, [{ name, files: found.files }]);
+    const review = await this.deps.reviewer.review(teamId, found.files);
+    if (!review.allowed) {
+      throw ZelyqError.badRequest(
+        `The new version of ${name} was not installed, so the one installed stays: ${review.reason}`,
+      );
+    }
     await this.write(teamId, name, found.files, {
       source: { ...source, commit: downloaded.commit },
       installedAt: new Date().toISOString(),
       installedBy: userId,
+      review: { ...review, fingerprint: skillFingerprint(found.files) },
     });
+    this.deps.storage?.changed(teamId);
     const skill = (await this.list(teamId)).find((entry) => entry.name === name)!;
     return { skill, changed: true };
   }
@@ -343,8 +423,10 @@ export class TeamSkillService {
       () => false,
     );
     if (!exists) throw ZelyqError.notFound("Skill", name);
-    await fs.rm(dir, { recursive: true, force: true });
+    // The record first: a skill without one is never used, even half removed.
     await fs.rm(this.metaFile(teamId, name), { force: true });
+    await fs.rm(dir, { recursive: true, force: true });
+    this.deps.storage?.changed(teamId);
   }
 
   /** Everything a team removes when it goes away. */
@@ -352,7 +434,11 @@ export class TeamSkillService {
     await fs.rm(path.join(this.root, teamId), { recursive: true, force: true });
   }
 
-  private async checkRoom(teamId: string, names: string[]): Promise<void> {
+  private async checkRoom(
+    teamId: string,
+    incoming: Array<{ name: string; files: SkillFileBytes[] }>,
+  ): Promise<void> {
+    const names = incoming.map((skill) => skill.name);
     const existing = new Set((await this.list(teamId)).map((skill) => skill.name));
     const added = names.filter((name) => !existing.has(name)).length;
     if (existing.size + added > MAX_TEAM_SKILLS) {
@@ -360,6 +446,15 @@ export class TeamSkillService {
         `A team can have at most ${MAX_TEAM_SKILLS} skills. Remove some before installing more.`,
       );
     }
+    // The plan's storage: what comes, less what it replaces.
+    let adding = 0;
+    for (const skill of incoming) {
+      adding += skill.files.reduce((sum, file) => sum + file.bytes.length, 0);
+      if (existing.has(skill.name)) {
+        adding -= await folderBytes(path.join(this.skillsDir(teamId), skill.name));
+      }
+    }
+    if (adding > 0) await this.deps.storage?.check(teamId, adding / (1024 * 1024));
   }
 
   private async write(
@@ -575,4 +670,28 @@ async function countFiles(dir: string): Promise<number> {
     count += entry.isDirectory() ? await countFiles(path.join(dir, entry.name)) : 1;
   }
   return count;
+}
+
+async function folderBytes(dir: string): Promise<number> {
+  let total = 0;
+  for (const entry of await fs.readdir(dir, { withFileTypes: true }).catch(() => [])) {
+    const full = path.join(dir, entry.name);
+    total += entry.isDirectory() ? await folderBytes(full) : (await fs.stat(full)).size;
+  }
+  return total;
+}
+
+/** Every plain file of a skill folder, relative to it. */
+async function readFolder(dir: string): Promise<SkillFileBytes[]> {
+  const files: SkillFileBytes[] = [];
+  async function walk(current: string, prefix: string) {
+    for (const entry of await fs.readdir(current, { withFileTypes: true })) {
+      const relative = prefix ? `${prefix}/${entry.name}` : entry.name;
+      const full = path.join(current, entry.name);
+      if (entry.isDirectory()) await walk(full, relative);
+      else if (entry.isFile()) files.push({ path: relative, bytes: await fs.readFile(full) });
+    }
+  }
+  await walk(dir, "");
+  return files;
 }

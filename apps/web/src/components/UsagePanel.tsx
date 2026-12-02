@@ -125,13 +125,14 @@ export function UsagePanel({ teamId, canEdit = false }: { teamId: string; canEdi
               {line.key === "storageMb" && (
                 <p className="mt-1 text-2xs text-fg-muted">
                   {t(
-                    "Apps {apps} · undo points {undoPoints} · Studio {studio} · attachments {attachments} · pipelines {pipelines}",
+                    "Apps {apps} · undo points {undoPoints} · Studio {studio} · attachments {attachments} · pipelines {pipelines} · skills {skills}",
                     {
                       apps: sizeWords(data.storage.apps),
                       undoPoints: sizeWords(data.storage.undoPoints),
                       studio: sizeWords(data.storage.studio),
                       attachments: sizeWords(data.storage.attachments),
                       pipelines: sizeWords(data.storage.pipelines),
+                      skills: sizeWords(data.storage.skills ?? 0),
                     },
                   )}
                 </p>

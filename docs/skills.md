@@ -104,11 +104,30 @@ folder can also be uploaded from your computer.
   fetches the newest commit of the branch it came from.
 - **Private repositories:** connect the team's GitHub in Integrations first;
   the install uses that connection.
-- **Limits:** 30 skills a team; 200 files and 8MB a skill; a description of
-  at most 2000 characters (it is in every chat's instructions). Files the agent
-  cannot read as text (fonts, pictures) are left out of a GitHub install. A
-  repository is read as it downloads and refused past 50MB downloaded or 96MB
-  unpacked; a team reads one at a time.
+- **Checked first:** before a skill is installed (from GitHub, an upload, or an
+  update), the team's own AI reads its SKILL.md, its file list and the start of
+  each script, and allows it only when it is for making software and has
+  nothing harmful in it (taking secrets or personal data, reaching servers the
+  task does not need, hiding what it does, getting around rules, malware, spam,
+  and the like). Anything else is refused with the reason. It fails closed: no
+  AI set up, the AI unreachable, or an unclear answer means not installed. One
+  short AI call per skill, on the team's own AI.
+- **The agent enforces it too:** it uses a team skill only when its record says
+  the check allowed it *and* the folder still has the fingerprint (every path
+  and byte) that was checked. A skill changed afterwards, or installed before
+  checks existed, is not used until it is checked again (the **Check** button).
+  While using one, the agent stops and tells the person if the skill asks for
+  anything harmful.
+- **Size:** counted in the team's plan storage (Usage → Storage, "skills"); an
+  install that does not fit the plan is refused. One install is read in full
+  up to 50MB downloaded / 96MB unpacked, at most 5,000 files and 64MB a skill
+  and 8MB a file, and a description of at most 2,000 characters (it is in every
+  chat's instructions). Files the agent cannot read as text (fonts, pictures)
+  are left out of a GitHub install. A team reads one repository at a time.
+- **Scripts:** a skill's scripts run inside the app, as Claude Code runs them:
+  the agent copies the skill into `.zelyq/skills/<name>/` (kept with the app,
+  never committed, pushed or deployed, and not shown in the file tree) and runs
+  them with `run_command` in the app's sandbox, never on the server.
 - **Hidden folders:** a repository's `.claude/skills/` (where Claude Code keeps
   a project's skills) is read; other hidden folders and `node_modules` are not.
 - **Names:** a team skill with the same name as one of Zelyq's own replaces it

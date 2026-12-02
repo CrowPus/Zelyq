@@ -42,9 +42,9 @@ export function registerTeamSkillRoutes(
   app.post<Team>("/api/teams/:teamId/skills/github/install", async (request, reply) => {
     const user = await admin(request, request.params.teamId);
     const input = installGithubSkillsSchema.parse(request.body);
-    const skills = await teamSkills.installFromGithub(request.params.teamId, user.id, input);
-    reply.status(201);
-    return { skills };
+    const result = await teamSkills.installFromGithub(request.params.teamId, user.id, input);
+    reply.status(result.skills.length ? 201 : 200);
+    return result;
   });
 
   app.post<Team>("/api/teams/:teamId/skills/upload", async (request, reply) => {
@@ -62,6 +62,11 @@ export function registerTeamSkillRoutes(
   app.post<TeamSkill>("/api/teams/:teamId/skills/:name/update", async (request) => {
     const user = await admin(request, request.params.teamId);
     return teamSkills.update(request.params.teamId, user.id, request.params.name);
+  });
+
+  app.post<TeamSkill>("/api/teams/:teamId/skills/:name/check", async (request) => {
+    await admin(request, request.params.teamId);
+    return { skill: await teamSkills.recheck(request.params.teamId, request.params.name) };
   });
 
   app.delete<TeamSkill>("/api/teams/:teamId/skills/:name", async (request, reply) => {

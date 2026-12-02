@@ -5,8 +5,11 @@ import { type ParsedSkillFile, parseSkillFile, ZelyqError } from "@zelyq/core";
 const MAX_TOTAL_BYTES = 2 * 1024 * 1024;
 const MAX_FILES = 50;
 
-/** A team's skills: Anthropic's own document skills carry up to ~110 text files and ~3MB. */
-export const TEAM_SKILL_LIMITS = { files: 200, bytes: 8 * 1024 * 1024, description: 2000 };
+/**
+ * A team's skills. Their size counts against the team's plan storage; these caps only keep one
+ * install a sensible size for the server to read (a logo-design skill: 1,462 files, ~11MB).
+ */
+export const TEAM_SKILL_LIMITS = { files: 5000, bytes: 64 * 1024 * 1024, description: 2000 };
 
 export interface SkillFileBytes {
   /** Relative to the skill's own root. */

@@ -70,6 +70,8 @@ export interface TeamUsage {
     studio: number;
     attachments: number;
     pipelines: number;
+    /** The skills the team installed. */
+    skills: number;
   };
   /** When the files were last measured. */
   measuredAt: string | null;

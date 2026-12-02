@@ -31,13 +31,32 @@ export type TeamSkillSource =
   | { kind: "github"; repo: string; ref: string; path: string; commit: string }
   | { kind: "upload" };
 
+/** The guard's verdict: whether the skill is about building software and free of harm. */
+export interface TeamSkillReview {
+  allowed: boolean;
+  /** One plain sentence: what it is for, or why it was refused. */
+  reason: string;
+  at: string;
+}
+
 export interface TeamSkillSummary {
   name: string;
   description: string;
   fileCount: number;
+  /** Bytes on disk, counted in the team's plan storage. */
+  bytes: number;
   source: TeamSkillSource;
   installedAt: string;
   installedBy: string | null;
+  /** Null: installed before skills were checked; the agent does not use it until checked. */
+  review: TeamSkillReview | null;
+}
+
+/** A chosen skill the check turned down: not installed. */
+export interface RefusedSkill {
+  path: string;
+  name: string;
+  reason: string;
 }
 
 /** One skill a repository offers, as the preview shows it before anything is installed. */

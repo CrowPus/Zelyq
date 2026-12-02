@@ -77,6 +77,7 @@ import type {
   ProjectVariableUpdate,
   PullRequestResult,
   PushToRemoteInput,
+  RefusedSkill,
   RegistryPluginDetail,
   RegistryPluginSummary,
   Role,
@@ -1243,10 +1244,13 @@ export const api = {
         body: JSON.stringify({ source }),
       }),
     install: (teamId: string, input: InstallGithubSkillsInput) =>
-      request<{ skills: TeamSkillSummary[] }>(`/teams/${teamId}/skills/github/install`, {
-        method: "POST",
-        body: JSON.stringify(input),
-      }),
+      request<{ skills: TeamSkillSummary[]; refused: RefusedSkill[] }>(
+        `/teams/${teamId}/skills/github/install`,
+        {
+          method: "POST",
+          body: JSON.stringify(input),
+        },
+      ),
     upload: (teamId: string, input: UploadSkillInput) =>
       request<{ skill: TeamSkillSummary }>(`/teams/${teamId}/skills/upload`, {
         method: "POST",
@@ -1255,6 +1259,11 @@ export const api = {
     update: (teamId: string, name: string) =>
       request<{ skill: TeamSkillSummary; changed: boolean }>(
         `/teams/${teamId}/skills/${encodeURIComponent(name)}/update`,
+        { method: "POST" },
+      ),
+    check: (teamId: string, name: string) =>
+      request<{ skill: TeamSkillSummary }>(
+        `/teams/${teamId}/skills/${encodeURIComponent(name)}/check`,
         { method: "POST" },
       ),
     remove: (teamId: string, name: string) =>

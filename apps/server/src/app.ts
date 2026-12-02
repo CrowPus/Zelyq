@@ -67,7 +67,7 @@ import { AgentOAuthService } from "./services/agent-oauth.js";
 import { AgentPlatform } from "./services/agent-platform.js";
 import { AgentReferenceStore } from "./services/agent-references.js";
 import { AgentService } from "./services/agents.js";
-import { AppNamer } from "./services/app-namer.js";
+import { AppNamer, modelCredentials } from "./services/app-namer.js";
 import { AttachmentService } from "./services/attachments.js";
 import { AuthService } from "./services/auth.js";
 import { CommunityStars, ZELYQ_REPOSITORY } from "./services/community.js";
@@ -119,6 +119,7 @@ import { ProjectVariableService } from "./services/project-variables.js";
 import { ProjectService } from "./services/projects.js";
 import { resolveSecretKey, SecretBox } from "./services/secrets.js";
 import { SettingsService } from "./services/settings.js";
+import { SkillReviewer } from "./services/skill-review.js";
 import { SkillUploadService } from "./services/skill-uploads.js";
 import { SpeechService } from "./services/speech.js";
 import { AppSleep, wakingRuntime } from "./services/storage/app-sleep.js";
@@ -734,9 +735,12 @@ export async function buildServer(config: ServerConfig): Promise<ZelyqServer> {
   // Attachments sleep with their app: reading or adding one wakes it first.
   if (appSleep) attachments.guard = (projectId, work) => appSleep.during(projectId, work);
   // What each team uses, and what its plan allows (one plan, Unlimited, until an admin sets more).
+  const teamSkillsDir =
+    config.teamSkillsDir ?? path.join(path.dirname(config.uploadedSkillsDir), "team-skills");
   const usage = new UsageService(store, {
     workspaceDir,
     attachmentsDir: config.attachmentsDir,
+    teamSkillsDir,
   });
   if (appSleep) {
     usage.sleeper = appSleep;
@@ -791,10 +795,20 @@ export async function buildServer(config: ServerConfig): Promise<ZelyqServer> {
     service.limits = usage;
   }
   const skillUploads = new SkillUploadService(config.uploadedSkillsDir);
-  const teamSkills = new TeamSkillService(
-    config.teamSkillsDir ?? path.join(path.dirname(config.uploadedSkillsDir), "team-skills"),
-    { githubToken: (teamId, repo) => gitHosts.tokenFor(teamId, repo) },
-  );
+  const teamSkills = new TeamSkillService(teamSkillsDir, {
+    githubToken: (teamId, repo) => gitHosts.tokenFor(teamId, repo),
+    // Every skill is checked by the team's own model before it is installed.
+    reviewer: new SkillReviewer({
+      agent,
+      credentialsFor: (teamId) =>
+        settings.forTeam(teamId, () => modelCredentials(settings, teamId)),
+    }),
+    // Its size counts against the team's plan storage.
+    storage: {
+      check: (teamId, addingMb) => usage.check(teamId, "storageMb", Math.ceil(addingMb)),
+      changed: (teamId) => void usage.measure(teamId).catch(() => undefined),
+    },
+  });
   // A team that goes takes its installed skills with it.
   const removeTeamRecords = store.teams.remove.bind(store.teams);
   store.teams.remove = async (teamId) => {
