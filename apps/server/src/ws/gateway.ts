@@ -1375,7 +1375,14 @@ export class ChatGateway {
     }
     const recorded = await this.recordedAppSkills(projectId);
     const kept = recorded.filter((entry) => entry.name !== skill.name);
-    if (kept.length >= MAX_APP_SKILLS) return;
+    if (kept.length >= MAX_APP_SKILLS) {
+      // Another chat filled the app's places first. This chat's session no longer matches the
+      // records, so its next turn starts afresh with what was kept.
+      this.log.info(
+        `app skill ${skill.name} not recorded for ${projectId}: the app has ${MAX_APP_SKILLS}`,
+      );
+      return;
+    }
     await this.store.settings.set(appSkillsKey(projectId), JSON.stringify([...kept, skill]));
   }
 

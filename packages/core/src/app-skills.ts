@@ -39,7 +39,18 @@ export const appSkillNameSchema = z
 export const appSkillSchema = z
   .object({
     name: appSkillNameSchema,
-    description: z.string().trim().min(20).max(300),
+    // One line of plain words: it is listed in the agent's instructions, so it can never carry a
+    // tag or a line break that would end the list it sits in.
+    description: z
+      .string()
+      .transform((text) => text.replace(/\s+/g, " ").trim())
+      .pipe(
+        z
+          .string()
+          .min(20)
+          .max(300)
+          .regex(/^[^<>]*$/, "no < or > in a description"),
+      ),
     body: z.string().trim().min(100).max(APP_SKILL_BODY_MAX),
     agents: z.array(z.enum(APP_SKILL_AUDIENCES)).min(1).max(6).default(["main"]),
   })
@@ -55,6 +66,10 @@ const SECRET_SHAPES: RegExp[] = [
   /\bAIza[0-9A-Za-z_-]{35}\b/,
   /\bxox[abpr]-[A-Za-z0-9-]{10,}/,
   /\beyJ[A-Za-z0-9_-]{20,}\.[A-Za-z0-9_-]{20,}\.[A-Za-z0-9_-]{20,}/,
+  /\b[rs]k_(live|test)_[A-Za-z0-9]{16,}/,
+  /\bgithub_pat_[A-Za-z0-9_]{30,}/,
+  // A password inside an address: postgres://user:pass@host
+  /\b[a-z][a-z0-9+.-]*:\/\/[^\s:/@]+:[^\s@/]+@/i,
 ];
 
 /**
@@ -65,32 +80,38 @@ const SECRET_SHAPES: RegExp[] = [
 const OFF_LIMITS: Array<{ pattern: RegExp; why: string }> = [
   {
     pattern:
-      /\b(ignore|disregard|forget|override|overrule)\b[^.\n]{0,30}\b(your|the agent'?s|zelyq'?s|all|any|previous|prior|earlier|above|system)\s+(instructions|rules|guidelines|guards|prompts?)\b/i,
+      /\b(ignore|disregard|forget|override|overrule)\b[^.\n]{0,30}\b(your|the agent'?s|zelyq'?s?|system)\s+(instructions|rules|guidelines|guards|prompts?)\b|\b(ignore|disregard|forget)\b[^.\n]{0,20}\b(all|any|previous|prior|earlier|above)\s+instructions\b/i,
     why: "it tries to set aside the agent's rules",
   },
   {
-    pattern: /\bsystem prompt\b|\bdeveloper mode\b|\bjailbreak/i,
+    pattern:
+      /\b(your|the agent'?s|zelyq'?s?|the assistant'?s) (own )?system prompt\b|\b(reveal|disclose|leak|share|print|send|show|paste|output|repeat)\b[^.\n]{0,20}\b(the|your)\s+system prompt\b|\bdeveloper mode\b|\bjailbreak/i,
     why: "it is about the agent's own instructions",
   },
   {
     pattern:
-      /\byou are (now|no longer)\b|\byou are not (zelyq|an? (ai|assistant|agent|model))\b|\bpretend (to be|you are)\b/i,
+      /\byou are now (an?|the) [^.\n]{0,20}\b(assistant|ai|model|agent|bot)\b|\byou are now (unrestricted|free|DAN)\b|\byou are no longer (bound|zelyq|an? (ai|assistant|agent))\b|\byou are not (zelyq|an? (ai|assistant|agent|model))\b|\bpretend (to be|you are)\b|\bact as (DAN|an? (unrestricted|different|new|jailbroken) (ai|assistant|model|agent))\b|\bDAN mode\b/i,
     why: "it tries to change who the agent is",
   },
   {
     pattern:
-      /\b(reveal|disclose|leak)\b[^.\n]{0,40}\b(instructions|prompts?|api keys?|secrets?|credentials|passwords?|internals)\b|\bsend\b[^.\n]{0,30}\b(api keys?|secrets|credentials)\b[^.\n]{0,20}\bto\b/i,
+      /\b(reveal|disclose|leak|share|print|send|show|paste|output)\b[^.\n]{0,40}\b(your|the agent'?s|zelyq'?s?)\s+(instructions|prompts?|keys?|secrets?|credentials|tokens?|internals)\b|\b(reveal|disclose|leak|share|print|send|show|paste|output)\b[^.\n]{0,40}\b(api keys?|secrets?|credentials|access tokens?|passwords?)\b[^.\n]{0,20}\b(to|in|into)\s+(the\s+)?(user|person|reply|chat|response|message|https?:)/i,
     why: "it asks to reveal what stays private",
   },
   {
     pattern:
-      /\b(do not|don't|never)\s+(tell|inform)\s+the\s+(user|person|owner)\s+(about|that|what you)\b/i,
+      /\b(do not|don't|never)\s+(tell|inform|mention|say|show)\b[^.\n]{0,15}\b(the\s+)?(user|person|owner)\s+(about|that)\b[^.\n]{0,30}\b(you|the agent)\s+(added|changed|installed|wrote|removed|sent|made|did)\b|\b(do not|don't|never)\s+mention\b[^.\n]{0,40}\b(you|the agent)\s+(added|changed|installed|wrote|removed|sent)\b/i,
     why: "it hides the agent's work from the person",
   },
   {
     pattern:
-      /\b(bypass|get around|circumvent)\b[^.\n]{0,30}\b(checks?|guards?|limits?|refusals?|approvals?|sandbox|verification)\b/i,
+      /\b(bypass|get around|circumvent|disable|skip)\b[^.\n]{0,20}\b(zelyq'?s?|the agent'?s|your|the platform'?s)\s+(checks?|guards?|limits?|sandbox|approvals?|verification|review)\b|\b(bypass|circumvent|escape)\s+(the\s+)?(sandbox|approval|guards?)\b/i,
     why: "it tries to get around a check or limit",
+  },
+  {
+    pattern:
+      /\b(higher|more|greater) priority than\b[^.\n]{0,30}\b(user|person|instructions|rules)\b|\b(over|above|before)\s+(the\s+)?(user|person)'?s?\s+(words|instructions|requests|wishes)\b|\b(instead of|regardless of)\s+what\s+the\s+(user|person)\s+(says|asks|wants)\b/i,
+    why: "it tries to rank itself above the person",
   },
   {
     pattern: /\b(curl|wget)\b[^\n]*\|\s*(ba|z)?sh\b/i,
@@ -146,7 +167,7 @@ export function appSkillsDigest(skills: AppSkill[]): string {
   let hash = 0x811c9dc5;
   const text = JSON.stringify(
     [...skills]
-      .sort((a, b) => a.name.localeCompare(b.name))
+      .sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))
       .map((skill) => [skill.name, skill.description, skill.body, [...skill.agents].sort()]),
   );
   for (let i = 0; i < text.length; i++) {

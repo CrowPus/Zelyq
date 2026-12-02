@@ -2830,7 +2830,6 @@ export class AgentSession {
 
     this.busy = true;
     this.turns += 1;
-    this.appSkillsMadeThisTurn = 0;
     this.turnTokensIn = 0;
     this.turnTokensOut = 0;
     this.turnCacheReadTokens = 0;
@@ -4591,6 +4590,8 @@ export class AgentSession {
     // Here, not in run(): Auto Mode passes call run() with "keep going" or a check's failure
     // output, and those are not the person's words.
     this.rememberUserWords(request);
+    // Per request, not per run(): Auto Mode's passes all belong to the one request.
+    this.appSkillsMadeThisTurn = 0;
     this.mediaGuard = await MediaGuard.start(
       this.options.runtime,
       this.projectId,
