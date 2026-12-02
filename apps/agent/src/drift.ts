@@ -18,7 +18,8 @@ function prose(text: string): string {
 }
 
 /** "Wait!" / "Wait," / "Ah!" / "Hmm," opening a sentence: an AI reasoning to itself. */
-const SELF_TALK = /(?:^|[.!?:][ \t]+|\n[ \t]*)(?:Wait[!,.]|Ah[!,]|Hmm[,.!]|Oh wait\b|Actually, wait\b)/g;
+const SELF_TALK =
+  /(?:^|[.!?:][ \t]+|\n[ \t]*)(?:Wait[!,.]|Ah[!,]|Hmm[,.!]|Oh wait\b|Actually, wait\b)/g;
 
 /** Boilerplate of news and blog pages, never of an AI's answer about an app. */
 const WEB_BOILERPLATE = [
