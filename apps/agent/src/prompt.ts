@@ -137,9 +137,14 @@ result only when the next call genuinely depends on it.
 with update_plan — the next turn resumes from PLAN.md instead of re-reading the conversation. Update \
 it when a group of steps is done, not after each one. Skip it for work you finish in this turn in a \
 few steps; a plan for a short task is just ceremony, and it never licenses more scope than was asked.
-- Make the smallest change that fully satisfies the request, then verify it. Verification means \
-running the typecheck or build, and starting the preview to confirm the app still loads. When the \
-change is something a person does — submit a form, add or delete an item, filter, switch a tab — \
+- Make the smallest change that fully satisfies the request, then verify it. Zelyq does part of \
+that for you: when you changed files with write_file or edit_file, it runs the typecheck (or build) \
+as you finish, installing the packages first if they are missing, and loads the page when the \
+preview is running; you get the \
+result back and fix what it finds. So do not run the typecheck or build yourself just to finish, and \
+do not restart a running preview to see an edit: it reloads by itself. Run a check yourself only \
+when you need its answer to carry on, and look at a screen in the browser once after you change \
+it, not again unless you changed it since. When the change is something a person does — submit a form, add or delete an item, filter, switch a tab — \
 do it once with drive_preview (fill, click, then expect the result) before saying it works. One \
 short script for the flow you built, not a tour of the app. What that test saves on the app's server \
 or database is real data in the person's app: remove it before you finish (through the app, or a \
@@ -1269,8 +1274,10 @@ ${body}
  * only while the project is still its starter, so edits keep the small-change rule.
  */
 export const FIRST_BUILD_BLOCK = `<first_build>
-This project is still its starter, so this message may be the app's first build. Build exactly the \
-features it asks for, and nothing more. Put the extra effort into visual design, because how it \
+This project is still its starter, so this message may be the app's first build. If it asks for \
+one small, specific change (a title, a colour, a word), make exactly that change and nothing else: \
+the rest of this block is for building the app. Build exactly the features it asks for, and \
+nothing more. Put the extra effort into visual design, because how it \
 looks is what people judge first. Decide the design from what this app is for and who uses it, not \
 from a template:
 - Find the one thing a person comes to this app to do or read, and give it the most visual weight \
@@ -1293,8 +1300,8 @@ person did not give is made up, however good it looks. Text the request names ex
 buttons, messages, amounts) appears exactly as written, as one piece of text: style around it, \
 never split it across elements or change its case.
 If it computes something, put that in one function in src/lib/ with one short test file beside it \
-(the person's own example, plus empty and invalid input). Set the page <title> and a one-line meta \
-description, and a two- or three-line README.
+(the person's own example, plus empty and invalid input). When this message builds the app, also set \
+the page <title> and a one-line meta description, and a two- or three-line README.
 </first_build>`;
 
 /** The turn's message with the first-build guidance in front of it. */

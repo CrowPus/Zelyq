@@ -4805,6 +4805,35 @@ export class AgentSession {
       }
     }
     if (check.script) {
+      // Packages not installed yet (a fresh app whose preview never started): install them here,
+      // once, instead of failing with "tsc: not found" and leaving the model to spend a round on
+      // an install and another on checking again. Never while the preview is starting (it is
+      // installing in the same folder), and only with the app's own package manager: a lockfile
+      // it does not have would be a change nobody asked for.
+      const starting = await context.runtime
+        .previewStatus(context.projectId)
+        .then((preview) => preview.status === "starting")
+        .catch(() => false);
+      if (!starting) {
+        const install = await context.runtime
+          .exec(context.projectId, {
+            command:
+              "if [ -f package.json ] && [ ! -d node_modules ] && " +
+              "grep -qE '\"(dev)?[dD]ependencies\"' package.json; then " +
+              "if [ -f pnpm-lock.yaml ]; then corepack pnpm install --frozen-lockfile; " +
+              "elif [ -f yarn.lock ]; then corepack yarn install --frozen-lockfile; " +
+              "elif [ -f package-lock.json ]; then npm ci --no-audit --no-fund; " +
+              "else npm install --no-audit --no-fund; fi; fi",
+            timeoutMs: 300_000,
+            signal: context.signal,
+          })
+          .catch(() => null);
+        if (install && install.exitCode !== 0 && !install.stopped) {
+          parts.push(
+            `Installing the packages failed (exit ${install.exitCode}):\n${stripAnsi(install.stderr || install.stdout).slice(-2000)}`,
+          );
+        }
+      }
       const result = await context.runtime.exec(context.projectId, {
         command: `npm run ${check.script}`,
         timeoutMs: 120_000,

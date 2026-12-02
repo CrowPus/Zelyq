@@ -1,8 +1,8 @@
 import type { Page } from "playwright";
 import { z } from "zod";
-import { openBrowser } from "./browser-sandbox.js";
 import { previewTarget } from "./preview.js";
 import { defineTool, type ToolContext, type ToolResult } from "./types.js";
+import { previewContext } from "./warm-browser.js";
 
 /**
  * Looking at the running preview: what it renders, whether it throws, which
@@ -40,10 +40,16 @@ const SETTLE_MS = 3000;
 
 export async function withPage(
   context: ToolContext,
-  options: { width?: number; height?: number; path?: string | undefined },
+  options: {
+    width?: number;
+    height?: number;
+    path?: string | undefined;
+    /** Already asked for this call: each ask is a trip into the app's sandbox. */
+    preview?: Awaited<ReturnType<ToolContext["runtime"]["previewStatus"]>>;
+  },
   action: (page: Page, telemetry: Telemetry) => Promise<ToolResult>,
 ): Promise<ToolResult> {
-  const preview = await context.runtime.previewStatus(context.projectId);
+  const preview = options.preview ?? (await context.runtime.previewStatus(context.projectId));
   if (preview.status !== "running" || !preview.url) {
     return {
       output: `The preview isn't running (${preview.status}). Start it with start_preview first.`,
@@ -58,11 +64,13 @@ export async function withPage(
     };
   }
 
-  const browser = await openBrowser({ trustedOrigin: new URL(preview.url).origin });
+  // A warm browser for this preview, shared by checks that come close together; this check gets
+  // a fresh context of its own.
+  const opened = await previewContext(new URL(preview.url).origin, {
+    viewport: { width: options.width ?? 1280, height: options.height ?? 800 },
+  });
   try {
-    const browserContext = await browser.newContext({
-      viewport: { width: options.width ?? 1280, height: options.height ?? 800 },
-    });
+    const browserContext = opened.context;
     const page = await browserContext.newPage();
     const telemetry: Telemetry = {
       url: target,
@@ -95,7 +103,7 @@ export async function withPage(
       isError: true,
     };
   } finally {
-    await browser.close().catch(() => undefined);
+    await opened.close();
   }
 }
 
@@ -255,21 +263,27 @@ export const testResponsiveLayoutTool = defineTool({
     // One picture per width for the person, so they see what was checked. Not for the model:
     // the check's numbers are its answer, and pictures would cost it tokens for nothing.
     const shots: NonNullable<ToolResult["shots"]> = [];
+    // Asked once for every width.
+    const preview = await context.runtime.previewStatus(context.projectId);
     for (const width of input.widths ?? [375, 768, 1280]) {
-      const result = await withPage(context, { width, height, path: input.path }, async (page) => {
-        const report = await page.evaluate(OVERFLOW_CHECK);
-        const shot = await page.screenshot({ type: "jpeg", quality: 55 }).catch(() => null);
-        if (shot) {
-          shots.push({
-            mimeType: "image/jpeg",
-            data: shot.toString("base64"),
-            width,
-            height,
-            ...(input.path && input.path !== "/" ? { path: input.path } : {}),
-          });
-        }
-        return json(report);
-      });
+      const result = await withPage(
+        context,
+        { width, height, path: input.path, preview },
+        async (page) => {
+          const report = await page.evaluate(OVERFLOW_CHECK);
+          const shot = await page.screenshot({ type: "jpeg", quality: 55 }).catch(() => null);
+          if (shot) {
+            shots.push({
+              mimeType: "image/jpeg",
+              data: shot.toString("base64"),
+              width,
+              height,
+              ...(input.path && input.path !== "/" ? { path: input.path } : {}),
+            });
+          }
+          return json(report);
+        },
+      );
       if (result.isError) return result;
       results.push({ width, height, ...JSON.parse(result.output) });
     }

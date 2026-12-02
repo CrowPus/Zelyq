@@ -60,8 +60,15 @@ const MAX_BROWSERS = 3;
 let openBrowsers = 0;
 const waiting: (() => void)[] = [];
 
+/** Called when a browser has to wait for a slot: idle warm browsers give theirs up. */
+let onSlotPressure: (() => void) | null = null;
+export function whenBrowserSlotsRunOut(callback: () => void): void {
+  onSlotPressure = callback;
+}
+
 async function acquireBrowserSlot(): Promise<() => void> {
   if (openBrowsers >= MAX_BROWSERS) {
+    onSlotPressure?.();
     await new Promise<void>((resolve) => waiting.push(resolve));
   } else {
     openBrowsers += 1;

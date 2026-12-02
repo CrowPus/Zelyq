@@ -1,6 +1,6 @@
 import { z } from "zod";
-import { openBrowser } from "./browser-sandbox.js";
 import { defineTool, type ToolResult, truncate } from "./types.js";
+import { previewContext } from "./warm-browser.js";
 
 export const startPreviewTool = defineTool({
   name: "start_preview",
@@ -170,17 +170,16 @@ export async function capturePage(
   // and its address comes from the runtime, never from the caller.
   const previewUrl = options.previewUrl ?? url;
   if (!previewTarget(previewUrl, url)) throw new Error("Not a page inside the preview.");
-  const browser = await openBrowser({ trustedOrigin: new URL(previewUrl).origin });
+  const opened = await previewContext(new URL(previewUrl).origin, {
+    viewport: { width: options.width, height: options.height },
+  });
   try {
-    const context = await browser.newContext({
-      viewport: { width: options.width, height: options.height },
-    });
-    const page = await context.newPage();
+    const page = await opened.context.newPage();
     await page.goto(url, { waitUntil: "load", timeout: 30_000 });
     if (options.settleMs) await page.waitForTimeout(options.settleMs);
     return await page.screenshot({ type: "jpeg", quality: options.quality ?? 70 });
   } finally {
-    await browser.close().catch(() => undefined);
+    await opened.close();
   }
 }
 
