@@ -20,7 +20,7 @@ export function looksOutOfMemory(log: string): boolean {
     /\bENOMEM\b/.test(tail) ||
     /Allocation failed/i.test(tail) ||
     // A shell reports a child the kernel killed with SIGKILL as "Killed" on a line of its own.
-    /(^|\n)\s*Killed\s*(\n|$)/.test(tail) ||
+    /^[ \t]*Killed[ \t]*$/m.test(tail) ||
     /\bexit code 137\b|\bexited with code 137\b|signal SIGKILL/i.test(tail)
   );
 }

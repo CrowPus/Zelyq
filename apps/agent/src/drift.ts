@@ -18,14 +18,14 @@ function prose(text: string): string {
 }
 
 /** "Wait!" / "Wait," / "Ah!" / "Hmm," opening a sentence: an AI reasoning to itself. */
-const SELF_TALK = /(?:^|[.!?:]\s+|\n\s*)(?:Wait[!,.]|Ah[!,]|Hmm[,.!]|Oh wait\b|Actually, wait\b)/g;
+const SELF_TALK = /(?:^|[.!?:][ \t]+|\n[ \t]*)(?:Wait[!,.]|Ah[!,]|Hmm[,.!]|Oh wait\b|Actually, wait\b)/g;
 
 /** Boilerplate of news and blog pages, never of an AI's answer about an app. */
 const WEB_BOILERPLATE = [
   /Share it,? Let Friends Know/i,
   /<strong>\s*(?:Also Read|Read Also|Related(?: Posts?| News)?)\s*:?\s*<\/strong>/i,
-  /(?:^|\n)\s*(?:Also Read|Read Also)\s*:\s*(?:\n|$)/i,
-  /(?:^|\n)\s*(?:Click here to subscribe|Subscribe to our newsletter|Follow us on (?:Facebook|Twitter|Instagram))\b/i,
+  /^[ \t]*(?:Also Read|Read Also)[ \t]*:[ \t]*$/im,
+  /^[ \t]*(?:Click here to subscribe|Subscribe to our newsletter|Follow us on (?:Facebook|Twitter|Instagram))\b/im,
 ];
 
 /** Why the reply so far has gone off course, or null. */
