@@ -6,6 +6,7 @@ import { test } from "node:test";
 import { BLIND_EDITS_ALLOWED, BlindLayoutGuard, visualComplaint } from "../src/blind-layout.js";
 import type { AgentConfig } from "../src/config.js";
 import { replyDrift } from "../src/drift.js";
+import { longChatThreshold } from "../src/long-chat.js";
 import type {
   Conversation,
   ModelProvider,
@@ -259,4 +260,23 @@ test("in a turn: the third blind change to the same component is refused", async
     [false, false, true],
   );
   assert.match(writes[2]?.result ?? "", /measure first/i);
+});
+
+test("a long chat: the reply ends with a pointer to New chat; a short one does not", async () => {
+  const big: Step = {
+    events: [{ type: "text", text: "Added the search." }],
+    result: {
+      toolCalls: [],
+      stopReason: "end_turn",
+      usage: { inputTokens: 40_000, outputTokens: 10, cacheReadInputTokens: 150_000 },
+    },
+  };
+  const long = await run([big]);
+  assert.match(long.seen, /^Added the search\.\n\n_This chat is long: .*about 190k tokens/);
+  assert.match(long.seen, /New chat/);
+  assert.equal(long.saved, long.seen);
+  const short = await run([streamed("Added the search.")]);
+  assert.equal(short.seen, "Added the search.");
+  assert.equal(longChatThreshold({ ZELYQ_LONG_CHAT_TOKENS: "0" }), 0);
+  assert.equal(longChatThreshold({}), 120_000);
 });

@@ -44,6 +44,7 @@ import {
 } from "./app-tools.js";
 import { BlindLayoutGuard, visualComplaint } from "./blind-layout.js";
 import { type DriftKind, driftNote, driftNudge, replyDrift } from "./drift.js";
+import { longChatNote, longChatThreshold } from "./long-chat.js";
 import { MediaGuard, mediaGuardMessage } from "./media-guard.js";
 import {
   PROGRAMME_FILE,
@@ -1545,6 +1546,8 @@ export class AgentSession {
   // Presence is capability, not instruction: the prompt and each pass tool's
   // own description already bind these to an explicit user ask.
   private readonly liveTools: ToolDefinition[];
+  /** The long-chat note was said in this chat already (see long-chat.ts). */
+  private longChatNoted = false;
   /** This app's own tools and `make_tool`, run from here and never from the shared list. */
   private readonly appToolsByName = new Map<string, ZelyqTool>();
   /** Recorded tools still to load (at the first turn, which has the app's files to hand). */
@@ -2960,6 +2963,8 @@ export class AgentSession {
     let driftRetryDone = false;
     // One send-back for a reply that claims testing no tool did (see tested-claim.ts).
     let testedClaimDone = false;
+    // What the AI read on this turn's last step: the chat's real size right now.
+    let lastPromptTokens = 0;
     // A refusal already carries its own `error` event with the model's
     // reason — the fallback synthesis below must not run on top of it, or a
     // refusal ends up with a "finished without providing a summary" body
@@ -3329,6 +3334,10 @@ export class AgentSession {
         this.tokensOut += result.usage.outputTokens;
         this.cacheReadTokens += result.usage.cacheReadInputTokens ?? 0;
         this.cacheCreationTokens += result.usage.cacheCreationInputTokens ?? 0;
+        lastPromptTokens =
+          result.usage.inputTokens +
+          (result.usage.cacheReadInputTokens ?? 0) +
+          (result.usage.cacheCreationInputTokens ?? 0);
         this.turnTokensIn += result.usage.inputTokens;
         this.turnTokensOut += result.usage.outputTokens;
         this.turnCacheReadTokens += result.usage.cacheReadInputTokens ?? 0;
@@ -4382,6 +4391,22 @@ export class AgentSession {
         // No status line at all: keep what the last step decided — a turn
         // that used its whole budget continues, one that simply answered
         // does not.
+      }
+
+      // A chat long enough to hurt: said once, at the end of a reply that otherwise ended well.
+      const longChat = longChatThreshold();
+      if (
+        longChat > 0 &&
+        lastPromptTokens >= longChat &&
+        !this.longChatNoted &&
+        !refused &&
+        !signal.aborted &&
+        assistantText.trim()
+      ) {
+        this.longChatNoted = true;
+        const note = paragraphAfter(assistantText, longChatNote(lastPromptTokens));
+        assistantText += note;
+        emit({ type: "text.delta", sessionId: this.id, messageId, text: note });
       }
 
       // Said on screen, not left to the model's summary: a turn whose own
