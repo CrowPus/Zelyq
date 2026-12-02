@@ -117,7 +117,6 @@ export function registerProjectRoutes(
     },
   );
 
-  /** Guidance the agent saved for this app (App skills), each with whom it is for. */
   /** The app's chats, newest first: when each began, its first words, how long it ran. */
   app.get<{ Params: { id: string } }>("/api/projects/:id/chats", async (request) => {
     const user = access.requireUser(request);
@@ -126,15 +125,14 @@ export function registerProjectRoutes(
     const sessions = await deps.chats.sessions.listForProject(request.params.id);
     const chats = [];
     for (const session of sessions) {
-      const messages = await deps.chats.messages.listForSession(session.id);
-      const first = messages.find((message) => message.role === "user");
+      const outline = await deps.chats.messages.outlineForSession(session.id);
       chats.push({
         id: session.id,
         open: session.status !== "closed",
         createdAt: session.createdAt,
         updatedAt: session.updatedAt,
-        messages: messages.length,
-        title: (first?.content ?? "").replace(/\s+/g, " ").trim().slice(0, 120),
+        messages: outline.count,
+        title: outline.firstWords.replace(/\s+/g, " ").trim().slice(0, 120),
       });
     }
     return { chats };
@@ -154,6 +152,7 @@ export function registerProjectRoutes(
     },
   );
 
+  /** Guidance the agent saved for this app (App skills), each with whom it is for. */
   app.get<{ Params: { id: string } }>("/api/projects/:id/app-skills", async (request) => {
     const user = access.requireUser(request);
     await access.requireProject(user, request.params.id, "viewer");

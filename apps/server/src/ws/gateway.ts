@@ -56,6 +56,8 @@ interface Room {
    * conversation with no sign of the build still going. Cleared when the turn
    * ends; see `LIVE_REPLAY_MAX_BYTES`. */
   live: { events: string[]; bytes: number; full: boolean; messageIds: Set<string> };
+  /** A New chat is being opened: a prompt waits for it, a second New chat is ignored. */
+  switching?: boolean;
   /**
    * Said while a turn ran but too late for it (it was ending): each gets a turn of its own,
    * in order, once the running one is over. Already in the transcript.
@@ -323,6 +325,10 @@ export class ChatGateway {
     /** Picked from the chat's own model control, if at all. */
     override: TurnOverride = {},
   ): Promise<void> {
+    // Sent while a New chat opens: it belongs to the new chat, so wait for it.
+    for (let waited = 0; room.switching && waited < 30_000; waited += 50) {
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
     if (room.turn || room.busy) {
       // Files, `/` picks and settings need a turn of their own; only words join a running one.
       if (
@@ -1369,6 +1375,17 @@ export class ChatGateway {
    * Every tab on the app moves to the new chat together.
    */
   private async startNewChat(socket: WebSocket, room: Room): Promise<void> {
+    // Claimed before the first await: two clicks (or two tabs) open one new chat, not two.
+    if (room.switching) return;
+    room.switching = true;
+    try {
+      await this.switchChat(socket, room);
+    } finally {
+      room.switching = false;
+    }
+  }
+
+  private async switchChat(socket: WebSocket, room: Room): Promise<void> {
     // A reply that just ended is still being saved (its commit and snapshot) for a moment:
     // wait for that instead of telling the person the agent is still working.
     for (let waited = 0; (room.busy || room.turn) && waited < 20_000; waited += 100) {
@@ -1534,11 +1551,10 @@ export class ChatGateway {
   private broadcast(room: Room, event: AgentEvent): void {
     const payload = JSON.stringify(event);
     if (room.busy) {
-      // A take-back belongs with the words it takes back: kept or dropped together.
-      const isText =
-        event.type === "text.delta" ||
-        event.type === "thinking.delta" ||
-        event.type === "text.retract";
+      // A take-back is always kept, even once the words are no longer: a reconnecting tab
+      // then shows too little until the turn ends (the page never cuts below nothing), never
+      // the words that were taken back.
+      const isText = event.type === "text.delta" || event.type === "thinking.delta";
       if (room.live.bytes + payload.length > LIVE_REPLAY_MAX_BYTES) room.live.full = true;
       if (!room.live.full || !isText) {
         room.live.events.push(payload);

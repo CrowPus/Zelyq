@@ -23,7 +23,8 @@ const LOOKS_AT_THE_APP = new Set([
 ]);
 
 /** A command that tests or fetches the app: `npm test`, `vitest`, `playwright`, `curl`. */
-const TEST_COMMAND = /\b(test|tests|vitest|jest|playwright|cypress|curl|wget|e2e)\b/i;
+const TEST_COMMAND =
+  /\b(?:npm|pnpm|yarn|bun)\s+(?:run\s+)?(?:test|e2e)\b|\b(?:vitest|jest|playwright|cypress|curl|wget)\b/i;
 
 /** Whether a tool in this turn looked at, or tested, the app. */
 export function lookedAtTheApp(calls: ToolCall[]): boolean {
@@ -43,8 +44,10 @@ function prose(text: string): string {
 }
 
 const CLAIMS = [
-  // "I tested it in the preview", "I've verified the page loads", "We checked that it works"
-  /\b(?:I|I've|I have|We|We've|We have)\s+(?:also\s+|now\s+|just\s+|then\s+)?(?:tested|verified|confirmed|checked)\b[^.\n]{0,80}\b(?:preview|browser|page|screen|works|working|loads|renders|displays|appears|shows)\b/i,
+  // "I checked it in the preview", "We verified on the browser that the menu opens"
+  /\b(?:I|I've|I have|We|We've|We have)\s+(?:also\s+|now\s+|just\s+|then\s+)?(?:tested|verified|confirmed|checked)\b[^.\n]{0,80}\b(?:in|on|with|using)\s+the\s+(?:preview|browser|live app|running app)\b/i,
+  // "I tested it and the page loads" — "tested" itself; "checked the file" is not a test
+  /\b(?:I|I've|I have|We|We've|We have)\s+(?:also\s+|now\s+|just\s+|then\s+)?tested\b[^.\n]{0,80}\b(?:works|working|loads|renders|displays|appears|shows)\b/i,
   // "Tested in the browser", "verified on the preview"
   /\b(?:tested|verified)\s+(?:it\s+|this\s+|everything\s+)?(?:in|on|with)\s+the\s+(?:preview|browser)\b/i,
   // "✅ Tested" / "Tested and working"

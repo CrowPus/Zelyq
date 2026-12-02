@@ -26,7 +26,6 @@ const WEB_BOILERPLATE = [
   /<strong>\s*(?:Also Read|Read Also|Related(?: Posts?| News)?)\s*:?\s*<\/strong>/i,
   /(?:^|\n)\s*(?:Also Read|Read Also)\s*:\s*(?:\n|$)/i,
   /(?:^|\n)\s*(?:Click here to subscribe|Subscribe to our newsletter|Follow us on (?:Facebook|Twitter|Instagram))\b/i,
-  /(?:^|\n)\s*(?:Copyright|©)\s*\d{4}\s+\w+.*All rights reserved/i,
 ];
 
 /** Why the reply so far has gone off course, or null. */
@@ -40,7 +39,9 @@ export function replyDrift(text: string): DriftKind | null {
   const counts = new Map<string, number>();
   for (const line of words.split("\n")) {
     const key = line.trim();
-    if (key.length < 30) continue;
+    // Table rows and dividers repeat by nature; only sentences count.
+    if (key.length < 30 || key.startsWith("|") || (key.match(/[a-z]/gi)?.length ?? 0) < 20)
+      continue;
     const seen = (counts.get(key) ?? 0) + 1;
     if (seen >= 4) return "repeating";
     counts.set(key, seen);

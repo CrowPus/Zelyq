@@ -32,7 +32,12 @@ export class BlindLayoutGuard {
   /** Changes per layout file since the page was last looked at. */
   private readonly edits = new Map<string, number>();
 
-  constructor(private readonly active: boolean) {}
+  constructor(private active: boolean) {}
+
+  /** A failing check is being repaired: the fix may need that very file, so no hold. */
+  standDown(): void {
+    this.active = false;
+  }
 
   /** The refusal for this call, or null to let it run. */
   check(tool: string, path: string | null): string | null {

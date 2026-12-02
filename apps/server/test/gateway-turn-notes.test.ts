@@ -484,3 +484,73 @@ test("an earlier chat of another app is not readable through this one", {
   });
   assert.equal(response.statusCode, 404);
 });
+
+test("two New chat clicks open one new chat; a prompt sent meanwhile lands in it", {
+  timeout: 15_000,
+}, async () => {
+  Object.assign(script, {
+    events: [{ type: "text.delta", sessionId: "x", messageId: "m1", text: "Hi." }],
+    end: true,
+    hold: false,
+  });
+  const project = (
+    await server.app.inject({
+      method: "POST",
+      url: "/api/projects",
+      headers: { cookie },
+      payload: { name: `Double ${Date.now()}` },
+    })
+  ).json().project;
+  const a = await openChat(project.id);
+  const first = (await a.next("connected")).sessionId as string;
+  a.ws.send(JSON.stringify({ type: "new_chat" }));
+  a.ws.send(JSON.stringify({ type: "new_chat" }));
+  a.ws.send(JSON.stringify({ type: "prompt", message: "for the new chat" }));
+  const fresh = await a.next("connected");
+  await a.next("turn.end");
+  const sessions = await server.store.sessions.listForProject(project.id);
+  assert.equal(sessions.length, 2, "one old, one new — not two new");
+  for (let i = 0; i < 200; i++) {
+    const rows = await server.store.messages.listForSession(fresh.sessionId as string);
+    if (rows.some((row) => row.role === "assistant")) break;
+    await new Promise((r) => setTimeout(r, 20));
+  }
+  const inNew = await server.store.messages.listForSession(fresh.sessionId as string);
+  assert.ok(inNew.some((row) => row.role === "user" && row.content === "for the new chat"));
+  const inOld = await server.store.messages.listForSession(first);
+  assert.equal(inOld.length, 0, "nothing went to the closed chat");
+  a.ws.close();
+});
+
+test("earlier chats: a viewer may read the list; someone outside the team may not", async () => {
+  const project = (
+    await server.app.inject({
+      method: "POST",
+      url: "/api/projects",
+      headers: { cookie },
+      payload: { name: `Viewers ${Date.now()}` },
+    })
+  ).json().project;
+  const register = async (email: string) => {
+    const response = await server.app.inject({
+      method: "POST",
+      url: "/api/auth/register",
+      payload: { email, name: "Someone", password: "correct-horse-battery" },
+    });
+    return {
+      id: response.json().user.id as string,
+      cookie: `zelyq_session=${response.cookies.find((c) => c.name === "zelyq_session")?.value}`,
+    };
+  };
+  const viewer = await register(`viewer-${Date.now()}@example.com`);
+  const stranger = await register(`stranger-${Date.now()}@example.com`);
+  await server.store.teams.addMember(project.teamId, viewer.id, "viewer");
+  const as = (who: string) =>
+    server.app.inject({
+      method: "GET",
+      url: `/api/projects/${project.id}/chats`,
+      headers: { cookie: who },
+    });
+  assert.equal((await as(viewer.cookie)).statusCode, 200);
+  assert.ok([403, 404].includes((await as(stranger.cookie)).statusCode));
+});

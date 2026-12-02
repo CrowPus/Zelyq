@@ -77,6 +77,7 @@ import {
   type ProviderFactory,
   type ProviderId,
   pinsToolPrefixCache,
+  type TurnResult,
 } from "./providers/index.js";
 import { isStarterProject } from "./starter.js";
 import { UNTESTED_CLAIM_NUDGE, untestedClaim } from "./tested-claim.js";
@@ -2965,6 +2966,10 @@ export class AgentSession {
     let testedClaimDone = false;
     // What the AI read on this turn's last step: the chat's real size right now.
     let lastPromptTokens = 0;
+    // The last step's reported usage: the estimate for a step stopped before it reported its own.
+    let lastUsage: TurnResult["usage"] | null = null;
+    // The turn ended on a second off-course reply; its note already points to New chat.
+    let driftEndedTurn = false;
     // A refusal already carries its own `error` event with the model's
     // reason — the fallback synthesis below must not run on top of it, or a
     // refusal ends up with a "finished without providing a summary" body
@@ -3235,7 +3240,6 @@ export class AgentSession {
             // (or a Gemini MALFORMED_FUNCTION_CALL, which maps to "other" with
             // nothing else) used to skip the retry and end the turn as done.
             let textThisAttempt = false;
-            let driftCheckedAt = 0;
             const backoff = async (why: string): Promise<void> => {
               const waitMs = MODEL_RETRY_BASE_MS * 2 ** attempt;
               emit({
@@ -3264,16 +3268,14 @@ export class AgentSession {
                   textThisAttempt = true;
                   assistantText += text;
                   emit({ type: "text.delta", sessionId: this.id, messageId, text });
-                  // Checked every few hundred characters, on this step's words only.
-                  const stepText = assistantText.slice(textBeforeStep);
-                  if (stepText.length - driftCheckedAt >= 300) {
-                    driftCheckedAt = stepText.length;
-                    drift = replyDrift(stepText);
-                    if (drift) {
-                      // Stop the stream; the provider never records this reply in the history.
-                      await turn.return(undefined as never).catch(() => undefined);
-                      return null;
-                    }
+                  // Checked on every piece, on this step's words only, BEFORE asking for the
+                  // next one: a provider records the reply in its history only once its stream
+                  // is finished, so a reply stopped here never reaches the AI's memory, even
+                  // when the off-course words are its very last ones.
+                  drift = replyDrift(assistantText.slice(textBeforeStep));
+                  if (drift) {
+                    await turn.return(undefined as never).catch(() => undefined);
+                    return null;
                   }
                 } else {
                   thinkingText += event.text;
@@ -3282,13 +3284,6 @@ export class AgentSession {
                 next = await turn.next();
               }
               const value = next.value;
-              // The last words of a reply with no tool calls, which the checks above may not
-              // have reached yet ("Also Read: … Share it Let Friends Know" at its very end).
-              const stepText = assistantText.slice(textBeforeStep);
-              if (value.toolCalls.length === 0 && stepText.length > driftCheckedAt) {
-                drift = replyDrift(stepText);
-                if (drift) return null;
-              }
               const emptyCompletion =
                 !textThisAttempt &&
                 value.toolCalls.length === 0 &&
@@ -3316,6 +3311,21 @@ export class AgentSession {
           // Off course: take the words back off the screen and out of the reply.
           const kind = drift ?? "thinking_aloud";
           const taken = assistantText.length - textBeforeStep;
+          // The provider never reported usage for a stream stopped midway, but it was paid
+          // for: count it as the last step's prompt again (the closest measure there is)
+          // plus the words it wrote, so plan limits and the gauge do not miss it.
+          if (lastUsage) {
+            const estimate = { ...lastUsage, outputTokens: Math.ceil(taken / 4) };
+            this.tokensIn += estimate.inputTokens;
+            this.tokensOut += estimate.outputTokens;
+            this.cacheReadTokens += estimate.cacheReadInputTokens ?? 0;
+            this.cacheCreationTokens += estimate.cacheCreationInputTokens ?? 0;
+            this.turnTokensIn += estimate.inputTokens;
+            this.turnTokensOut += estimate.outputTokens;
+            this.turnCacheReadTokens += estimate.cacheReadInputTokens ?? 0;
+            this.turnCacheCreationTokens += estimate.cacheCreationInputTokens ?? 0;
+            this.emitUsage(emit);
+          }
           assistantText = assistantText.slice(0, textBeforeStep);
           if (taken > 0)
             emit({ type: "text.retract", sessionId: this.id, messageId, chars: taken });
@@ -3328,8 +3338,10 @@ export class AgentSession {
           assistantText += note;
           emit({ type: "text.delta", sessionId: this.id, messageId, text: note });
           stoppedByBreak = true;
+          driftEndedTurn = true;
           break;
         }
+        lastUsage = result.usage;
         this.tokensIn += result.usage.inputTokens;
         this.tokensOut += result.usage.outputTokens;
         this.cacheReadTokens += result.usage.cacheReadInputTokens ?? 0;
@@ -3469,6 +3481,7 @@ export class AgentSession {
                   // failed check had one of those refusals in effect.
                   finishPhase = true;
                   pathChurnCounts.clear();
+                  blindLayout.standDown();
                   // Check again before the turn ends, even if the model only
                   // answers in words: one sentence must not close a failing
                   // check.
@@ -4399,6 +4412,7 @@ export class AgentSession {
         longChat > 0 &&
         lastPromptTokens >= longChat &&
         !this.longChatNoted &&
+        !driftEndedTurn &&
         !refused &&
         !signal.aborted &&
         assistantText.trim()

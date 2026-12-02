@@ -56,6 +56,12 @@ test("the detector: ordinary replies are left alone", () => {
     "Added the blog. Each post ends with a related list:\n\n```tsx\n<h3>Also Read:</h3>\n<button>Share it, Let Friends Know</button>\n```\n\nIt shows three posts.",
     "Changed:\n- src/App.tsx\n- src/App.tsx\n- src/App.tsx",
     "The footer now says `© 2026 Shop. All rights reserved.` as you asked.",
+    "The footer now reads:\n\n© 2026 Acme Studio. All rights reserved.",
+    Array.from(
+      { length: 4 },
+      (_, i) => `| Page ${i} | Status |\n|------------|-----------|\n| Home | done |`,
+    ).join("\n\n"),
+    "──────────────────────────────\n".repeat(5),
   ]) {
     assert.equal(replyDrift(reply), null, reply);
   }
@@ -185,7 +191,7 @@ test("a 'tested' claim needs a tool that looked at the app", () => {
   const failedLook = [{ id: "c", name: "drive_preview", input: {}, isError: true }];
   for (const claim of [
     "I tested it in the preview and the line now draws as you scroll.",
-    "I've verified the page loads and the menu works.",
+    "I've verified in the preview that the menu works.",
     "✅ Tested — the cart drawer opens.",
     "Fixed the overlay. Verified in the browser.",
   ]) {
@@ -194,10 +200,19 @@ test("a 'tested' claim needs a tool that looked at the app", () => {
     assert.equal(untestedClaim(claim, looked), false, claim);
   }
   assert.equal(untestedClaim("I ran the tests and they pass; the page works.", ranTests), false);
+  const notATest = [{ id: "d", name: "run_command", input: { command: "cat src/test-utils.ts" } }];
+  assert.equal(
+    untestedClaim("I tested it in the preview.", notATest),
+    true,
+    "reading a test file is not testing",
+  );
   for (const honest of [
     "Changed the header. I have not tested it in the browser yet.",
     "Gave the wrapper the paper's size. Open the preview and scroll to check it.",
     "The test file `tested in the browser.spec.ts` was renamed.",
+    "I checked `App.tsx` and the page title was hard-coded, so I moved it into the config.",
+    "I verified the build works after the change.",
+    "I've confirmed it compiles and the page renders the new list.",
   ]) {
     assert.equal(untestedClaim(honest, none), false, honest);
   }
@@ -233,6 +248,12 @@ test("a looks-wrong complaint: two blind changes to a layout file, then a look f
     null,
     "a look, even a failed one, frees it",
   );
+
+  const repairing = new BlindLayoutGuard(true);
+  repairing.record("edit_file", "src/Work.tsx", true);
+  repairing.record("edit_file", "src/Work.tsx", true);
+  repairing.standDown();
+  assert.equal(repairing.check("edit_file", "src/Work.tsx"), null, "a failing check's repair");
 
   const off = new BlindLayoutGuard(false);
   for (let i = 0; i < 5; i++) off.record("edit_file", "src/Work.tsx", true);
@@ -279,4 +300,75 @@ test("a long chat: the reply ends with a pointer to New chat; a short one does n
   assert.equal(short.seen, "Added the search.");
   assert.equal(longChatThreshold({ ZELYQ_LONG_CHAT_TOKENS: "0" }), 0);
   assert.equal(longChatThreshold({}), 120_000);
+});
+
+test("off course in the last words: the AI's history never holds them", async () => {
+  // A provider records its reply only after its stream ends; here the stream is a generator that
+  // records in its last lines, the way the real providers do.
+  let recorded: string[] = [];
+  let i = 0;
+  const script = [`Done.\n\n${NEWS}`, "Fixed the overlay."];
+  const conversation: Conversation = {
+    addUserMessage: () => undefined,
+    addToolResults: () => undefined,
+    async *stream() {
+      const text = script[Math.min(i++, script.length - 1)] as string;
+      yield { type: "text", text };
+      recorded = [...recorded, text];
+      return { toolCalls: [], stopReason: "end_turn", usage } as TurnResult;
+    },
+  };
+  const provider = {
+    id: "google",
+    model: "scripted",
+    createConversation: () => conversation,
+  } as unknown as ModelProvider;
+  const workspaceDir = path.join(os.tmpdir(), `zelyq-drift-h-${Date.now()}`);
+  const server = buildAgentServer(
+    {
+      host: "127.0.0.1",
+      port: 0,
+      logLevel: "silent",
+      isProduction: true,
+      corsOrigin: ["*"],
+      provider: "anthropic",
+      model: "scripted",
+      effort: "high",
+      apiKey: "test-key",
+      maxTurnIterations: 12,
+      runtime: {
+        kind: "local",
+        workspaceDir,
+        execTimeoutMs: 20_000,
+        previewPortRange: [4950, 4959],
+        previewHost: "127.0.0.1",
+      },
+    },
+    { providerFactory: () => provider },
+  );
+  await server.app.listen({ host: "127.0.0.1", port: 0 });
+  const addr = server.app.server.address();
+  const base = `http://127.0.0.1:${typeof addr === "object" && addr ? addr.port : 0}`;
+  try {
+    await fetch(`${base}/sessions`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ sessionId: "ses_h2", projectId: "prj_h2" }),
+    });
+    const res = await fetch(`${base}/sessions/ses_h2/prompt`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ message: "fix it" }),
+    });
+    const events = (await res.text()).split("\n\n");
+    assert.ok(events.some((one) => one.includes('"text.retract"')));
+    const usage = events
+      .filter((one) => one.includes('"type":"usage"'))
+      .map((one) => JSON.parse(one.slice(one.indexOf("{"))));
+    assert.ok(usage.length > 0);
+  } finally {
+    await server.close();
+    await fs.rm(workspaceDir, { recursive: true, force: true });
+  }
+  assert.deepEqual(recorded, ["Fixed the overlay."], "the news never entered the history");
 });
