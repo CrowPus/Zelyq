@@ -18,7 +18,14 @@ import { errorNote, noWordsNote, stoppedNote, workDone } from "../src/ws/turn-no
  */
 
 /** What the fake agent streams after `turn.start`; `end` adds the turn's `turn.end`. */
-const script = { events: [] as unknown[], end: true, prompts: 0 };
+const script = {
+  events: [] as unknown[],
+  end: true,
+  prompts: 0,
+  /** Keep the stream open (a turn still running) until `held` is ended. */
+  hold: false,
+};
+let held: http.ServerResponse | null = null;
 
 function fakeAgent() {
   return http.createServer((req, res) => {
@@ -87,7 +94,8 @@ function fakeAgent() {
             },
           });
         }
-        res.end();
+        if (script.hold) held = res;
+        else res.end();
         return;
       }
       json(404, {});
@@ -326,4 +334,153 @@ test("the notes: plain words, no wall of provider JSON", () => {
     ]),
     "ran 1 command",
   );
+});
+
+/** Opens an app's chat; resolves with the socket and a way to wait for the next message of a type. */
+async function openChat(projectId: string, as = cookie) {
+  const address = server.app.server.address();
+  const port = typeof address === "object" && address ? address.port : 0;
+  const ws = new WebSocket(`ws://127.0.0.1:${port}/ws/projects/${projectId}`, {
+    headers: { cookie: as },
+  });
+  const seen: Array<Record<string, unknown>> = [];
+  const waiters: Array<{ type: string; resolve(msg: Record<string, unknown>): void }> = [];
+  ws.on("message", (raw) => {
+    const msg = JSON.parse(raw.toString());
+    const waiter = waiters.findIndex((one) => one.type === msg.type);
+    if (waiter >= 0) waiters.splice(waiter, 1)[0]?.resolve(msg);
+    else seen.push(msg);
+  });
+  const next = (type: string) =>
+    new Promise<Record<string, unknown>>((resolve) => {
+      const index = seen.findIndex((one) => one.type === type);
+      if (index >= 0) resolve(seen.splice(index, 1)[0] as Record<string, unknown>);
+      else waiters.push({ type, resolve });
+    });
+  await new Promise<void>((resolve, reject) => {
+    ws.once("open", () => resolve());
+    ws.once("error", reject);
+  });
+  return { ws, next };
+}
+
+test("New chat: every open tab moves to an empty chat; the old one is kept to read back", {
+  timeout: 15_000,
+}, async () => {
+  Object.assign(script, {
+    events: [{ type: "text.delta", sessionId: "x", messageId: "m1", text: "Built it." }],
+    end: true,
+  });
+  const project = (
+    await server.app.inject({
+      method: "POST",
+      url: "/api/projects",
+      headers: { cookie },
+      payload: { name: `New chat ${Date.now()}` },
+    })
+  ).json().project;
+  const a = await openChat(project.id);
+  const b = await openChat(project.id);
+  const first = (await a.next("connected")).sessionId as string;
+  await b.next("connected");
+  a.ws.send(JSON.stringify({ type: "prompt", message: "build a shop" }));
+  await a.next("turn.end");
+  for (let i = 0; i < 200; i++) {
+    if ((await server.store.sessions.findById(first))?.status === "idle") break;
+    await new Promise((r) => setTimeout(r, 20));
+  }
+
+  a.ws.send(JSON.stringify({ type: "new_chat" }));
+  const [fromA, fromB] = await Promise.all([a.next("connected"), b.next("connected")]);
+  const fromBSecond = fromB.fresh ? fromB : await b.next("connected");
+  assert.equal(fromA.fresh, true);
+  assert.deepEqual(fromA.history, []);
+  assert.notEqual(fromA.sessionId, first);
+  assert.equal(fromBSecond.sessionId, fromA.sessionId, "the other tab follows");
+  assert.equal((await server.store.sessions.findById(first))?.status, "closed");
+
+  // A reload lands in the new chat, not the old one.
+  const c = await openChat(project.id);
+  const reloaded = await c.next("connected");
+  assert.equal(reloaded.sessionId, fromA.sessionId);
+  assert.deepEqual(reloaded.history, []);
+
+  // The earlier chat is listed and readable; the new one is the open one.
+  const list = (
+    await server.app.inject({
+      method: "GET",
+      url: `/api/projects/${project.id}/chats`,
+      headers: { cookie },
+    })
+  ).json().chats;
+  assert.equal(list.length, 2);
+  assert.equal(list[0].id, fromA.sessionId);
+  assert.equal(list[0].open, true);
+  assert.equal(list[1].id, first);
+  assert.equal(list[1].open, false);
+  assert.equal(list[1].title, "build a shop");
+  const old = (
+    await server.app.inject({
+      method: "GET",
+      url: `/api/projects/${project.id}/chats/${first}`,
+      headers: { cookie },
+    })
+  ).json().messages;
+  assert.deepEqual(
+    old.map((m: { role: string; content: string }) => [m.role, m.content]),
+    [
+      ["user", "build a shop"],
+      ["assistant", "Built it."],
+    ],
+  );
+  for (const one of [a, b, c]) one.ws.close();
+});
+
+test("New chat is refused while the agent works", { timeout: 15_000 }, async () => {
+  // A turn still running: the fake agent sends turn.start and keeps the stream open.
+  Object.assign(script, { events: [], end: false, hold: true });
+  const project = (
+    await server.app.inject({
+      method: "POST",
+      url: "/api/projects",
+      headers: { cookie },
+      payload: { name: `Busy ${Date.now()}` },
+    })
+  ).json().project;
+  const a = await openChat(project.id);
+  const first = (await a.next("connected")).sessionId as string;
+  a.ws.send(JSON.stringify({ type: "prompt", message: "build" }));
+  await a.next("turn.start");
+  a.ws.send(JSON.stringify({ type: "new_chat" }));
+  const refused = await a.next("error");
+  assert.equal(refused.code, "conflict");
+  assert.notEqual((await server.store.sessions.findById(first))?.status, "closed");
+  script.hold = false;
+  held?.end();
+  a.ws.close();
+});
+
+test("an earlier chat of another app is not readable through this one", {
+  timeout: 15_000,
+}, async () => {
+  const make = async (name: string) =>
+    (
+      await server.app.inject({
+        method: "POST",
+        url: "/api/projects",
+        headers: { cookie },
+        payload: { name: `${name} ${Date.now()}` },
+      })
+    ).json().project;
+  const one = await make("One");
+  const two = await make("Two");
+  const other = await openChat(two.id);
+  const theirs = (await other.next("connected")).sessionId as string;
+  other.ws.close();
+  const response = await server.app.inject({
+    method: "GET",
+    url: `/api/projects/${one.id}/chats/${theirs}`,
+    headers: { cookie },
+  });
+  assert.equal(response.statusCode, 404);
 });

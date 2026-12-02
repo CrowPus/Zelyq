@@ -87,3 +87,25 @@ test("a stop the server already explained is not marked twice", () => {
   s = reduce(s, { type: "aborted", sessionId: "s", messageId: "m1" } as never);
   assert.equal(s.messages[0]?.content, "Working.\n\n_Stopped by you._");
 });
+
+test("New chat: the screen empties and the counts start again; a reconnect keeps them", () => {
+  const used = { ...INITIAL, tokensIn: 340_000, tokensOut: 2_000, cacheReadTokens: 90_000 };
+  const reconnect = reduce(used, {
+    type: "connected",
+    sessionId: "s",
+    projectId: "p",
+    history: [],
+  } as never);
+  assert.equal(reconnect.tokensIn, 340_000);
+  const fresh = reduce(used, {
+    type: "connected",
+    sessionId: "s2",
+    projectId: "p",
+    history: [],
+    fresh: true,
+  } as never);
+  assert.equal(fresh.tokensIn, 0);
+  assert.equal(fresh.tokensOut, 0);
+  assert.equal(fresh.cacheReadTokens, 0);
+  assert.deepEqual(fresh.messages, []);
+});

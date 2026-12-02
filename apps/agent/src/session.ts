@@ -4372,9 +4372,9 @@ export class AgentSession {
           sessionId: this.id,
           code: "context_exhausted",
           message:
-            `This conversation has grown too large for ${this.options.model}. Start a new ` +
-            "session on this project — the code and any plan are on disk, and the new session " +
-            "reads them.",
+            `This chat has grown too large for ${this.options.model}. Start a new chat with ` +
+            "New chat at the top of the chat: the app's files, README and skills carry over, and " +
+            "the new chat reads them.",
           fatal: false,
         });
       } else {

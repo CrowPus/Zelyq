@@ -287,7 +287,12 @@ export function useChatSocket(projectId: string, onFilesChanged?: (paths: string
     socketRef.current?.send(JSON.stringify({ type: "abort" }));
   }, []);
 
-  return useMemo(() => ({ ...state, send, abort }), [state, send, abort]);
+  /** Ends this chat and opens a new one for the app. The server refuses while a turn runs. */
+  const newChat = useCallback(() => {
+    socketRef.current?.send(JSON.stringify({ type: "new_chat" }));
+  }, []);
+
+  return useMemo(() => ({ ...state, send, abort, newChat }), [state, send, abort, newChat]);
 }
 
 export function reduce(
@@ -312,6 +317,8 @@ export function reduce(
         messages: message.history,
         // The server's history already holds what was added mid-turn.
         addedMidTurn: [],
+        // A new chat starts its counts at zero; a reconnect to the same chat keeps them.
+        ...(message.fresh ? { tokensIn: 0, tokensOut: 0, cacheReadTokens: 0, notice: null } : {}),
       };
 
     case "pong":

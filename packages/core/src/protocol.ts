@@ -483,6 +483,8 @@ export const clientMessageSchema = z.discriminatedUnion("type", [
   }),
   z.object({ type: z.literal("abort") }),
   z.object({ type: z.literal("ping") }),
+  /** Close this chat and start a clean one on the same app (the old one stays readable). */
+  z.object({ type: z.literal("new_chat") }),
 ]);
 export type ClientMessage = z.infer<typeof clientMessageSchema>;
 
@@ -492,6 +494,8 @@ export const serverMessageSchema = z.union([
     sessionId: z.string(),
     projectId: z.string(),
     history: z.array(messageSchema),
+    /** A new chat was just started: nothing carries over from the last one. */
+    fresh: z.boolean().optional(),
   }),
   z.object({ type: z.literal("pong") }),
   z.object({ type: z.literal("preview"), preview: previewSchema }),

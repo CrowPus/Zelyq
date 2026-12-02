@@ -3695,5 +3695,16 @@
   "No {provider} image model is chosen for this team yet.": "このチームにはまだ {provider} の画像モデルが選ばれていません。",
   "Choose one in Team settings": "チーム設定で選んでください",
   " · Choose a model": " · モデルを選ぶ",
-  "No {provider} video model is chosen for this team yet.": "このチームにはまだ {provider} の動画モデルが選ばれていません。"
+  "No {provider} video model is chosen for this team yet.": "このチームにはまだ {provider} の動画モデルが選ばれていません。",
+  "Earlier chats": "以前のチャット",
+  "New chat — stop the agent or let it finish first": "新しいチャット — 先にエージェントを停止するか、完了を待ってください",
+  "New chat — the app, its README and skills carry over": "新しいチャット — アプリ、README、スキルは引き継がれます",
+  "Earlier chat": "以前のチャット",
+  "Chats this app had before New chat. Read them here; the current chat starts from the app itself.": "「新しいチャット」より前のこのアプリのチャットです。ここで読み返せます。現在のチャットはアプリそのものから始まります。",
+  "Could not load the earlier chats.": "以前のチャットを読み込めませんでした。",
+  "All earlier chats": "以前のチャットすべて",
+  "No earlier chats yet. Start one with New chat at the top of the chat.": "以前のチャットはまだありません。チャット上部の「新しいチャット」から始められます。",
+  "(no messages)": "（メッセージなし）",
+  "messages": "件のメッセージ",
+  "That chat is not part of this app.": "そのチャットはこのアプリのものではありません。"
 }

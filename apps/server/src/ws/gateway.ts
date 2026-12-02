@@ -286,6 +286,11 @@ export class ChatGateway {
       return;
     }
 
+    if (message.type === "new_chat") {
+      await this.startNewChat(socket, room);
+      return;
+    }
+
     if (message.type === "abort") {
       // Stop means stop: what was said meanwhile stays in the conversation, unanswered.
       room.queued = [];
@@ -1350,6 +1355,50 @@ export class ChatGateway {
       this.log.info(`marked ${stranded.length} turn(s) cut off by the restart as interrupted`);
     }
     return stranded.length;
+  }
+
+  /**
+   * Closes the app's chat and starts a clean one: the agent begins again from the app's files,
+   * README and app skills, not the old transcript. The old chat stays readable (Earlier chats).
+   * Every tab on the app moves to the new chat together.
+   */
+  private async startNewChat(socket: WebSocket, room: Room): Promise<void> {
+    // A reply that just ended is still being saved (its commit and snapshot) for a moment:
+    // wait for that instead of telling the person the agent is still working.
+    for (let waited = 0; (room.busy || room.turn) && waited < 20_000; waited += 100) {
+      const session = await this.store.sessions.findById(room.sessionId);
+      if (session?.status === "running") break;
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+    if (room.busy || room.turn) {
+      send(socket, {
+        type: "error",
+        sessionId: room.sessionId,
+        code: "conflict",
+        message: "The agent is still working. Stop it or let it finish, then start a new chat.",
+        fatal: false,
+      });
+      return;
+    }
+    const old = room.sessionId;
+    await this.store.sessions.setStatus(old, "closed");
+    const session = await this.projects.ensureSession(room.projectId);
+    room.sessionId = session.id;
+    room.queued = [];
+    room.steered = [];
+    room.live = { events: [], bytes: 0, full: false, messageIds: new Set() };
+    // The agent's copy of the old conversation is not needed any more.
+    void this.agent.destroySession(old);
+    const fresh = JSON.stringify({
+      type: "connected",
+      sessionId: session.id,
+      projectId: room.projectId,
+      history: [],
+      fresh: true,
+    });
+    for (const one of room.sockets) {
+      if (one.readyState === one.OPEN) one.send(fresh);
+    }
   }
 
   private roomFor(projectId: string, sessionId: string): Room {
