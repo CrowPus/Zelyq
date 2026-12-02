@@ -166,6 +166,18 @@ async function served(): Promise<Answer | null> {
     .catch(() => null);
 }
 
+/** The answer once it shows what is expected; a busy machine can take a while to start the worker. */
+async function servedWhen(ok: (answer: Answer) => boolean, ms = 30_000): Promise<Answer | null> {
+  const deadline = Date.now() + ms;
+  let answer: Answer | null = null;
+  while (Date.now() < deadline) {
+    answer = await served();
+    if (answer && ok(answer)) return answer;
+    await new Promise((resolve) => setTimeout(resolve, 1000));
+  }
+  return answer;
+}
+
 before(async () => {
   await fs.mkdir(tmp, { recursive: true });
   await runMigrations(config.databaseUrl);
@@ -255,9 +267,8 @@ test("kept folders, a worker, a database update and a database beside the app", 
   assert.ok(stored?.database, "the database credentials are kept");
   assert.ok(!first.log.includes("postgres://app:"), "the database address appeared in the log");
 
-  // Give the worker a moment to write its first beat.
-  await new Promise((resolve) => setTimeout(resolve, 2500));
-  const one = await served();
+  // Wait for the worker's first beat.
+  const one = await servedWhen((answer) => answer.worker);
   assert.equal(one?.version, "1");
   assert.equal(one?.migrated, "1");
   assert.equal(one?.database, true, "the app reaches its database");
@@ -275,8 +286,7 @@ test("kept folders, a worker, a database update and a database beside the app", 
   await writeApp("2");
   const second = await runToEnd(id);
   assert.equal(second.run.status, "passed", second.log);
-  await new Promise((resolve) => setTimeout(resolve, 2500));
-  const two = await served();
+  const two = await servedWhen((answer) => answer.version === "2" && answer.worker);
   assert.equal(two?.version, "2");
   assert.equal(two?.migrated, "2");
   // The health check visits too, so the count grows by more than one; a lost folder would start at 1.
