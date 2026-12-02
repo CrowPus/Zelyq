@@ -3618,5 +3618,8 @@
   "App tools": "ऐप टूल",
   "Making a tool: {name}": "टूल बन रहा है: {name}",
   "Making a tool": "टूल बन रहा है",
-  "Using its tool {name}": "अपना टूल {name} इस्तेमाल हो रहा है"
+  "Using its tool {name}": "अपना टूल {name} इस्तेमाल हो रहा है",
+  "Zelyq was updated": "Zelyq अपडेट हो गया",
+  "Reload to get the latest version.": "नया संस्करण पाने के लिए रीलोड करें।",
+  "Reload": "रीलोड करें"
 }

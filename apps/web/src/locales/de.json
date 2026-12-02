@@ -3618,5 +3618,8 @@
   "App tools": "App-Werkzeuge",
   "Making a tool: {name}": "Baut ein Werkzeug: {name}",
   "Making a tool": "Baut ein Werkzeug",
-  "Using its tool {name}": "Nutzt sein Werkzeug {name}"
+  "Using its tool {name}": "Nutzt sein Werkzeug {name}",
+  "Zelyq was updated": "Zelyq wurde aktualisiert",
+  "Reload to get the latest version.": "Neu laden, um die neueste Version zu nutzen.",
+  "Reload": "Neu laden"
 }

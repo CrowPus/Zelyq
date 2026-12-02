@@ -3618,5 +3618,8 @@
   "App tools": "アプリツール",
   "Making a tool: {name}": "ツールを作成中：{name}",
   "Making a tool": "ツールを作成中",
-  "Using its tool {name}": "ツール {name} を使用中"
+  "Using its tool {name}": "ツール {name} を使用中",
+  "Zelyq was updated": "Zelyq が更新されました",
+  "Reload to get the latest version.": "最新版にするには再読み込みしてください。",
+  "Reload": "再読み込み"
 }

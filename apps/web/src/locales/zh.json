@@ -3618,5 +3618,8 @@
   "App tools": "应用工具",
   "Making a tool: {name}": "正在制作工具：{name}",
   "Making a tool": "正在制作工具",
-  "Using its tool {name}": "正在使用工具 {name}"
+  "Using its tool {name}": "正在使用工具 {name}",
+  "Zelyq was updated": "Zelyq 已更新",
+  "Reload to get the latest version.": "重新加载以使用最新版本。",
+  "Reload": "重新加载"
 }
