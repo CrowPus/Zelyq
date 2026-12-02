@@ -123,6 +123,29 @@ describe("built-in browser checks", () => {
     assert.equal(report[0].height, 600);
   });
 
+  it("test_responsive_layout shows the person each width it checked, not the model", async () => {
+    const result = await executeTool(context(), "test_responsive_layout", {
+      path: "/wide",
+      widths: [375, 1280],
+      height: 700,
+    });
+    assert.deepEqual(
+      result.shots?.map((shot) => [shot.width, shot.height, shot.path]),
+      [
+        [375, 700, "/wide"],
+        [1280, 700, "/wide"],
+      ],
+    );
+    assert.ok(
+      result.shots?.every((shot) => shot.data.length > 100 && shot.mimeType === "image/jpeg"),
+    );
+    assert.equal(
+      result.images,
+      undefined,
+      "the numbers are the model's answer; pictures would cost it",
+    );
+  });
+
   it("a stopped preview is a clear error", async () => {
     const result = await executeTool(context("stopped"), "check_console_errors", {});
     assert.equal(result.isError, true);

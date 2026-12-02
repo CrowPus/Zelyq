@@ -492,7 +492,7 @@ async function drive(
     return {
       output: lines.join("\n"),
       isError: true,
-      ...(shot ? { images: [{ mimeType: "image/jpeg", data: shot.toString("base64") }] } : {}),
+      ...(shot ? pictures(page, shot, true) : {}),
     };
   }
 
@@ -502,7 +502,27 @@ async function drive(
     : null;
   return {
     output: lines.join("\n"),
-    ...(shot ? { images: [{ mimeType: "image/jpeg", data: shot.toString("base64") }] } : {}),
+    ...(shot ? pictures(page, shot, false) : {}),
+  };
+}
+
+/** A screenshot for the model and, the same picture, for the person in the chat. */
+function pictures(page: Page, shot: Buffer, failed: boolean) {
+  const data = shot.toString("base64");
+  const size = page.viewportSize() ?? { width: 1280, height: 800 };
+  const at = new URL(page.url()).pathname;
+  return {
+    images: [{ mimeType: "image/jpeg", data }],
+    shots: [
+      {
+        mimeType: "image/jpeg",
+        data,
+        width: size.width,
+        height: size.height,
+        ...(at && at !== "/" ? { path: at } : {}),
+        ...(failed ? { failed: true } : {}),
+      },
+    ],
   };
 }
 

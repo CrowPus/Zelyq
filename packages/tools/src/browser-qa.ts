@@ -251,16 +251,29 @@ export const testResponsiveLayoutTool = defineTool({
   }),
   async run(context, input) {
     const results: unknown[] = [];
+    const height = input.height ?? 800;
+    // One picture per width for the person, so they see what was checked. Not for the model:
+    // the check's numbers are its answer, and pictures would cost it tokens for nothing.
+    const shots: NonNullable<ToolResult["shots"]> = [];
     for (const width of input.widths ?? [375, 768, 1280]) {
-      const result = await withPage(
-        context,
-        { width, height: input.height ?? 800, path: input.path },
-        async (page) => json(await page.evaluate(OVERFLOW_CHECK)),
-      );
+      const result = await withPage(context, { width, height, path: input.path }, async (page) => {
+        const report = await page.evaluate(OVERFLOW_CHECK);
+        const shot = await page.screenshot({ type: "jpeg", quality: 55 }).catch(() => null);
+        if (shot) {
+          shots.push({
+            mimeType: "image/jpeg",
+            data: shot.toString("base64"),
+            width,
+            height,
+            ...(input.path && input.path !== "/" ? { path: input.path } : {}),
+          });
+        }
+        return json(report);
+      });
       if (result.isError) return result;
-      results.push({ width, height: input.height ?? 800, ...JSON.parse(result.output) });
+      results.push({ width, height, ...JSON.parse(result.output) });
     }
-    return json(results);
+    return { ...json(results), ...(shots.length ? { shots } : {}) };
   },
 });
 

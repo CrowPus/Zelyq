@@ -951,7 +951,7 @@ export class ChatGateway {
     };
 
     try {
-      for await (const event of this.agent.prompt(
+      for await (let event of this.agent.prompt(
         room.sessionId,
         promptForAgent,
         room.turn.signal,
@@ -1072,6 +1072,12 @@ export class ChatGateway {
             }
           }
           continue;
+        }
+
+        // Pictures a step took for the person: kept as attachments of the app, so the event,
+        // the replay and the saved history carry their ids, never the images.
+        if (event.type === "tool.end" && event.call.shots?.some((shot) => shot.data)) {
+          event = { ...event, call: await this.keepShots(room.projectId, event.call) };
         }
 
         this.broadcast(room, event);
@@ -1275,6 +1281,41 @@ export class ChatGateway {
   notifyFilesChanged(projectId: string, paths: string[]): void {
     const room = this.rooms.get(projectId);
     if (room) this.broadcast(room, { type: "files.changed", sessionId: room.sessionId, paths });
+  }
+
+  /** A step's pictures stored with the app; each keeps its id and what it shows. */
+  private async keepShots(projectId: string, call: ToolCall): Promise<ToolCall> {
+    const shots: NonNullable<ToolCall["shots"]> = [];
+    const teamId = (await this.store.projects.findById(projectId))?.teamId;
+    // A team at its storage limit gets no pictures: they must never be why a turn is refused.
+    const roomLeft = teamId
+      ? await this.limits?.check(teamId, "storageMb", 0).then(
+          () => true,
+          () => false,
+        )
+      : true;
+    if (roomLeft === false) return { ...call, shots };
+    for (const shot of call.shots ?? []) {
+      if (!shot.data) {
+        if (shot.id) shots.push(shot);
+        continue;
+      }
+      try {
+        const ref = await this.attachments.storeShot(projectId, {
+          width: shot.width,
+          height: shot.height,
+          mimeType: shot.mimeType ?? "image/jpeg",
+          data: shot.data,
+        });
+        if (!ref) continue;
+        const { data: _data, mimeType: _mimeType, ...kept } = shot;
+        shots.push({ ...kept, id: ref.id });
+      } catch (error) {
+        // A picture is a courtesy: the step and the turn go on without it.
+        this.log.error(error, "could not keep a screenshot");
+      }
+    }
+    return { ...call, shots };
   }
 
   private broadcast(room: Room, event: AgentEvent): void {

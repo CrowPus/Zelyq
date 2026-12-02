@@ -124,9 +124,19 @@ export const viewPreviewTool = defineTool({
         height: input.height ?? 768,
         previewUrl: preview.url,
       });
+      const data = screenshot.toString("base64");
       return {
         output: `Screenshot of the running preview at ${target}.`,
-        images: [{ mimeType: "image/jpeg", data: screenshot.toString("base64") }],
+        images: [{ mimeType: "image/jpeg", data }],
+        shots: [
+          {
+            mimeType: "image/jpeg",
+            data,
+            width: input.width ?? 1024,
+            height: input.height ?? 768,
+            ...(input.path && input.path !== "/" ? { path: input.path } : {}),
+          },
+        ],
       };
     } catch (error) {
       return {

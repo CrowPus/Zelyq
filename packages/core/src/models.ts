@@ -259,6 +259,27 @@ export type UpdateProjectInput = z.infer<typeof updateProjectSchema>;
 export const messageRoleSchema = z.enum(["user", "assistant", "system"]);
 export type MessageRole = z.infer<typeof messageRoleSchema>;
 
+/**
+ * A picture a step took for the person to see (a screenshot of the preview at some width). On
+ * the way from the agent it carries the image (`data`); the server stores it and keeps only its
+ * `id`, an attachment of the app, so the chat history stays small.
+ */
+export const toolShotSchema = z.object({
+  /** Stored: the attachment holding the image. */
+  id: z.string().optional(),
+  /** The screen it was taken at; the chat words it ("Phone · 375 px") in the person's language. */
+  width: z.number().int().positive(),
+  height: z.number().int().positive(),
+  /** The page, when not the home page ("/cart"). */
+  path: z.string().optional(),
+  /** Where a check stopped, not how the page looks when all is well. */
+  failed: z.boolean().optional(),
+  /** In transit only. */
+  mimeType: z.string().optional(),
+  data: z.string().optional(),
+});
+export type ToolShot = z.infer<typeof toolShotSchema>;
+
 export const toolCallSchema = z.object({
   id: z.string(),
   name: z.string(),
@@ -268,6 +289,10 @@ export const toolCallSchema = z.object({
   result: z.string().optional(),
   isError: z.boolean().optional(),
   durationMs: z.number().optional(),
+  /** When it started (ISO): with `durationMs`, how long a turn worked. */
+  startedAt: z.string().optional(),
+  /** Pictures it took for the person, shown in the chat. */
+  shots: z.array(toolShotSchema).optional(),
 });
 export type ToolCall = z.infer<typeof toolCallSchema>;
 

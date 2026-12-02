@@ -64,6 +64,18 @@ export interface ToolResult {
    */
   images?: Array<{ mimeType: string; data: string }>;
   /**
+   * Pictures for the person, shown in the chat as the agent works ("Phone · 375 px"). Never sent
+   * to the model: a tool that wants the model to see one puts it in `images` too.
+   */
+  shots?: Array<{
+    mimeType: string;
+    data: string;
+    width: number;
+    height: number;
+    path?: string;
+    failed?: boolean;
+  }>;
+  /**
    * Set when `output` carries text from outside the user's control — a fetched
    * web page, a cloned repository's own files, a third-party API's response, an
    * issue tracker, a database row. The session wraps such output in

@@ -130,7 +130,17 @@ export const walkPreviewTool = defineTool({
       return {
         output: lines.join("\n"),
         ...(frames.length
-          ? { images: frames.map((frame) => ({ mimeType: "image/jpeg", data: frame.jpeg })) }
+          ? {
+              images: frames.map((frame) => ({ mimeType: "image/jpeg", data: frame.jpeg })),
+              // The same moments of the scroll, for the person in the chat.
+              shots: frames.map((frame) => ({
+                mimeType: "image/jpeg",
+                data: frame.jpeg,
+                width,
+                height,
+                ...(input.path && input.path !== "/" ? { path: input.path } : {}),
+              })),
+            }
           : {}),
       };
     } catch (error) {

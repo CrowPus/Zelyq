@@ -1476,6 +1476,9 @@ export function wrapUntrusted(output: string, via: string, source: string): stri
   );
 }
 
+/** Enough to show what a step looked at (a walk takes a few moments of the scroll). */
+const MAX_SHOTS_PER_STEP = 6;
+
 /** `next` as a new paragraph when it follows earlier prose of the same reply. */
 export function paragraphAfter(before: string, next: string): string {
   if (!before.trim() || /\n\s*$/.test(before) || /^\s*\n/.test(next)) return next;
@@ -3214,7 +3217,12 @@ export class AgentSession {
             verificationNeeded = false;
             const check = await this.needsVerification(toolContext);
             if (check) {
-              const call: ToolCall = { id: newId("tool"), name: "verify", input: {} };
+              const call: ToolCall = {
+                id: newId("tool"),
+                name: "verify",
+                input: {},
+                startedAt: new Date().toISOString(),
+              };
               emit({ type: "tool.start", sessionId: this.id, messageId, call });
               const startedAt = Date.now();
               const outcome = await this.runVerification(toolContext, check);
@@ -3410,6 +3418,7 @@ export class AgentSession {
               id: toolCall.id,
               name: toolCall.name,
               input: toolCall.input,
+              startedAt: new Date().toISOString(),
             };
             // The user hit stop while this batch was being prepared — do not
             // start any tool that has not already begun. The loop's own
@@ -3794,7 +3803,16 @@ export class AgentSession {
               durationMs: Date.now() - startedAt,
             };
             toolCalls.push(finished);
-            emit({ type: "tool.end", sessionId: this.id, messageId, call: finished });
+            // The pictures it took for the person travel with this event only: the server stores
+            // them and keeps their ids. Nothing here keeps the image data.
+            emit({
+              type: "tool.end",
+              sessionId: this.id,
+              messageId,
+              call: outcome.shots?.length
+                ? { ...finished, shots: outcome.shots.slice(0, MAX_SHOTS_PER_STEP) }
+                : finished,
+            });
 
             return {
               id: toolCall.id,

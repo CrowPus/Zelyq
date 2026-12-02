@@ -92,6 +92,7 @@ import {
   StatusDot,
   toast,
 } from "./ui";
+import { WorkLog } from "./WorkLog";
 
 /**
  * The markdown parser is ~170 KB — larger than the rest of the application put
@@ -1933,13 +1934,17 @@ function MessageRow({
   return (
     <div className="border-b border-border-default px-4 py-3 last:border-b-0">
       {activity && activity.length > 0 && <SpecialistActivity items={activity} />}
-      {message.toolCalls.length > 0 && (
-        <div className="mb-2.5 flex flex-col gap-px">
-          {message.toolCalls.map((call) => (
-            <ToolRow key={call.id} call={call} />
-          ))}
-        </div>
-      )}
+      {/* The work behind the reply, folded; its pictures underneath. */}
+      <WorkLog
+        calls={message.toolCalls}
+        streaming={Boolean(streaming)}
+        since={streaming ? undefined : message.createdAt}
+        projectId={projectId}
+      >
+        {message.toolCalls.map((call) => (
+          <ToolRow key={call.id} call={call} />
+        ))}
+      </WorkLog>
       {message.content && (
         <div className="relative">
           <Suspense

@@ -43,7 +43,10 @@ test("the transcript follows the agent while it works", async ({ page }) => {
   // calls pile up and nothing scrolls, and a single reading lands wherever it
   // happens to land.
   const busy = page.getByRole("button", { name: "Stop the current turn" });
-  await expect(page.getByText("list_files").first()).toBeVisible({ timeout: 3 * 60_000 });
+  // The agent's first step: its work line ("Looking through the project · 1 step") appears.
+  await expect(page.getByRole("button", { name: /\d+ steps?/ }).first()).toBeVisible({
+    timeout: 3 * 60_000,
+  });
 
   let worst = 0;
   const deadline = Date.now() + 12 * 60_000;
