@@ -26,6 +26,7 @@ import {
 import { type FormEvent, lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { AppShell } from "../components/AppShell";
 import { Markdown } from "../components/Markdown";
+import { NoAiKeyNotice } from "../components/NoAiKeyNotice";
 import { AccessTab } from "../components/ops/AccessTab";
 import { AlertsTab } from "../components/ops/AlertsTab";
 import { OpsTimeline } from "../components/ops/OpsTimeline";
@@ -78,6 +79,12 @@ export function OpsPage() {
   const teamId = team?.id ?? "";
   const isAdmin = team ? roleAtLeast(team.role, "admin") : false;
   const canTalk = team ? roleAtLeast(team.role, "editor") : false;
+  const readiness = useQuery({
+    queryKey: ["ai-readiness", teamId],
+    queryFn: () => api.aiReadiness(teamId),
+    enabled: Boolean(teamId),
+    staleTime: 60_000,
+  });
   // A link to /ops#status (from an alert email) opens that tab.
   const [tab, setTab] = useState<Tab>(() => {
     const wanted = typeof window === "undefined" ? "" : window.location.hash.slice(1);
@@ -119,23 +126,33 @@ export function OpsPage() {
         {engineer.isLoading ? (
           <Spinner />
         ) : !status ? (
-          <EmptyState
-            title={t("Ops is not set up in this team")}
-            description={
-              isAdmin
-                ? t(
-                    "Setting it up adds Ops to the team. It can do nothing until someone asks it, and changes to anything protected always wait for an admin.",
-                  )
-                : t("A team admin sets it up once.")
-            }
-            action={
-              isAdmin ? (
-                <Button variant="primary" disabled={setUp.isPending} onClick={() => setUp.mutate()}>
-                  {t("Set up Ops")}
-                </Button>
-              ) : undefined
-            }
-          />
+          <>
+            {/* Said before setting up: Ops can do nothing without a key. */}
+            {readiness.data?.ops.ready === false && (
+              <NoAiKeyNotice section="ops" className="mx-auto mt-6 max-w-xl" />
+            )}
+            <EmptyState
+              title={t("Ops is not set up in this team")}
+              description={
+                isAdmin
+                  ? t(
+                      "Setting it up adds Ops to the team. It can do nothing until someone asks it, and changes to anything protected always wait for an admin.",
+                    )
+                  : t("A team admin sets it up once.")
+              }
+              action={
+                isAdmin ? (
+                  <Button
+                    variant="primary"
+                    disabled={setUp.isPending}
+                    onClick={() => setUp.mutate()}
+                  >
+                    {t("Set up Ops")}
+                  </Button>
+                ) : undefined
+              }
+            />
+          </>
         ) : (
           <>
             <Tabs
@@ -210,6 +227,16 @@ export function TalkTab({
     },
   });
   const current = job.data?.job ?? null;
+  // Whether the team has a key Ops can think with: said before anyone asks.
+  const readiness = useQuery({
+    queryKey: ["ai-readiness", teamId],
+    queryFn: () => api.aiReadiness(teamId),
+    enabled: Boolean(teamId),
+    staleTime: 60_000,
+  });
+  const opsHasNoKey = readiness.data?.ops.ready === false;
+  /** Pressed talk without a Gemini key: the notice says where to add one. */
+  const [talkNotice, setTalkNotice] = useState(false);
   // A remembered conversation that is gone (another server, a reset): back to the list.
   useEffect(() => {
     if (job.isError) setJobId(null);
@@ -330,6 +357,10 @@ export function TalkTab({
         )}
 
         <form onSubmit={send} className="border-t border-border-default p-3">
+          {opsHasNoKey && <NoAiKeyNotice section="ops" className="mb-2" />}
+          {talkNotice && !opsHasNoKey && readiness.data?.talk.ready === false && (
+            <NoAiKeyNotice section="talk" className="mb-2" />
+          )}
           {paused && (
             <p className="mb-2 text-xs text-warning">
               {t("Ops is paused. An admin resumes it on the Settings tab above.")}
@@ -407,6 +438,8 @@ export function TalkTab({
                 disabled={!canTalk || paused}
                 onClick={() => {
                   if (talking) live.stop();
+                  // No Gemini key: say so at once, rather than start and fail.
+                  else if (readiness.data?.talk.ready === false) setTalkNotice(true);
                   else live.start(jobId);
                 }}
               >

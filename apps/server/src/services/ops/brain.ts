@@ -1,6 +1,7 @@
 import { randomBytes } from "node:crypto";
 import {
   AGENT_IDENTITY,
+  noAiKeyError,
   type OpsJobDetail,
   type OpsTrailKind,
   opsTalkSchema,
@@ -269,9 +270,7 @@ export class OpsBrain {
   private async teamKeyOrSay(provider: string, teamId: string): Promise<string> {
     const key = await this.settings.apiKeyFor(provider, teamId);
     if (!key && !(await this.settings.serverKeysFor(teamId))) {
-      throw new Error(
-        "your team has no AI key for Ops yet. A team admin adds one on the Team page, under AI keys.",
-      );
+      throw noAiKeyError("ops");
     }
     return key;
   }

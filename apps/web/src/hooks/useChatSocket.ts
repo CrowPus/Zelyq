@@ -45,6 +45,8 @@ export interface ChatState {
   /** The running reply was split where the agent took in a message: its last part may be empty. */
   split: boolean;
   error: string | null;
+  /** Why the last error happened, when the page can do better than show it ("no_key"). */
+  errorReason?: string | null;
   /**
    * Something worth knowing that is not a failure — a collaborator's commits
    * arriving while a turn ran, say. Separate from `error` so a successful turn
@@ -86,6 +88,7 @@ export const INITIAL: ChatState = {
   addedMidTurn: [],
   split: false,
   error: null,
+  errorReason: null,
   notice: null,
   tokensIn: 0,
   tokensOut: 0,
@@ -127,7 +130,7 @@ export function useChatSocket(projectId: string, onFilesChanged?: (paths: string
 
       socket.onopen = () => {
         attempt = 0;
-        setState((previous) => ({ ...previous, status: "open", error: null }));
+        setState((previous) => ({ ...previous, status: "open", error: null, errorReason: null }));
       };
 
       socket.onclose = () => {
@@ -142,7 +145,11 @@ export function useChatSocket(projectId: string, onFilesChanged?: (paths: string
       // `onerror` is always followed by `onclose`; let that drive the retry and
       // just surface a message here.
       socket.onerror = () => {
-        setState((previous) => ({ ...previous, error: t("Connection lost — reconnecting…") }));
+        setState((previous) => ({
+          ...previous,
+          error: t("Connection lost — reconnecting…"),
+          errorReason: null,
+        }));
       };
 
       socket.onmessage = (event) => {
@@ -239,6 +246,7 @@ export function useChatSocket(projectId: string, onFilesChanged?: (paths: string
           ...previous,
           busy: true,
           error: null,
+          errorReason: null,
           messages: [
             ...previous.messages,
             {
@@ -291,6 +299,7 @@ export function reduce(
         status: "open",
         ready: true,
         error: null,
+        errorReason: null,
         busy: false,
         streaming: null,
         browser: null,
@@ -309,6 +318,7 @@ export function reduce(
         busy: true,
         split: false,
         error: null,
+        errorReason: null,
         body: onTurnStart(),
         streaming: {
           messageId: message.messageId,
@@ -556,6 +566,7 @@ export function reduce(
         // look the same as one that ended cleanly.
         body: { ...onRest(state.body, Date.now()), tension: Math.max(0.5, state.body.tension) },
         error: message.message,
+        errorReason: message.reason ?? null,
         // What was added mid-turn stays in the conversation, as it was said.
         ...(state.addedMidTurn.length > 0
           ? { messages: [...state.messages, ...state.addedMidTurn], addedMidTurn: [] }

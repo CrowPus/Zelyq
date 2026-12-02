@@ -12,6 +12,7 @@ import {
   maxImageReferenceBytes,
   maxImageReferences,
   newId,
+  noAiKeyError,
   ZelyqError,
 } from "@zelyq/core";
 import type { ImageJobRow, Store } from "@zelyq/db";
@@ -114,10 +115,7 @@ export class ImageGenerationService {
       };
     }
     if (!((await this.settings.serverKeysFor?.(origin.teamId)) ?? true)) {
-      throw new ZelyqError(
-        "model_error",
-        `Your team has no ${imageProviders[provider as ImageProviderId]?.label ?? provider} key yet. A team admin adds one on the Team page, under AI keys.`,
-      );
+      throw noAiKeyError("images", imageProviders[provider as ImageProviderId]?.label ?? provider);
     }
     return origin;
   }
@@ -147,6 +145,7 @@ export class ImageGenerationService {
           id,
           label: provider.label,
           configured: Boolean(key.trim()) && Boolean(selectedModel),
+          hasKey: Boolean(key.trim()),
           model,
           modelLabel: selectedModel?.label ?? model,
           qualities: provider.qualities,

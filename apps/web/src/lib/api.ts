@@ -1335,6 +1335,14 @@ export const api = {
         body: JSON.stringify(input),
       }),
   },
+  /** Whether the team can use Ops, talking with Ops and voice input (its own key, or the
+   * server's where it may): asked before anyone tries, to show the AI keys notice. */
+  aiReadiness: (teamId: string) =>
+    request<{
+      ops: { ready: boolean; provider: string };
+      talk: { ready: boolean; provider: string };
+      voice: { ready: boolean; provider: string };
+    }>(`/teams/${teamId}/ai-readiness`),
   teamKeys: (teamId: string) =>
     request<{
       keys: Array<{

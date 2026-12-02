@@ -8,6 +8,7 @@ import {
   MAX_APP_SKILLS,
   type Message,
   newId,
+  noAiKeyError,
   type PromptAttachment,
   parseAppSkill,
   parseRecordedAppSkills,
@@ -122,18 +123,6 @@ interface Connection {
  * agent's events verbatim and only steps in to persist messages, which keeps
  * the browser and the agent speaking exactly the same vocabulary.
  */
-/** Provider names as people know them, for a message about a missing key. */
-const PROVIDER_WORDS: Record<string, string> = {
-  anthropic: "Claude",
-  google: "Gemini",
-  openai: "OpenAI",
-  xai: "Grok",
-  deepseek: "DeepSeek",
-  mistral: "Mistral",
-  groq: "Groq",
-  openrouter: "OpenRouter",
-};
-
 /** Where the tools the agent made for an app are recorded. */
 export const appToolsKey = (projectId: string) => `project:${projectId}:appTools`;
 
@@ -631,11 +620,7 @@ export class ChatGateway {
       const apiKey = await this.settings.apiKeyFor(provider, teamId);
       const authMode = await this.settings.authModeFor(provider);
       if (!apiKey && teamId && !(await this.settings.serverKeysFor(teamId))) {
-        throw new ZelyqError(
-          "model_error",
-          `Your team has no ${PROVIDER_WORDS[provider] ?? provider} key yet. A team admin adds one on the Team page, under AI keys.`,
-          { reason: "no_key" },
-        );
+        throw noAiKeyError("build");
       }
       // Settings' own `model` and `modelBaseUrl` were configured for
       // whichever provider settings actually names — forwarding either to a
@@ -809,6 +794,9 @@ export class ChatGateway {
         code: (error as { code?: string }).code ?? "runtime_unavailable",
         message: (error as Error).message,
         fatal: false,
+        ...((error as { details?: { reason?: string } }).details?.reason
+          ? { reason: (error as { details: { reason: string } }).details.reason }
+          : {}),
       });
       return;
     }

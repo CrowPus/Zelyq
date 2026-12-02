@@ -152,7 +152,10 @@ test("without a Google AI key, talking live says what to add, and starts nothing
   const socket = fakeSocket();
   await voice.relay(socket as never, owner, teamId, null);
   const error = socket.events.find((event) => event.type === "error");
-  assert.match(String(error?.message), /Google AI key/);
+  assert.match(
+    String(error?.message),
+    /no Gemini key yet\. A team admin adds the team.s own key in Team settings → AI keys/,
+  );
   assert.equal(socket.readyState, 3);
 });
 

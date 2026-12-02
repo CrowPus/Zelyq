@@ -117,7 +117,15 @@ export function StartComposer({
     staleTime: 60_000,
   });
   const noKey = hasNoAiKey(providers);
-  const [keyAsked, setKeyAsked] = useState(false);
+  // Whether voice input can run for the team (its own key, or the server's where it may).
+  const readiness = useQuery({
+    queryKey: ["ai-readiness", teamId],
+    queryFn: () => api.aiReadiness(teamId as string),
+    enabled: Boolean(teamId),
+    staleTime: 60_000,
+  });
+  /** Pressed the microphone without a key for voice input. */
+  const [voiceNotice, setVoiceNotice] = useState(false);
   const voice = useVoiceInput({
     transcribe: (input) => api.transcribeTeamVoice(teamId!, input),
     onText: (spoken) => {
@@ -249,11 +257,8 @@ export function StartComposer({
     event?.preventDefault();
     if (!canSend) return;
     setError(null);
-    // No key, no agent: say where to add one rather than make an app that cannot answer.
-    if (noKey) {
-      setKeyAsked(true);
-      return;
-    }
+    // No key, no agent: the notice below already says where to add one.
+    if (noKey) return;
     start.mutate();
   }
 
@@ -472,7 +477,15 @@ export function StartComposer({
                 }
                 aria-pressed={recording}
                 disabled={start.isPending || listening}
-                onClick={recording ? voice.stop : () => void voice.start()}
+                onClick={
+                  recording
+                    ? voice.stop
+                    : () => {
+                        // No key for voice input: say so at once, rather than record and fail.
+                        if (readiness.data?.voice.ready === false) setVoiceNotice(true);
+                        else void voice.start();
+                      }
+                }
                 className={
                   recording
                     ? "rounded-full !bg-danger/10 !text-danger ring-2 ring-danger/30 motion-safe:animate-pulse"
@@ -502,7 +515,11 @@ export function StartComposer({
           </div>
         </div>
       </form>
-      {keyAsked && noKey && <NoAiKeyNotice className="mt-3" />}
+      {/* Said up front: an app made now could not answer. */}
+      {noKey && <NoAiKeyNotice section="build" className="mt-3" />}
+      {!noKey && voiceNotice && readiness.data?.voice.ready === false && (
+        <NoAiKeyNotice section="voice" className="mt-3" />
+      )}
       {(error || voice.error) && (
         <p role="alert" className="mt-2 text-center text-xs text-danger">
           {error ?? voice.error}

@@ -203,6 +203,8 @@ export const agentEventSchema = z.discriminatedUnion("type", [
     code: z.string(),
     message: z.string(),
     fatal: z.boolean().default(false),
+    /** Why, when the page can do better than show the message ("no_key": the AI keys notice). */
+    reason: z.string().optional(),
   }),
 
   /**

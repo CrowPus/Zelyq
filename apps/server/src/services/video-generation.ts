@@ -6,6 +6,7 @@ import {
   maxVideoBytes,
   maxVideoReferenceBytes,
   newId,
+  noAiKeyError,
   type VideoCapabilities,
   type VideoFrameSet,
   type VideoGeneration,
@@ -192,16 +193,13 @@ export class VideoGenerationService {
         const model = await this.settings.value(
           id === "google" ? "videoGoogleModel" : "videoXaiModel",
         );
-        return {
-          ...cap,
-          configured:
-            Boolean(
-              (
-                await (this.settings.mediaKeyFor?.(keySetting(id), id, teamId) ??
-                  this.settings.value(keySetting(id)))
-              ).trim(),
-            ) && model === cap.model,
-        };
+        const hasKey = Boolean(
+          (
+            await (this.settings.mediaKeyFor?.(keySetting(id), id, teamId) ??
+              this.settings.value(keySetting(id)))
+          ).trim(),
+        );
+        return { ...cap, configured: hasKey && model === cap.model, hasKey };
       }),
     );
     return {
@@ -393,10 +391,7 @@ export class VideoGenerationService {
           keyRef: { teamId: origin.teamId, name: TEAM_KEY_NAME[input.provider] as string },
         };
       } else if (!((await this.settings.serverKeysFor?.(origin.teamId)) ?? true)) {
-        throw new ZelyqError(
-          "model_error",
-          `Your team has no ${input.provider === "google" ? "Gemini" : "Grok"} key yet. A team admin adds one on the Team page, under AI keys.`,
-        );
+        throw noAiKeyError("video", input.provider === "google" ? "Gemini" : "Grok");
       }
     }
     const cap = (await this.capabilities()).providers.find((p) => p.id === input.provider)!;

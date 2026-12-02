@@ -1,5 +1,6 @@
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
+  aiKeyName,
   type ImageGeneration,
   type ImageGenerationInput,
   type ImageProviderId,
@@ -29,6 +30,7 @@ import { useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { AppShell } from "../components/AppShell";
 import { ProviderMark } from "../components/BrandIcon";
+import { NoAiKeyNotice } from "../components/NoAiKeyNotice";
 import {
   Badge,
   Button,
@@ -298,27 +300,23 @@ export function ImageStudioPage() {
             </button>
           </p>
         )}
-        {capabilities.data && !provider?.configured && (
-          <div className="mb-6 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border-default bg-surface p-4 text-sm">
-            <div>
-              <p className="font-medium text-fg">{t("Connect an image model to get started")}</p>
-              <p className="mt-1 text-fg-secondary">
-                {user?.instanceRole === "admin"
-                  ? t(
-                      "Add this provider’s image API key in Server admin. Image generation is billed to that key.",
-                    )
-                  : t("Ask your administrator to add an image API key in Server admin.")}
-              </p>
-            </div>
-            {user?.instanceRole === "admin" && (
-              <Link
-                to="/admin#image-generation"
-                className="inline-flex items-center gap-2 font-medium text-fg underline underline-offset-4"
-              >
-                {t("Open Settings")} <ArrowUpRight size={14} />
-              </Link>
-            )}
-          </div>
+        {/* No key for this provider: the team's own key, or an outside agent on its own. */}
+        {capabilities.data && provider && provider.hasKey === false && (
+          <NoAiKeyNotice section="images" provider={aiKeyName(provider.id)} className="mb-6" />
+        )}
+        {/* A key, but no model chosen: say so, rather than leave Generate greyed out. */}
+        {capabilities.data && provider?.hasKey && !provider.configured && (
+          <p className="mb-6 rounded-lg border border-warning/25 bg-warning-subtle px-3 py-2.5 text-xs text-fg">
+            {t("No {provider} image model is chosen for this team yet.", {
+              provider: aiKeyName(provider.id),
+            })}{" "}
+            <Link
+              to={paths.settings("image-studio")}
+              className="font-medium text-primary underline-offset-2 hover:underline"
+            >
+              {t("Choose one in Team settings")}
+            </Link>
+          </p>
         )}
 
         <div className="grid items-start gap-6 lg:grid-cols-[380px_minmax(0,1fr)] xl:grid-cols-[420px_minmax(0,1fr)]">
