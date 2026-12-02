@@ -3691,5 +3691,9 @@
   "Your team has no {0} key for voice input yet. A team admin adds the team's own key in Team settings → AI keys.": "チームには音声入力用の {0} キーがまだありません。 チーム管理者が「チーム設定 → AI キー」でチーム自身のキーを追加します。",
   "Your team has no {0} key to build apps yet. A team admin adds the team's own key in Team settings → AI keys. Or connect your own agent (Claude Code, Cursor, Gemini CLI…) on the Agents page: it does this work on its own subscription.": "チームにはアプリを作るための {0} キーがまだありません。 チーム管理者が「チーム設定 → AI キー」でチーム自身のキーを追加します。 または、「エージェント」ページで自分のエージェント（Claude Code、Cursor、Gemini CLI…）を接続してください。自分のサブスクリプションでこの作業を行います。",
   "Your team has no {0} key to make images yet. A team admin adds the team's own key in Team settings → AI keys. Or connect your own agent (Claude Code, Cursor, Gemini CLI…) on the Agents page: it does this work on its own subscription.": "チームには画像を作るための {0} キーがまだありません。 チーム管理者が「チーム設定 → AI キー」でチーム自身のキーを追加します。 または、「エージェント」ページで自分のエージェント（Claude Code、Cursor、Gemini CLI…）を接続してください。自分のサブスクリプションでこの作業を行います。",
-  "Your team has no {0} key to make videos yet. A team admin adds the team's own key in Team settings → AI keys. Or connect your own agent (Claude Code, Cursor, Gemini CLI…) on the Agents page: it does this work on its own subscription.": "チームには動画を作るための {0} キーがまだありません。 チーム管理者が「チーム設定 → AI キー」でチーム自身のキーを追加します。 または、「エージェント」ページで自分のエージェント（Claude Code、Cursor、Gemini CLI…）を接続してください。自分のサブスクリプションでこの作業を行います。"
+  "Your team has no {0} key to make videos yet. A team admin adds the team's own key in Team settings → AI keys. Or connect your own agent (Claude Code, Cursor, Gemini CLI…) on the Agents page: it does this work on its own subscription.": "チームには動画を作るための {0} キーがまだありません。 チーム管理者が「チーム設定 → AI キー」でチーム自身のキーを追加します。 または、「エージェント」ページで自分のエージェント（Claude Code、Cursor、Gemini CLI…）を接続してください。自分のサブスクリプションでこの作業を行います。",
+  "No {provider} image model is chosen for this team yet.": "このチームにはまだ {provider} の画像モデルが選ばれていません。",
+  "Choose one in Team settings": "チーム設定で選んでください",
+  " · Choose a model": " · モデルを選ぶ",
+  "No {provider} video model is chosen for this team yet.": "このチームにはまだ {provider} の動画モデルが選ばれていません。"
 }

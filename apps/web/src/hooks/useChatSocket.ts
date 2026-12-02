@@ -88,6 +88,7 @@ export const INITIAL: ChatState = {
   addedMidTurn: [],
   split: false,
   error: null,
+  errorReason: null,
   notice: null,
   tokensIn: 0,
   tokensOut: 0,
@@ -129,7 +130,7 @@ export function useChatSocket(projectId: string, onFilesChanged?: (paths: string
 
       socket.onopen = () => {
         attempt = 0;
-        setState((previous) => ({ ...previous, status: "open", error: null }));
+        setState((previous) => ({ ...previous, status: "open", error: null, errorReason: null }));
       };
 
       socket.onclose = () => {
@@ -144,7 +145,11 @@ export function useChatSocket(projectId: string, onFilesChanged?: (paths: string
       // `onerror` is always followed by `onclose`; let that drive the retry and
       // just surface a message here.
       socket.onerror = () => {
-        setState((previous) => ({ ...previous, error: t("Connection lost — reconnecting…") }));
+        setState((previous) => ({
+          ...previous,
+          error: t("Connection lost — reconnecting…"),
+          errorReason: null,
+        }));
       };
 
       socket.onmessage = (event) => {
@@ -241,6 +246,7 @@ export function useChatSocket(projectId: string, onFilesChanged?: (paths: string
           ...previous,
           busy: true,
           error: null,
+          errorReason: null,
           messages: [
             ...previous.messages,
             {
@@ -293,6 +299,7 @@ export function reduce(
         status: "open",
         ready: true,
         error: null,
+        errorReason: null,
         busy: false,
         streaming: null,
         browser: null,
@@ -311,6 +318,7 @@ export function reduce(
         busy: true,
         split: false,
         error: null,
+        errorReason: null,
         body: onTurnStart(),
         streaming: {
           messageId: message.messageId,

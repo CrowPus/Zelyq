@@ -28,7 +28,16 @@ export function registerAiReadinessRoutes(
           (await settings.value("opsProvider")).trim() || (await settings.value("provider"));
         const voiceProvider = await settings.value("speechProvider");
         return {
-          ops: { ready: await has(settings.apiKeyFor(opsProvider, teamId)), provider: opsProvider },
+          // As Ops itself decides: a key, or a self-hosted endpoint that needs none for a team
+          // that may use the server's settings.
+          ops: {
+            ready:
+              (await has(settings.apiKeyFor(opsProvider, teamId))) ||
+              (opsProvider === "custom" &&
+                (await settings.serverKeysFor(teamId)) &&
+                Boolean((await settings.value("modelBaseUrl")).trim())),
+            provider: opsProvider,
+          },
           talk: { ready: await has(settings.apiKeyFor("google", teamId)), provider: "google" },
           voice: {
             ready: await has(settings.speechApiKeyFor(voiceProvider, teamId)),

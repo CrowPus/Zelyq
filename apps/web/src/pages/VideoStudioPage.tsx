@@ -37,7 +37,7 @@ import {
   X,
 } from "lucide-react";
 import { useRef, useState } from "react";
-import { useSearchParams } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
 import { AppShell } from "../components/AppShell";
 import { ProviderMark } from "../components/BrandIcon";
 import { NoAiKeyNotice } from "../components/NoAiKeyNotice";
@@ -388,7 +388,11 @@ export function VideoStudioPage() {
                     <span className="flex items-center gap-2">
                       <ProviderMark provider={p.id} />
                       {p.modelLabel} · {p.label}
-                      {!p.configured ? t(" · Set up key") : ""}
+                      {!p.configured
+                        ? p.hasKey
+                          ? t(" · Choose a model")
+                          : t(" · Set up key")
+                        : ""}
                     </span>
                   ),
                 }))}
@@ -396,6 +400,20 @@ export function VideoStudioPage() {
             </label>
             {provider && provider.hasKey === false && (
               <NoAiKeyNotice section="video" provider={aiKeyName(provider.id)} className="mt-3" />
+            )}
+            {/* A key, but not the model: say so, rather than leave Generate greyed out. */}
+            {provider?.hasKey && !provider.configured && (
+              <p className="mt-3 rounded-lg border border-warning/25 bg-warning-subtle px-3 py-2.5 text-xs text-fg">
+                {t("No {provider} video model is chosen for this team yet.", {
+                  provider: aiKeyName(provider.id),
+                })}{" "}
+                <Link
+                  to={paths.settings("video-studio")}
+                  className="font-medium text-primary underline-offset-2 hover:underline"
+                >
+                  {t("Choose one in Team settings")}
+                </Link>
+              </p>
             )}
             {mode === "image-to-video" && (
               <div className="mt-5">

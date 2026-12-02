@@ -313,6 +313,15 @@ export function ChatPanel({
 
   // The team's own AI keys decide which providers it can use.
   const { team: activeTeam } = useActiveTeam();
+  // Whether voice input can run for the team (its own key, or the server's where it may).
+  const readiness = useQuery({
+    queryKey: ["ai-readiness", activeTeam?.id],
+    queryFn: () => api.aiReadiness(activeTeam?.id as string),
+    enabled: Boolean(activeTeam?.id),
+    staleTime: 60_000,
+  });
+  /** Pressed the microphone without a key for voice input. */
+  const [voiceNotice, setVoiceNotice] = useState(false);
   const providers = useQuery({
     queryKey: ["providers", activeTeam?.id],
     queryFn: () => api.getProviders(activeTeam?.id),
@@ -809,6 +818,11 @@ export function ChatPanel({
 
   async function startVoiceRecording() {
     setVoiceError(null);
+    // No key for voice input: say so at once, rather than record and fail.
+    if (readiness.data?.voice.ready === false) {
+      setVoiceNotice(true);
+      return;
+    }
     // Browsers expose microphone access only in secure contexts.
     if (typeof window !== "undefined" && !window.isSecureContext) {
       setVoiceError(
@@ -1400,6 +1414,9 @@ export function ChatPanel({
           {uploadError && <p className="px-2.5 pt-2 text-2xs text-danger">{uploadError}</p>}
           {commandError && <p className="px-2.5 pt-2 text-2xs text-danger">{commandError}</p>}
           {voiceError && <p className="px-2.5 pt-2 text-2xs text-danger">{voiceError}</p>}
+          {voiceNotice && readiness.data?.voice.ready === false && (
+            <NoAiKeyNotice section="voice" className="mx-2.5 mt-2" />
+          )}
           {voiceState === "recording" && (
             <p className="px-2.5 pt-2 text-2xs text-danger" role="status">
               {t("Recording… click the microphone again to stop.")}

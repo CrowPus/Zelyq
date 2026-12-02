@@ -304,6 +304,20 @@ export function ImageStudioPage() {
         {capabilities.data && provider && provider.hasKey === false && (
           <NoAiKeyNotice section="images" provider={aiKeyName(provider.id)} className="mb-6" />
         )}
+        {/* A key, but no model chosen: say so, rather than leave Generate greyed out. */}
+        {capabilities.data && provider?.hasKey && !provider.configured && (
+          <p className="mb-6 rounded-lg border border-warning/25 bg-warning-subtle px-3 py-2.5 text-xs text-fg">
+            {t("No {provider} image model is chosen for this team yet.", {
+              provider: aiKeyName(provider.id),
+            })}{" "}
+            <Link
+              to={paths.settings("image-studio")}
+              className="font-medium text-primary underline-offset-2 hover:underline"
+            >
+              {t("Choose one in Team settings")}
+            </Link>
+          </p>
+        )}
 
         <div className="grid items-start gap-6 lg:grid-cols-[380px_minmax(0,1fr)] xl:grid-cols-[420px_minmax(0,1fr)]">
           <form

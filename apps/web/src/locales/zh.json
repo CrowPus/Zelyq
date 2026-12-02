@@ -3691,5 +3691,9 @@
   "Your team has no {0} key for voice input yet. A team admin adds the team's own key in Team settings → AI keys.": "你的团队还没有用于语音输入的 {0} 密钥。 团队管理员可在“团队设置 → AI 密钥”中添加团队自己的密钥。",
   "Your team has no {0} key to build apps yet. A team admin adds the team's own key in Team settings → AI keys. Or connect your own agent (Claude Code, Cursor, Gemini CLI…) on the Agents page: it does this work on its own subscription.": "你的团队还没有用于构建应用的 {0} 密钥。 团队管理员可在“团队设置 → AI 密钥”中添加团队自己的密钥。 或者在“智能体”页面连接你自己的智能体（Claude Code、Cursor、Gemini CLI…）：它使用自己的订阅完成这项工作。",
   "Your team has no {0} key to make images yet. A team admin adds the team's own key in Team settings → AI keys. Or connect your own agent (Claude Code, Cursor, Gemini CLI…) on the Agents page: it does this work on its own subscription.": "你的团队还没有用于生成图片的 {0} 密钥。 团队管理员可在“团队设置 → AI 密钥”中添加团队自己的密钥。 或者在“智能体”页面连接你自己的智能体（Claude Code、Cursor、Gemini CLI…）：它使用自己的订阅完成这项工作。",
-  "Your team has no {0} key to make videos yet. A team admin adds the team's own key in Team settings → AI keys. Or connect your own agent (Claude Code, Cursor, Gemini CLI…) on the Agents page: it does this work on its own subscription.": "你的团队还没有用于生成视频的 {0} 密钥。 团队管理员可在“团队设置 → AI 密钥”中添加团队自己的密钥。 或者在“智能体”页面连接你自己的智能体（Claude Code、Cursor、Gemini CLI…）：它使用自己的订阅完成这项工作。"
+  "Your team has no {0} key to make videos yet. A team admin adds the team's own key in Team settings → AI keys. Or connect your own agent (Claude Code, Cursor, Gemini CLI…) on the Agents page: it does this work on its own subscription.": "你的团队还没有用于生成视频的 {0} 密钥。 团队管理员可在“团队设置 → AI 密钥”中添加团队自己的密钥。 或者在“智能体”页面连接你自己的智能体（Claude Code、Cursor、Gemini CLI…）：它使用自己的订阅完成这项工作。",
+  "No {provider} image model is chosen for this team yet.": "本团队尚未选择 {provider} 图片模型。",
+  "Choose one in Team settings": "请在团队设置中选择",
+  " · Choose a model": " · 选择模型",
+  "No {provider} video model is chosen for this team yet.": "本团队尚未选择 {provider} 视频模型。"
 }

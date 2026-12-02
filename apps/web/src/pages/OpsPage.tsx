@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { aiKeyName, type OpsJobDetail, type OpsPlanStep, roleAtLeast } from "@zelyq/core";
+import { type OpsJobDetail, type OpsPlanStep, roleAtLeast } from "@zelyq/core";
 import {
   Activity,
   ArrowLeft,
@@ -129,11 +129,7 @@ export function OpsPage() {
           <>
             {/* Said before setting up: Ops can do nothing without a key. */}
             {readiness.data?.ops.ready === false && (
-              <NoAiKeyNotice
-                section="ops"
-                provider={aiKeyName(readiness.data.ops.provider)}
-                className="mx-auto mt-6 max-w-xl"
-              />
+              <NoAiKeyNotice section="ops" className="mx-auto mt-6 max-w-xl" />
             )}
             <EmptyState
               title={t("Ops is not set up in this team")}
@@ -239,6 +235,8 @@ export function TalkTab({
     staleTime: 60_000,
   });
   const opsHasNoKey = readiness.data?.ops.ready === false;
+  /** Pressed talk without a Gemini key: the notice says where to add one. */
+  const [talkNotice, setTalkNotice] = useState(false);
   // A remembered conversation that is gone (another server, a reset): back to the list.
   useEffect(() => {
     if (job.isError) setJobId(null);
@@ -359,12 +357,9 @@ export function TalkTab({
         )}
 
         <form onSubmit={send} className="border-t border-border-default p-3">
-          {opsHasNoKey && (
-            <NoAiKeyNotice
-              section="ops"
-              provider={aiKeyName(readiness.data?.ops.provider ?? "AI")}
-              className="mb-2"
-            />
+          {opsHasNoKey && <NoAiKeyNotice section="ops" className="mb-2" />}
+          {talkNotice && !opsHasNoKey && readiness.data?.talk.ready === false && (
+            <NoAiKeyNotice section="talk" className="mb-2" />
           )}
           {paused && (
             <p className="mb-2 text-xs text-warning">
@@ -443,6 +438,8 @@ export function TalkTab({
                 disabled={!canTalk || paused}
                 onClick={() => {
                   if (talking) live.stop();
+                  // No Gemini key: say so at once, rather than start and fail.
+                  else if (readiness.data?.talk.ready === false) setTalkNotice(true);
                   else live.start(jobId);
                 }}
               >

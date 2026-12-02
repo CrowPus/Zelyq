@@ -23,7 +23,7 @@ export class SpeechService {
 
   async transcribe(config: SpeechConfig, input: SpeechInput): Promise<string> {
     if (!config.apiKey) {
-      throw noAiKeyError("voice", config.provider);
+      throw noAiKeyError("voice");
     }
     if (!config.model) {
       throw ZelyqError.badRequest("Voice input needs a transcription model in Settings.");

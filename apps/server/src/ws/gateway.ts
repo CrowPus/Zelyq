@@ -123,18 +123,6 @@ interface Connection {
  * agent's events verbatim and only steps in to persist messages, which keeps
  * the browser and the agent speaking exactly the same vocabulary.
  */
-/** Provider names as people know them, for a message about a missing key. */
-const PROVIDER_WORDS: Record<string, string> = {
-  anthropic: "Claude",
-  google: "Gemini",
-  openai: "OpenAI",
-  xai: "Grok",
-  deepseek: "DeepSeek",
-  mistral: "Mistral",
-  groq: "Groq",
-  openrouter: "OpenRouter",
-};
-
 /** Where the tools the agent made for an app are recorded. */
 export const appToolsKey = (projectId: string) => `project:${projectId}:appTools`;
 
@@ -632,7 +620,7 @@ export class ChatGateway {
       const apiKey = await this.settings.apiKeyFor(provider, teamId);
       const authMode = await this.settings.authModeFor(provider);
       if (!apiKey && teamId && !(await this.settings.serverKeysFor(teamId))) {
-        throw noAiKeyError("build", PROVIDER_WORDS[provider] ?? provider);
+        throw noAiKeyError("build");
       }
       // Settings' own `model` and `modelBaseUrl` were configured for
       // whichever provider settings actually names — forwarding either to a
