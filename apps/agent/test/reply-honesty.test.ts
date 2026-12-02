@@ -12,6 +12,7 @@ import type {
   TurnResult,
 } from "../src/providers/index.js";
 import { buildAgentServer } from "../src/server.js";
+import { untestedClaim } from "../src/tested-claim.js";
 
 /**
  * A reply that goes off course is taken back and tried once more; a second time ends the turn
@@ -170,4 +171,38 @@ test("off course twice: the turn ends saying so, with New chat or another AI", a
   assert.match(seen, /twice, so this reply was stopped/);
   assert.match(seen, /New chat/);
   assert.match(seen, /another AI in the model menu/);
+});
+
+test("a 'tested' claim needs a tool that looked at the app", () => {
+  const none: never[] = [];
+  const looked = [{ id: "a", name: "inspect_page", input: { path: "/" } }];
+  const ranTests = [{ id: "b", name: "run_command", input: { command: "npm test" } }];
+  const failedLook = [{ id: "c", name: "drive_preview", input: {}, isError: true }];
+  for (const claim of [
+    "I tested it in the preview and the line now draws as you scroll.",
+    "I've verified the page loads and the menu works.",
+    "✅ Tested — the cart drawer opens.",
+    "Fixed the overlay. Verified in the browser.",
+  ]) {
+    assert.equal(untestedClaim(claim, none), true, claim);
+    assert.equal(untestedClaim(claim, failedLook), true, `a failed look is no look: ${claim}`);
+    assert.equal(untestedClaim(claim, looked), false, claim);
+  }
+  assert.equal(untestedClaim("I ran the tests and they pass; the page works.", ranTests), false);
+  for (const honest of [
+    "Changed the header. I have not tested it in the browser yet.",
+    "Gave the wrapper the paper's size. Open the preview and scroll to check it.",
+    "The test file `tested in the browser.spec.ts` was renamed.",
+  ]) {
+    assert.equal(untestedClaim(honest, none), false, honest);
+  }
+});
+
+test("a reply claiming a test no tool did is taken back; the AI replies again", async () => {
+  const { seen, told } = await run([
+    streamed("Gave the wrapper the paper's size. I tested it in the preview and it works."),
+    streamed("Gave the wrapper the paper's size. I have not checked it in the browser."),
+  ]);
+  assert.equal(seen, "Gave the wrapper the paper's size. I have not checked it in the browser.");
+  assert.ok(told.some((one) => /no tool looked at the running app/.test(one)));
 });

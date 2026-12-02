@@ -77,6 +77,7 @@ import {
   pinsToolPrefixCache,
 } from "./providers/index.js";
 import { isStarterProject } from "./starter.js";
+import { UNTESTED_CLAIM_NUDGE, untestedClaim } from "./tested-claim.js";
 import { gateToolsForDefaultMode } from "./tool-relevance.js";
 
 /** Every tool that can change the project, refused once Engineer Mode's
@@ -2956,6 +2957,8 @@ export class AgentSession {
     let stoppedByBreak = false;
     // One fresh try for a step whose reply went off course (see drift.ts); a second ends the turn.
     let driftRetryDone = false;
+    // One send-back for a reply that claims testing no tool did (see tested-claim.ts).
+    let testedClaimDone = false;
     // A refusal already carries its own `error` event with the model's
     // reason — the fallback synthesis below must not run on top of it, or a
     // refusal ends up with a "finished without providing a summary" body
@@ -3466,6 +3469,19 @@ export class AgentSession {
                 }
               }
             }
+          }
+
+          // "Tested and working" from a turn that never looked at the app: take the reply back
+          // and send the AI to check, or to say plainly what it did not check. Once a turn.
+          if (!testedClaimDone && untestedClaim(assistantText.slice(textBeforeStep), toolCalls)) {
+            testedClaimDone = true;
+            const taken = assistantText.length - textBeforeStep;
+            assistantText = assistantText.slice(0, textBeforeStep);
+            if (taken > 0)
+              emit({ type: "text.retract", sessionId: this.id, messageId, chars: taken });
+            finalReplyWasSummary = false;
+            this.conversation.addUserMessage(UNTESTED_CLAIM_NUDGE);
+            continue;
           }
 
           // A shape check, not a semantic one: this confirms the purpose
