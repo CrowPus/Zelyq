@@ -102,6 +102,7 @@ export function messageRepository(db: ZelyqDb) {
           | "cacheReadTokens"
           | "cacheCreationTokens"
           | "usageSchema"
+          | "createdAt"
         >
       >,
     ): Promise<void> {
@@ -121,6 +122,7 @@ export function messageRepository(db: ZelyqDb) {
             ? { cacheCreationTokens: patch.cacheCreationTokens }
             : {}),
           ...(patch.usageSchema !== undefined ? { usageSchema: patch.usageSchema } : {}),
+          ...(patch.createdAt !== undefined ? { createdAt: patch.createdAt } : {}),
         })
         .where(eq(messages.id, id));
     },

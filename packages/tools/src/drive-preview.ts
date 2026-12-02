@@ -110,6 +110,16 @@ const schema = z.object({
     .describe('Where to start, relative to the preview root. Default "/".'),
   steps: z.array(stepSchema).min(1).max(30),
   width: z.number().int().min(320).max(2560).optional().describe("Viewport width (default 1280)."),
+  height: z
+    .number()
+    .int()
+    .min(320)
+    .max(2000)
+    .optional()
+    .describe(
+      "Viewport height (default 800). Set it to check short screens (a laptop is often 650-720 " +
+        "tall): what sits above the fold and where scroll-driven pieces land depends on it.",
+    ),
   screenshot: z
     .boolean()
     .optional()
@@ -482,7 +492,7 @@ async function drive(
     return {
       output: lines.join("\n"),
       isError: true,
-      ...(shot ? { images: [{ mimeType: "image/jpeg", data: shot.toString("base64") }] } : {}),
+      ...(shot ? pictures(page, shot, true) : {}),
     };
   }
 
@@ -492,7 +502,27 @@ async function drive(
     : null;
   return {
     output: lines.join("\n"),
-    ...(shot ? { images: [{ mimeType: "image/jpeg", data: shot.toString("base64") }] } : {}),
+    ...(shot ? pictures(page, shot, false) : {}),
+  };
+}
+
+/** A screenshot for the model and, the same picture, for the person in the chat. */
+function pictures(page: Page, shot: Buffer, failed: boolean) {
+  const data = shot.toString("base64");
+  const size = page.viewportSize() ?? { width: 1280, height: 800 };
+  const at = new URL(page.url()).pathname;
+  return {
+    images: [{ mimeType: "image/jpeg", data }],
+    shots: [
+      {
+        mimeType: "image/jpeg",
+        data,
+        width: size.width,
+        height: size.height,
+        ...(at && at !== "/" ? { path: at } : {}),
+        ...(failed ? { failed: true } : {}),
+      },
+    ],
   };
 }
 
@@ -507,8 +537,10 @@ export const drivePreviewTool = defineTool({
     'role+name ({role:"button", name:"Add"}) where you can. Needs the preview running.',
   schema,
   async run(context, input): Promise<ToolResult> {
-    return withPage(context, { path: input.path, width: input.width ?? 1280 }, (page, telemetry) =>
-      drive(context, page, telemetry, input),
+    return withPage(
+      context,
+      { path: input.path, width: input.width ?? 1280, height: input.height ?? 800 },
+      (page, telemetry) => drive(context, page, telemetry, input),
     );
   },
 });

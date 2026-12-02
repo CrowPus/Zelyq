@@ -22,6 +22,10 @@ const agentState = {
   created: [] as Array<{ engineerMode?: boolean }>,
   holdFirst: true,
   release: () => undefined as void,
+  /** Writes to the held first turn's stream, as the agent would mid-turn. */
+  write: (_event: unknown): void => undefined,
+  /** What the held first turn says before anything is sent mid-turn. */
+  opening: [] as unknown[],
 };
 
 function fakeAgent() {
@@ -100,8 +104,11 @@ function fakeAgent() {
           );
           res.end();
         };
-        if (agentState.holdFirst && agentState.prompts.length === 1) agentState.release = end;
-        else end();
+        if (agentState.holdFirst && agentState.prompts.length === 1) {
+          agentState.write = (event) => res.write(`data: ${JSON.stringify(event)}\n\n`);
+          for (const event of agentState.opening) agentState.write(event);
+          agentState.release = end;
+        } else end();
         return;
       }
       json(404, {});
@@ -186,6 +193,9 @@ async function chat(during: (ws: WebSocket) => Promise<void>, turnsToWait: numbe
     headers: { cookie },
   });
   const errors: string[] = [];
+  const splits: Array<{ content: string | null; taken: number }> = [];
+  const said: string[] = [];
+  const toolEnds: Array<{ shots?: Array<{ id?: string; data?: string }> }> = [];
   let sessionId = "";
   await new Promise<void>((resolve, reject) => {
     let ends = 0;
@@ -200,6 +210,10 @@ async function chat(during: (ws: WebSocket) => Promise<void>, turnsToWait: numbe
         void during(ws);
       }
       if (msg.type === "error") errors.push(msg.message);
+      if (msg.type === "reply.split")
+        splits.push({ content: msg.message?.content ?? null, taken: msg.taken.length });
+      if (msg.type === "reply.said") said.push(msg.message.content);
+      if (msg.type === "tool.end") toolEnds.push(msg.call);
       if (msg.type === "turn.end") {
         ends += 1;
         if (ends >= turnsToWait) {
@@ -209,8 +223,10 @@ async function chat(during: (ws: WebSocket) => Promise<void>, turnsToWait: numbe
       }
     });
   });
-  const stored = (await server.store.messages.listForSession(sessionId)).map((row) => row.content);
-  return { errors, stored };
+  const rows = await server.store.messages.listForSession(sessionId);
+  const stored = rows.map((row) => row.content);
+  const session = await server.store.sessions.findById(sessionId);
+  return { errors, stored, splits, said, session, rows, toolEnds, projectId: project.id as string };
 }
 
 const until = async (check: () => boolean) => {
@@ -224,6 +240,7 @@ test("a message sent while the agent works goes to the running turn, which does 
     prompts: [],
     created: [],
     holdFirst: true,
+    opening: [],
   });
   const { errors, stored } = await chat(async (ws) => {
     ws.send(JSON.stringify({ type: "prompt", message: "make the button blue too" }));
@@ -243,6 +260,7 @@ test("a message the turn could no longer take gets a turn of its own, in the cha
     prompts: [],
     created: [],
     holdFirst: true,
+    opening: [],
   });
   const { stored } = await chat(async (ws) => {
     ws.send(JSON.stringify({ type: "prompt", message: "and make it red" }));
@@ -257,6 +275,154 @@ test("a message the turn could no longer take gets a turn of its own, in the cha
   assert.equal(stored.filter((text) => text === "and make it red").length, 1, "stored once");
 });
 
+test("the agent's answer to a mid-turn message comes under it, not inside the reply above", async () => {
+  // Found on production: "what is going on, you have taken too long" was taken in, and the
+  // agent's "Sorry for the wait" landed at the end of a reply that began 14 minutes earlier,
+  // above the question. It read as ignored.
+  const usage = (turnIn: number, turnOut: number) => ({
+    type: "usage",
+    sessionId: "x",
+    tokensIn: turnIn,
+    tokensOut: turnOut,
+    turnTokensIn: turnIn,
+    turnTokensOut: turnOut,
+  });
+  Object.assign(agentState, {
+    accept: true,
+    steers: [],
+    prompts: [],
+    created: [],
+    holdFirst: true,
+    opening: [
+      { type: "text.delta", sessionId: "x", messageId: "msg_1", text: "Building the hero." },
+      usage(10, 5),
+    ],
+  });
+  const { errors, stored, splits, said, session, rows } = await chat(async (ws) => {
+    ws.send(JSON.stringify({ type: "prompt", message: "what is going on?" }));
+    await until(() => agentState.steers.length > 0);
+    agentState.write({ type: "notice", sessionId: "x", code: "steer_taken", message: "1" });
+    agentState.write({
+      type: "text.delta",
+      sessionId: "x",
+      messageId: "msg_1",
+      text: "Sorry for the wait: the dust effect is nearly done.",
+    });
+    agentState.write(usage(30, 9));
+    agentState.release();
+  }, 1);
+  assert.deepEqual(errors, []);
+  assert.deepEqual(splits, [{ content: "Building the hero.", taken: 1 }]);
+  assert.deepEqual(stored, [
+    "build a shop",
+    "Building the hero.",
+    "what is going on?",
+    "Sorry for the wait: the dust effect is nearly done.",
+  ]);
+  assert.equal(session?.tokensIn, 30, "the turn's tokens counted once, not once per part");
+  assert.equal(session?.tokensOut, 9);
+  assert.deepEqual(said, ["what is going on?"], "every tab is told what was said");
+  const answer = rows.find((row) => row.content.startsWith("Sorry"));
+  assert.ok(answer?.snapshotId, "the work after the message has an undo point of its own");
+});
+
+test("an answer given before the agent said anything still comes after the message", async () => {
+  Object.assign(agentState, {
+    accept: true,
+    steers: [],
+    prompts: [],
+    created: [],
+    holdFirst: true,
+    opening: [],
+  });
+  const { stored, splits } = await chat(async (ws) => {
+    // Long enough for the reply's first save, made when the turn began.
+    await new Promise((r) => setTimeout(r, 300));
+    ws.send(JSON.stringify({ type: "prompt", message: "use blue" }));
+    await until(() => agentState.steers.length > 0);
+    agentState.write({ type: "notice", sessionId: "x", code: "steer_taken", message: "1" });
+    agentState.write({
+      type: "text.delta",
+      sessionId: "x",
+      messageId: "msg_1",
+      text: "Blue it is.",
+    });
+    agentState.release();
+  }, 1);
+  assert.deepEqual(splits, [{ content: null, taken: 1 }]);
+  assert.deepEqual(stored, ["build a shop", "use blue", "Blue it is."]);
+});
+
+test("a part that says nothing after the split is not saved as an empty reply", async () => {
+  Object.assign(agentState, {
+    accept: true,
+    steers: [],
+    prompts: [],
+    created: [],
+    holdFirst: true,
+    opening: [{ type: "text.delta", sessionId: "x", messageId: "msg_1", text: "Working." }],
+  });
+  const { stored } = await chat(async (ws) => {
+    ws.send(JSON.stringify({ type: "prompt", message: "stop soon" }));
+    await until(() => agentState.steers.length > 0);
+    agentState.write({ type: "notice", sessionId: "x", code: "steer_taken", message: "1" });
+    agentState.write({ type: "usage", sessionId: "x", tokensIn: 3, tokensOut: 1 });
+    await new Promise((r) => setTimeout(r, 200));
+    agentState.release();
+  }, 1);
+  // The fake agent's turn.end carries "ok"; the gateway saves its own copy of the part.
+  assert.ok(!stored.includes(""), JSON.stringify(stored));
+});
+
+test("a step's pictures are kept with the app; the chat and the history get their ids", async () => {
+  const jpeg = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3, 4]).toString("base64");
+  const step = {
+    id: "call_shot",
+    name: "test_responsive_layout",
+    input: {},
+    startedAt: new Date().toISOString(),
+  };
+  Object.assign(agentState, {
+    accept: true,
+    steers: [],
+    prompts: [],
+    created: [],
+    holdFirst: true,
+    opening: [
+      { type: "tool.start", sessionId: "x", messageId: "msg_1", call: step },
+      {
+        type: "tool.end",
+        sessionId: "x",
+        messageId: "msg_1",
+        call: {
+          ...step,
+          result: "[]",
+          durationMs: 900,
+          shots: [{ width: 375, height: 800, mimeType: "image/jpeg", data: jpeg }],
+        },
+      },
+    ],
+  });
+  const { toolEnds, rows, projectId } = await chat(async () => {
+    await new Promise((r) => setTimeout(r, 200));
+    agentState.release();
+  }, 1);
+  const shot = toolEnds[0]?.shots?.[0];
+  assert.ok(shot?.id, "the chat gets the picture's id");
+  assert.equal(shot?.data, undefined, "never the image itself: events and replays stay small");
+  const saved = rows.find((row) => row.role === "assistant")?.toolCalls[0]?.shots?.[0];
+  assert.equal(saved?.id, shot?.id, "the history keeps it");
+  assert.equal(saved?.width, 375);
+  const image = await server.app.inject({
+    method: "GET",
+    url: `/api/projects/${projectId}/attachments/${shot?.id}`,
+    headers: { cookie },
+  });
+  assert.equal(image.statusCode, 200);
+  assert.equal(image.headers["content-type"], "image/jpeg");
+  assert.equal(image.rawPayload.toString("base64"), jpeg);
+});
+
 test("files or a / pick mid-turn are refused plainly; the turn goes on", async () => {
   Object.assign(agentState, {
     accept: true,
@@ -264,6 +430,7 @@ test("files or a / pick mid-turn are refused plainly; the turn goes on", async (
     prompts: [],
     created: [],
     holdFirst: true,
+    opening: [],
   });
   const { errors } = await chat(async (ws) => {
     ws.send(JSON.stringify({ type: "prompt", message: "use this", skills: ["frontend-design"] }));

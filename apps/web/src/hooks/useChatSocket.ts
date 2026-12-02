@@ -42,6 +42,8 @@ export interface ChatState {
    * shown under the live reply, and joined to the conversation after it when the turn ends.
    */
   addedMidTurn: Message[];
+  /** The running reply was split where the agent took in a message: its last part may be empty. */
+  split: boolean;
   error: string | null;
   /**
    * Something worth knowing that is not a failure — a collaborator's commits
@@ -82,6 +84,7 @@ export const INITIAL: ChatState = {
   streaming: null,
   busy: false,
   addedMidTurn: [],
+  split: false,
   error: null,
   notice: null,
   tokensIn: 0,
@@ -304,6 +307,7 @@ export function reduce(
       return {
         ...state,
         busy: true,
+        split: false,
         error: null,
         body: onTurnStart(),
         streaming: {
@@ -437,10 +441,19 @@ export function reduce(
         body: onRest(state.body, Date.now()),
         messages: [
           ...state.messages,
-          { ...finished, toolCalls: state.streaming?.toolCalls ?? [] },
+          // After a split, the last part may have nothing to show: no empty bubble.
+          ...(finished.content ||
+          finished.thinking ||
+          state.streaming?.toolCalls.length ||
+          state.streaming?.text ||
+          state.streaming?.thinking ||
+          !state.split
+            ? [{ ...finished, toolCalls: state.streaming?.toolCalls ?? [] }]
+            : []),
           ...state.addedMidTurn,
         ],
         addedMidTurn: [],
+        split: false,
       };
     }
 
@@ -451,26 +464,85 @@ export function reduce(
         streaming: null,
         browser: null,
         body: onRest(state.body, Date.now()),
-        messages: state.streaming
-          ? [
-              ...state.messages,
-              {
-                id: state.streaming.messageId,
-                sessionId: "",
-                role: "assistant",
-                content: `${state.streaming.text}\n\n_Stopped._`,
-                thinking: null,
-                toolCalls: state.streaming.toolCalls,
-                attachments: [],
-                tokensIn: 0,
-                tokensOut: 0,
-                createdAt: new Date().toISOString(),
-              },
-              ...state.addedMidTurn,
-            ]
-          : [...state.messages, ...state.addedMidTurn],
+        split: false,
+        // After a split, a last part that did nothing yet is not a reply that was stopped.
+        messages:
+          state.streaming &&
+          (!state.split ||
+            state.streaming.text ||
+            state.streaming.thinking ||
+            state.streaming.toolCalls.length)
+            ? [
+                ...state.messages,
+                {
+                  id: state.streaming.messageId,
+                  sessionId: "",
+                  role: "assistant",
+                  content: `${state.streaming.text}\n\n_Stopped._`,
+                  thinking: null,
+                  toolCalls: state.streaming.toolCalls,
+                  attachments: [],
+                  tokensIn: 0,
+                  tokensOut: 0,
+                  createdAt: new Date().toISOString(),
+                },
+                ...state.addedMidTurn,
+              ]
+            : [...state.messages, ...state.addedMidTurn],
         addedMidTurn: [],
       };
+
+    case "reply.said": {
+      // Said while the agent works, as saved. This tab may already show its own copy (sent from
+      // here): that copy becomes this one; otherwise it was said in another tab, or this tab
+      // reconnected, and it is added.
+      if (state.addedMidTurn.some((one) => one.id === message.message.id)) return state;
+      // The server keeps the first 20,000 characters: compare as much as it kept.
+      const text = message.message.content.trim();
+      const local = state.addedMidTurn.findIndex(
+        (one) => one.id.startsWith("local_") && one.content.trim().slice(0, 20_000).trim() === text,
+      );
+      const addedMidTurn =
+        local >= 0
+          ? state.addedMidTurn.map((one, at) => (at === local ? message.message : one))
+          : [...state.addedMidTurn, message.message];
+      return { ...state, addedMidTurn };
+    }
+
+    case "reply.split": {
+      // The agent took in what was said mid-turn: the reply so far is done, those messages
+      // follow it, and the rest of the turn streams below them.
+      const taken = new Set(message.taken);
+      return {
+        ...state,
+        messages: [
+          ...state.messages,
+          ...(message.message
+            ? [
+                {
+                  ...message.message,
+                  toolCalls: state.streaming?.toolCalls ?? message.message.toolCalls,
+                },
+              ]
+            : []),
+          ...state.addedMidTurn.filter((one) => taken.has(one.id)),
+        ],
+        addedMidTurn: state.addedMidTurn.filter((one) => !taken.has(one.id)),
+        split: true,
+        // Nothing was said yet: the reply carries on as it was, below the message.
+        streaming:
+          state.streaming && message.message
+            ? {
+                ...state.streaming,
+                messageId: message.nextMessageId,
+                text: "",
+                thinking: "",
+                toolCalls: [],
+                activity: [],
+              }
+            : state.streaming,
+      };
+    }
 
     case "notice":
       return { ...state, notice: message.message };

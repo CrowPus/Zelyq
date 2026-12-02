@@ -209,6 +209,7 @@ test("an address for a project that does not exist says so in words", async () =
   assert.equal(response.statusCode, 404);
   assert.match(response.body, /not running/i);
   assert.match(response.body, /start its preview/i);
+  assert.doesNotMatch(response.body, /location\.reload/, "no app there: nothing to wait for");
 });
 
 test("the live-reload socket is proxied, both ways, with its subprotocol", async () => {
@@ -224,8 +225,10 @@ test("the live-reload socket is proxied, both ways, with its subprotocol", async
   // opens, and a listener attached afterwards would miss it.
   const received: string[] = [];
   const waiters: Array<(message: string) => void> = [];
-  client.on("message", (data) => {
-    const text = data.toString();
+  client.on("message", (data, binary) => {
+    // Vite's client parses text frames; a text frame passed on as binary arrives as a Blob in
+    // the browser and every live update fails.
+    const text = binary ? `binary:${data.toString()}` : data.toString();
     const waiter = waiters.shift();
     if (waiter) waiter(text);
     else received.push(text);
@@ -279,10 +282,25 @@ test("a record whose dev server has gone shows the not-running page, not an erro
   const response = await server.app.inject({
     method: "GET",
     url: "/",
-    headers: { host: `${previewHostLabel(ghostProject)}.${DOMAIN}` },
+    // A person opening the page, as a browser asks for it.
+    headers: { host: `${previewHostLabel(ghostProject)}.${DOMAIN}`, accept: "text/html" },
   });
 
   assert.equal(response.statusCode, 404);
   assert.match(response.body, /not running/i);
   assert.doesNotMatch(response.body, /ECONNREFUSED/);
+  // Found on production: the agent restarted the preview, the preview panel loaded in the gap
+  // and stayed on this page while the app was running again. It checks again by itself now.
+  assert.match(response.body, /location\.reload/);
+
+  // A dev server's reconnect ping is not a person waiting: no reload, no lookups for it.
+  const ping = await server.app.inject({
+    method: "GET",
+    url: "/",
+    headers: {
+      host: `${previewHostLabel(ghostProject)}.${DOMAIN}`,
+      accept: "text/x-vite-ping",
+    },
+  });
+  assert.doesNotMatch(ping.body, /location\.reload/);
 });

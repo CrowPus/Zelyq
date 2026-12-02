@@ -54,15 +54,28 @@ export async function registerPreviewProxy(
     if (!target) {
       // A preview stopped for being unused starts again when someone opens
       // it — a page load, never a dev server's own reconnect ping.
-      if (deps.idle && isPageVisit(request.headers)) {
-        const project = await deps.router.projectFor(request.hostname);
-        const woken = project ? await deps.idle.wake(project.id) : "no";
+      // Only a page visit looks the app up: a dev server's reconnect pings (about one a second
+      // from an open tab) must not each cost a database read.
+      if (!isPageVisit(request.headers)) {
+        return reply.status(404).type("text/html").send(notRunningPage());
+      }
+      const project = await deps.router.projectFor(request.hostname);
+      let woken = "no";
+      if (deps.idle && project) {
+        woken = await deps.idle.wake(project.id);
         if (woken === "starting") {
           deps.router.forget(request.hostname);
           return reply.status(503).header("retry-after", "3").type("text/html").send(wakingPage());
         }
       }
-      return reply.status(404).type("text/html").send(notRunningPage());
+      // A real app's preview is often only restarting (the agent restarts it while it works):
+      // the page checks again for a while, so the preview panel is not left on it. Not when it
+      // just failed to start: checking again would start it again, and fail, for as long as the
+      // tab stays open.
+      return reply
+        .status(404)
+        .type("text/html")
+        .send(notRunningPage({ checksAgain: Boolean(project) && woken !== "failed" }));
     }
     if (!isReconnectPing(request.headers)) deps.idle?.seen(target.project.id);
     // Waking: its record is written before its dev server listens, so until
@@ -104,7 +117,10 @@ export async function registerPreviewProxy(
               .send(wakingPage());
             return;
           }
-          void errorReply.status(404).type("text/html").send(notRunningPage());
+          void errorReply
+            .status(404)
+            .type("text/html")
+            .send(notRunningPage({ checksAgain: isPageVisit(request.headers) }));
           return;
         }
         void errorReply.send(error);
@@ -189,11 +205,13 @@ function proxyWebSocket(
     headers: { host: `127.0.0.1:${port}` },
   });
 
-  const held: RawData[] = [];
+  // Each frame keeps its kind. Sent on as a plain buffer it becomes binary, and Vite's client,
+  // which reads text, fails on every update: the preview never reloads after an edit.
+  const held: Array<{ data: RawData; binary: boolean }> = [];
   let client: WebSocket | null = null;
-  upstream.on("message", (data: RawData) => {
-    if (client && client.readyState === WebSocket.OPEN) client.send(data);
-    else held.push(data);
+  upstream.on("message", (data: RawData, binary: boolean) => {
+    if (client && client.readyState === WebSocket.OPEN) client.send(data, { binary });
+    else held.push({ data, binary });
   });
 
   upstream.once("error", () => socket.destroy());
@@ -206,14 +224,15 @@ function proxyWebSocket(
     // frame in the same packet as the upgrade has those bytes here.
     server.handleUpgrade(request, socket, head, (accepted: WebSocket) => {
       client = accepted;
-      for (const data of held.splice(0)) accepted.send(data);
+      for (const frame of held.splice(0)) accepted.send(frame.data, { binary: frame.binary });
       const close = () => {
         accepted.close();
         upstream.close();
       };
       accepted.on(
         "message",
-        (data: RawData) => upstream.readyState === WebSocket.OPEN && upstream.send(data),
+        (data: RawData, binary: boolean) =>
+          upstream.readyState === WebSocket.OPEN && upstream.send(data, { binary }),
       );
       accepted.on("close", close);
       upstream.on("close", close);
@@ -263,7 +282,7 @@ function wakingPage(): string {
 </html>`;
 }
 
-function notRunningPage(): string {
+function notRunningPage({ checksAgain = false }: { checksAgain?: boolean } = {}): string {
   return `<!doctype html>
 <html lang="en">
   <head>
@@ -282,8 +301,28 @@ function notRunningPage(): string {
     <div>
       <h1>This preview is not running</h1>
       <p>Open the project in Zelyq and start its preview again. Previews stop
-         on their own when nobody is watching them, and start in a few seconds.</p>
+         on their own when nobody is watching them, and start in a few seconds.${
+           checksAgain ? " This page checks again by itself and shows the app when it is back." : ""
+}</p>
     </div>
+    ${checksAgain ? CHECK_AGAIN_SCRIPT : ""}
   </body>
 </html>`;
 }
+
+/**
+ * Reloads every 4 seconds for about a minute, then stops: long enough for a restart, never an
+ * endless loop on a preview that stays down. The count lives in the tab and starts again after a
+ * quiet two minutes, so a later restart gets its own minute.
+ */
+const CHECK_AGAIN_SCRIPT = `<script>
+      (function () {
+        var key = "zelyq-preview-check", now = Date.now(), state = { n: 0, at: now };
+        try { state = JSON.parse(sessionStorage.getItem(key)) || state; } catch (e) {}
+        if (now - state.at > 120000) state = { n: 0, at: now };
+        if (state.n >= 15) return;
+        state.n += 1; state.at = now;
+        try { sessionStorage.setItem(key, JSON.stringify(state)); } catch (e) { return; }
+        setTimeout(function () { location.reload(); }, 4000);
+      })();
+    </script>`;

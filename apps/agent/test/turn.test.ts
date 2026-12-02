@@ -134,6 +134,7 @@ test("a turn streams to completion instead of aborting itself", async () => {
   assert.equal(usage?.tokensOut, 7);
 
   const final = events.at(-1) as { message?: { content: string; toolCalls: unknown[] } };
-  assert.match(final.message?.content ?? "", /Listing the project first\.Done\./);
+  // Prose after a tool step is a paragraph of its own, not run on from the words before it.
+  assert.match(final.message?.content ?? "", /Listing the project first\.\n\nDone\./);
   assert.equal(final.message?.toolCalls.length, 1);
 });

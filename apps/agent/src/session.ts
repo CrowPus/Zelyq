@@ -1476,6 +1476,15 @@ export function wrapUntrusted(output: string, via: string, source: string): stri
   );
 }
 
+/** Enough to show what a step looked at (a walk takes a few moments of the scroll). */
+const MAX_SHOTS_PER_STEP = 6;
+
+/** `next` as a new paragraph when it follows earlier prose of the same reply. */
+export function paragraphAfter(before: string, next: string): string {
+  if (!before.trim() || /\n\s*$/.test(before) || /^\s*\n/.test(next)) return next;
+  return `\n\n${next.replace(/^[ \t]+/, "")}`;
+}
+
 export class AgentSession {
   readonly id: string;
   readonly projectId: string;
@@ -1838,8 +1847,10 @@ export class AgentSession {
     const said = this.steering.splice(0);
     this.conversation.addUserMessage(
       `While you were working, the person added:\n\n${said.join("\n\n")}\n\n` +
-        "Take it into account from now on: if it changes what to do, change course; if it is a " +
-        "question, answer it in your reply. Then carry on with the work.",
+        "Answer the person first, now, in one or two short sentences: what you are doing and " +
+        "what is left, or the answer to their question, or how you will change course. They are " +
+        "waiting to hear from you, so do not leave it for your final summary. Then carry on with " +
+        "the work, taking what they said into account.",
     );
     emit({
       type: "notice",
@@ -2747,6 +2758,8 @@ export class AgentSession {
     // been continued. Bounded: an output that will not converge in two extra
     // rounds is genuinely too large for one response, and the user is told so.
     let maxTokensContinuations = 0;
+    // Set when the last step was cut off mid-answer: the next one continues the same sentence.
+    let resumingCutOff = false;
     // One warning as the step budget runs low, so the model lands its work
     // instead of discovering the cap by hitting it (the whole
     // `synthesizeFallbackSummary` path exists to clean up after that). A
@@ -2974,8 +2987,9 @@ export class AgentSession {
     try {
       for (let iteration = 0; iteration < this.options.maxIterations; iteration++) {
         if (signal.aborted) break;
-        // Said while the last step ran: heard before the next one.
-        this.takeSteering(emit);
+        // Said while the last step ran: heard before the next one. A new message in between
+        // means the next words are an answer, not the rest of a cut-off sentence.
+        if (this.takeSteering(emit)) resumingCutOff = false;
 
         // Near the step cap, tell the model once so it can wrap up rather
         // than be cut mid-work. Skipped for tiny caps, where there is nothing
@@ -3062,9 +3076,15 @@ export class AgentSession {
               while (!next.done) {
                 const event = next.value;
                 if (event.type === "text") {
+                  // Prose after tool steps starts a paragraph of its own; it used to run on from
+                  // the last words ("…lands exactly at 1.Purpose: …").
+                  const text =
+                    textThisAttempt || resumingCutOff
+                      ? event.text
+                      : paragraphAfter(assistantText, event.text);
                   textThisAttempt = true;
-                  assistantText += event.text;
-                  emit({ type: "text.delta", sessionId: this.id, messageId, text: event.text });
+                  assistantText += text;
+                  emit({ type: "text.delta", sessionId: this.id, messageId, text });
                 } else {
                   thinkingText += event.text;
                   emit({ type: "thinking.delta", sessionId: this.id, messageId, text: event.text });
@@ -3093,6 +3113,8 @@ export class AgentSession {
             }
           }
         })();
+        // The next step is a fresh one unless this one was cut off too (set further down).
+        resumingCutOff = false;
         this.tokensIn += result.usage.inputTokens;
         this.tokensOut += result.usage.outputTokens;
         this.cacheReadTokens += result.usage.cacheReadInputTokens ?? 0;
@@ -3125,6 +3147,7 @@ export class AgentSession {
         if (result.stopReason === "max_tokens" && result.toolCalls.length === 0) {
           if (maxTokensContinuations < 2) {
             maxTokensContinuations += 1;
+            resumingCutOff = true;
             this.conversation.addUserMessage(
               "Your previous response was cut off at the output length limit before it finished. " +
                 "Continue from exactly where you stopped — do not repeat anything you already wrote " +
@@ -3194,7 +3217,12 @@ export class AgentSession {
             verificationNeeded = false;
             const check = await this.needsVerification(toolContext);
             if (check) {
-              const call: ToolCall = { id: newId("tool"), name: "verify", input: {} };
+              const call: ToolCall = {
+                id: newId("tool"),
+                name: "verify",
+                input: {},
+                startedAt: new Date().toISOString(),
+              };
               emit({ type: "tool.start", sessionId: this.id, messageId, call });
               const startedAt = Date.now();
               const outcome = await this.runVerification(toolContext, check);
@@ -3390,6 +3418,7 @@ export class AgentSession {
               id: toolCall.id,
               name: toolCall.name,
               input: toolCall.input,
+              startedAt: new Date().toISOString(),
             };
             // The user hit stop while this batch was being prepared — do not
             // start any tool that has not already begun. The loop's own
@@ -3774,7 +3803,16 @@ export class AgentSession {
               durationMs: Date.now() - startedAt,
             };
             toolCalls.push(finished);
-            emit({ type: "tool.end", sessionId: this.id, messageId, call: finished });
+            // The pictures it took for the person travel with this event only: the server stores
+            // them and keeps their ids. Nothing here keeps the image data.
+            emit({
+              type: "tool.end",
+              sessionId: this.id,
+              messageId,
+              call: outcome.shots?.length
+                ? { ...finished, shots: outcome.shots.slice(0, MAX_SHOTS_PER_STEP) }
+                : finished,
+            });
 
             return {
               id: toolCall.id,
@@ -4027,8 +4065,9 @@ export class AgentSession {
       // A turn that ended cleanly (did not hit the cap) resets the streak.
       if (!hitIterationCap) this.cappedBrokenStreak = 0;
       if (addition) {
-        emit({ type: "text.delta", sessionId: this.id, messageId, text: addition });
-        assistantText += addition;
+        const text = paragraphAfter(assistantText, addition);
+        emit({ type: "text.delta", sessionId: this.id, messageId, text });
+        assistantText += text;
       }
 
       // Record the turn on which the Architect first declared the package

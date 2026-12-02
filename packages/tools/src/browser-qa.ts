@@ -236,23 +236,44 @@ export const testResponsiveLayoutTool = defineTool({
   name: "test_responsive_layout",
   description:
     "Check the running preview at common widths (phone 375, tablet 768, desktop 1280 by default) " +
-    "for sideways scrolling and elements extending past the screen. Pass `path` for another route.",
+    "for sideways scrolling and elements extending past the screen. Pass `path` for another route, " +
+    "and `height` to check a short screen (default 800).",
   schema: z.object({
     widths: z.array(z.number().int().min(240).max(2560)).max(8).optional(),
+    height: z
+      .number()
+      .int()
+      .min(320)
+      .max(2000)
+      .optional()
+      .describe("Viewport height for every width (default 800)."),
     ...pathField,
   }),
   async run(context, input) {
     const results: unknown[] = [];
+    const height = input.height ?? 800;
+    // One picture per width for the person, so they see what was checked. Not for the model:
+    // the check's numbers are its answer, and pictures would cost it tokens for nothing.
+    const shots: NonNullable<ToolResult["shots"]> = [];
     for (const width of input.widths ?? [375, 768, 1280]) {
-      const result = await withPage(
-        context,
-        { width, height: 800, path: input.path },
-        async (page) => json(await page.evaluate(OVERFLOW_CHECK)),
-      );
+      const result = await withPage(context, { width, height, path: input.path }, async (page) => {
+        const report = await page.evaluate(OVERFLOW_CHECK);
+        const shot = await page.screenshot({ type: "jpeg", quality: 55 }).catch(() => null);
+        if (shot) {
+          shots.push({
+            mimeType: "image/jpeg",
+            data: shot.toString("base64"),
+            width,
+            height,
+            ...(input.path && input.path !== "/" ? { path: input.path } : {}),
+          });
+        }
+        return json(report);
+      });
       if (result.isError) return result;
-      results.push({ width, ...JSON.parse(result.output) });
+      results.push({ width, height, ...JSON.parse(result.output) });
     }
-    return json(results);
+    return { ...json(results), ...(shots.length ? { shots } : {}) };
   },
 });
 

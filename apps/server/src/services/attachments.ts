@@ -4,6 +4,12 @@ import type { AttachmentRef } from "@zelyq/core";
 import { newId, ZelyqError } from "@zelyq/core";
 
 const MAX_BYTES = 8 * 1024 * 1024;
+/** Screenshots the agent took, told apart from what people attached by their name. */
+const SHOT_PREFIX = "agent-screenshot-";
+/** About 40 × 100 KB: a few turns of checks, bounded whatever the agent does. */
+const SHOTS_KEPT = 40;
+/** Served inline on the app's address: only types a browser shows as a picture. */
+const SHOT_TYPES = new Set(["image/jpeg", "image/png", "image/webp"]);
 
 interface StoredMeta {
   filename: string;
@@ -109,6 +115,50 @@ export class AttachmentService {
       return { ref: { id, ...meta }, data };
     } catch {
       return null;
+    }
+  }
+
+  /**
+   * A picture the agent took for the person (a screenshot shown in the chat). Only image types,
+   * and only the newest few per app are kept: they come by themselves, many a turn, and nobody
+   * asked to store them, so they must not fill the team's storage. Older ones are removed; the
+   * chat shows a missing one as gone, not broken.
+   */
+  async storeShot(
+    projectId: string,
+    input: { width: number; height: number; mimeType: string; data: string },
+  ): Promise<AttachmentRef | null> {
+    if (!SHOT_TYPES.has(input.mimeType)) return null;
+    return await this.guard(projectId, async () => {
+      const ref = await this.storeNow(projectId, {
+        filename: `${SHOT_PREFIX}${input.width}x${input.height}.${input.mimeType.split("/")[1]}`,
+        mimeType: input.mimeType,
+        data: input.data,
+      });
+      await this.pruneShots(projectId).catch(() => undefined);
+      return ref;
+    });
+  }
+
+  /** Keeps the newest `SHOTS_KEPT` screenshots of an app. */
+  private async pruneShots(projectId: string): Promise<void> {
+    const dir = this.dirFor(projectId);
+    const shots: Array<{ id: string; at: number }> = [];
+    for (const name of await fs.readdir(dir)) {
+      if (!name.endsWith(".json")) continue;
+      const id = name.slice(0, -".json".length);
+      try {
+        const meta = JSON.parse(await fs.readFile(path.join(dir, name), "utf8")) as StoredMeta;
+        if (!meta.filename.startsWith(SHOT_PREFIX)) continue;
+        shots.push({ id, at: (await fs.stat(path.join(dir, name))).mtimeMs });
+      } catch {
+        // Not readable: not ours to judge.
+      }
+    }
+    shots.sort((a, b) => b.at - a.at);
+    for (const old of shots.slice(SHOTS_KEPT)) {
+      await fs.rm(this.blobPath(projectId, old.id), { force: true });
+      await fs.rm(this.metaPath(projectId, old.id), { force: true });
     }
   }
 

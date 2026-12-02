@@ -38,6 +38,13 @@ const NAV_TIMEOUT_MS = 30_000;
 const schema = z.object({
   path: z.string().optional().describe('Route to walk, relative to the preview root. Default "/".'),
   width: z.number().int().min(320).max(2560).optional().describe("Viewport width (default 1280)."),
+  height: z
+    .number()
+    .int()
+    .min(320)
+    .max(2000)
+    .optional()
+    .describe("Viewport height (default 800). Set it to walk the page on a short screen."),
   stops: z
     .number()
     .int()
@@ -86,13 +93,14 @@ export const walkPreviewTool = defineTool({
       trustedOrigin: new URL(preview.url).origin,
     });
     try {
-      const browserContext = await browser.newContext({ viewport: { width, height: 800 } });
+      const height = input.height ?? 800;
+      const browserContext = await browser.newContext({ viewport: { width, height } });
       const page = await browserContext.newPage();
       const errors: string[] = [];
       page.on("pageerror", (error) => errors.push(String(error).slice(0, 200)));
 
       await gotoSettled(page, target, NAV_TIMEOUT_MS);
-      context.log(`Walking the preview at ${width}px…`);
+      context.log(`Walking the preview at ${width}×${height}px…`);
       const walk = await walkPage(page, {
         stops: input.stops,
         dwellMs: DEFAULT_DWELL_MS,
@@ -122,7 +130,17 @@ export const walkPreviewTool = defineTool({
       return {
         output: lines.join("\n"),
         ...(frames.length
-          ? { images: frames.map((frame) => ({ mimeType: "image/jpeg", data: frame.jpeg })) }
+          ? {
+              images: frames.map((frame) => ({ mimeType: "image/jpeg", data: frame.jpeg })),
+              // The same moments of the scroll, for the person in the chat.
+              shots: frames.map((frame) => ({
+                mimeType: "image/jpeg",
+                data: frame.jpeg,
+                width,
+                height,
+                ...(input.path && input.path !== "/" ? { path: input.path } : {}),
+              })),
+            }
           : {}),
       };
     } catch (error) {
