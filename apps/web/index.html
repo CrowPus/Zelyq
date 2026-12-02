@@ -34,6 +34,22 @@
           const me = fetch("/api/auth/me", { credentials: "same-origin" });
           me.catch(() => {}); // A failure is handled where it is taken (lib/api.ts).
           window.__zelyqEarly = { "/auth/me": me };
+          // The team's AI providers, as soon as the team is known: a team page says up front
+          // when the team has no AI key, so that answer is wanted with the first paint, not
+          // after it (the notice would push the page down late).
+          me.then((response) => (response.ok ? response.clone().json() : null))
+            .then((body) => {
+              const part = decodeURIComponent(location.pathname.split("/")[1] || "");
+              const team = (body && body.teams ? body.teams : []).find(
+                (t) => t.slug === part || t.id === part,
+              );
+              if (!team) return;
+              const path = "/providers?teamId=" + encodeURIComponent(team.id);
+              const providers = fetch("/api" + path, { credentials: "same-origin" });
+              providers.catch(() => {});
+              window.__zelyqEarly[path] = providers;
+            })
+            .catch(() => {});
         } catch {}
       })();
     </script>
