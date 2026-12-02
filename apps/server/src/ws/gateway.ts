@@ -156,6 +156,8 @@ export class ChatGateway {
   maintenance?: { requireBuildsAllowed(): Promise<void> };
   /** A team that is not active builds nothing. */
   teamStatus?: { requireRunnable(teamId: string): Promise<void> };
+  /** The skills the team installed, handed to the agent with every chat. */
+  teamSkills?: { forSession(teamId: string): Promise<{ dir: string; digest: string } | null> };
   /** Server errors, grouped: a turn that broke on our side. */
   errors?: { capture(error: unknown, context?: { route?: string; userId?: string }): void };
   private readonly rooms = new Map<string, Room>();
@@ -716,6 +718,7 @@ export class ChatGateway {
       // project resolves to `{ template: "vite-react" }` with no `stack` and
       // the agent's default line, byte-identical to before.
       const stackInfo = await this.projects.stackFor(room.projectId);
+      const teamSkills = teamId ? await this.teamSkills?.forSession(teamId) : null;
 
       const state = await this.agent.ensureSession({
         sessionId: room.sessionId,
@@ -730,6 +733,8 @@ export class ChatGateway {
         ...(override.appTools
           ? { appTools: { approved: await this.recordedAppTools(room.projectId) } }
           : {}),
+        // The skills the team installed: read from the team's own folder, on the next message.
+        ...(teamSkills ? { teamSkills } : {}),
         // On unless switched off for the app; on, it brings the skills recorded for the app.
         ...(override.appSkills !== false
           ? { appSkills: { skills: await this.recordedAppSkills(room.projectId) } }

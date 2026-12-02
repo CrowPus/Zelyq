@@ -26,11 +26,7 @@ export function parseSkillFile(raw: string): ParsedSkillFile | string {
   if (!match) return "missing the --- frontmatter block SKILL.md starts with";
 
   const [, frontmatter, body] = match;
-  const fields: Record<string, string> = {};
-  for (const line of (frontmatter ?? "").split("\n")) {
-    const field = line.match(/^([a-zA-Z]+):\s*(.*)$/);
-    if (field) fields[field[1]!] = field[2]!.trim();
-  }
+  const fields = readFields(frontmatter ?? "");
 
   const name = fields.name;
   if (!name) return "frontmatter is missing 'name'";
@@ -42,4 +38,59 @@ export function parseSkillFile(raw: string): ParsedSkillFile | string {
   if (!(body ?? "").trim()) return `skill "${name}" has no instructions after the frontmatter`;
 
   return { name, description, body: (body ?? "").trim() };
+}
+
+/**
+ * The top-level `key: value` fields, with the YAML shapes skills written for Claude Code use for a
+ * long description: a quoted value ("…" or '…'), a folded (`>`) or literal (`|`) block on the
+ * indented lines that follow, and a plain value continued on indented lines. Anything nested
+ * deeper (a `metadata:` map) is skipped.
+ */
+function readFields(frontmatter: string): Record<string, string> {
+  const lines = frontmatter.replace(/\r/g, "").split("\n");
+  const fields: Record<string, string> = {};
+  for (let at = 0; at < lines.length; at++) {
+    const field = lines[at]!.match(/^([a-zA-Z_-]+):\s*(.*)$/);
+    if (!field) continue;
+    const key = field[1]!;
+    let value = field[2]!.trim();
+    const following: string[] = [];
+    while (at + 1 < lines.length && /^(\s+\S|\s*$)/.test(lines[at + 1]!)) {
+      following.push(lines[++at]!);
+    }
+    const block = value.match(/^([>|])[+-]?\d?$/);
+    if (block) {
+      const indent = Math.min(
+        ...following.filter((line) => line.trim()).map((line) => line.match(/^\s*/)![0].length),
+      );
+      const text = following.map((line) => line.slice(Number.isFinite(indent) ? indent : 0));
+      value = block[1] === "|" ? text.join("\n") : foldLines(text);
+    } else if (following.some((line) => line.trim())) {
+      value = [value, ...following.map((line) => line.trim())].filter(Boolean).join(" ");
+    }
+    fields[key] = unquote(value.trim());
+  }
+  return fields;
+}
+
+/** A folded block: lines joined by spaces, a blank line kept as a line break. */
+function foldLines(lines: string[]): string {
+  return lines
+    .join("\n")
+    .split(/\n\s*\n/)
+    .map((paragraph) => paragraph.replace(/\s*\n\s*/g, " ").trim())
+    .join("\n");
+}
+
+function unquote(value: string): string {
+  if (value.length >= 2 && value.startsWith('"') && value.endsWith('"')) {
+    return value
+      .slice(1, -1)
+      .replace(/\\(["\\])/g, "$1")
+      .replace(/\\n/g, "\n");
+  }
+  if (value.length >= 2 && value.startsWith("'") && value.endsWith("'")) {
+    return value.slice(1, -1).replace(/''/g, "'");
+  }
+  return value;
 }

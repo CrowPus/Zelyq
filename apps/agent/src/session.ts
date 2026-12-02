@@ -407,11 +407,15 @@ export interface SessionOptions {
   maxIterations: number;
   history?: Message[];
   /** The name/description catalog only. Empty when nothing loaded. */
-  skills?: Array<{ name: string; description: string }>;
+  skills?: Array<{ name: string; description: string; installed?: boolean }>;
   /** Full body lookup for a `/`-selected skill that must be woven in — a
    * separate field from `skills` above so the prompt catalog never has to
    * carry every skill's full text just to build a two-line list. */
   resolveSkillBody?: (name: string) => { body: string } | undefined;
+  /** The team's installed skills for this chat: the fingerprint the server sent (kept even when
+   * none could be read, so the server does not start the chat afresh on every message), and the
+   * `use_skill` that reads them along with the server's own (replacing the shared one here). */
+  teamSkills?: { digest: string; tool?: ZelyqTool };
   /** `engineerModeSkill` is the `senior-software-engineering` skill's body
    * and resource listing, resolved by the caller the same way
    * `resolveSkillBody` already is — absent when that skill wasn't found at
@@ -1758,6 +1762,17 @@ export class AgentSession {
     // pick can grant a specialist's pass tool without rebuilding the session.
     const liveTools = toolDefinitions(toolPool);
     this.liveTools = liveTools;
+    // The team's skills: this session's own use_skill, in place of the shared one.
+    if (options.teamSkills?.tool && !leanBuilder) {
+      const tool = options.teamSkills.tool;
+      this.appToolsByName.set(tool.name, tool);
+      const [definition] = toolDefinitions([tool]);
+      const at = liveTools.findIndex((entry) => entry.name === tool.name);
+      if (definition) {
+        if (at === -1) liveTools.push(definition);
+        else liveTools[at] = definition;
+      }
+    }
     if (options.appSkills && !leanBuilder) {
       this.appSkills = [...options.appSkills.skills];
       const skillTools = [
@@ -1892,6 +1907,7 @@ export class AgentSession {
       autoMode: this.orchestration.auto,
       appTools: Boolean(this.options.appTools),
       appSkills: this.appSkills ? appSkillsDigest(this.appSkills) : null,
+      teamSkills: this.options.teamSkills?.digest ?? null,
       authMode: this.options.authMode ?? "api_key",
       projectName: this.options.projectName ?? null,
       projectDescription: this.options.projectDescription ?? null,

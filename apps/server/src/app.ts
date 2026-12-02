@@ -50,6 +50,7 @@ import { registerSnapshotRoutes } from "./routes/snapshots.js";
 import { registerSupabaseBridgeRoutes } from "./routes/supabase-bridge.js";
 import { registerSupabaseConnectionRoutes } from "./routes/supabase-connections.js";
 import { registerSupportRoutes } from "./routes/support.js";
+import { registerTeamSkillRoutes } from "./routes/team-skills.js";
 import { registerTeamRoutes } from "./routes/teams.js";
 import { registerVaultRoutes } from "./routes/vault.js";
 import { registerVaultKeyRoutes } from "./routes/vault-keys.js";
@@ -66,7 +67,7 @@ import { AgentOAuthService } from "./services/agent-oauth.js";
 import { AgentPlatform } from "./services/agent-platform.js";
 import { AgentReferenceStore } from "./services/agent-references.js";
 import { AgentService } from "./services/agents.js";
-import { AppNamer } from "./services/app-namer.js";
+import { AppNamer, chosenModelCredentials } from "./services/app-namer.js";
 import { AttachmentService } from "./services/attachments.js";
 import { AuthService } from "./services/auth.js";
 import { CommunityStars, ZELYQ_REPOSITORY } from "./services/community.js";
@@ -118,6 +119,7 @@ import { ProjectVariableService } from "./services/project-variables.js";
 import { ProjectService } from "./services/projects.js";
 import { resolveSecretKey, SecretBox } from "./services/secrets.js";
 import { SettingsService } from "./services/settings.js";
+import { SkillReviewer } from "./services/skill-review.js";
 import { SkillUploadService } from "./services/skill-uploads.js";
 import { SpeechService } from "./services/speech.js";
 import { AppSleep, wakingRuntime } from "./services/storage/app-sleep.js";
@@ -127,6 +129,7 @@ import { SupabaseBridge } from "./services/supabase-bridge.js";
 import { SupabaseConnectionService } from "./services/supabase-connections.js";
 import { SupportService } from "./services/support.js";
 import { TeamKeys } from "./services/team-keys.js";
+import { TeamSkillService } from "./services/team-skills.js";
 import { TeamStatusService } from "./services/team-status.js";
 import { tellPerson } from "./services/tell-person.js";
 import { ThumbnailStore } from "./services/thumbnails.js";
@@ -732,9 +735,12 @@ export async function buildServer(config: ServerConfig): Promise<ZelyqServer> {
   // Attachments sleep with their app: reading or adding one wakes it first.
   if (appSleep) attachments.guard = (projectId, work) => appSleep.during(projectId, work);
   // What each team uses, and what its plan allows (one plan, Unlimited, until an admin sets more).
+  const teamSkillsDir =
+    config.teamSkillsDir ?? path.join(path.dirname(config.uploadedSkillsDir), "team-skills");
   const usage = new UsageService(store, {
     workspaceDir,
     attachmentsDir: config.attachmentsDir,
+    teamSkillsDir,
   });
   if (appSleep) {
     usage.sleeper = appSleep;
@@ -789,6 +795,44 @@ export async function buildServer(config: ServerConfig): Promise<ZelyqServer> {
     service.limits = usage;
   }
   const skillUploads = new SkillUploadService(config.uploadedSkillsDir);
+  const teamSkills = new TeamSkillService(teamSkillsDir, {
+    githubToken: (teamId, repo) => gitHosts.tokenFor(teamId, repo),
+    // Every skill is checked before it is installed, by the AI the team chose for that and only it.
+    reviewer: new SkillReviewer({
+      agent,
+      credentialsFor: (teamId) =>
+        settings.forTeam(teamId, async () => {
+          const choice = await teamSkills.checker(teamId);
+          if (!choice) {
+            return {
+              missing:
+                "Choose the AI that checks skills (above, in Skills) first. Nothing is installed until a team picks one.",
+            };
+          }
+          const credentials = await chosenModelCredentials(settings, teamId, choice);
+          if (!credentials) {
+            return {
+              missing: `This team has no key of its own for ${choice.provider} any more, so it cannot check skills. Add it in Team settings → AI keys, or choose another AI for checking skills.`,
+            };
+          }
+          return { credentials, by: `${choice.provider} · ${choice.model}` };
+        }),
+    }),
+    checkerStore: store.settings,
+    // Whose key each provider has: the same answer Team settings → AI keys shows.
+    keySources: (teamId) => teamKeys.sources(teamId),
+    // Its size counts against the team's plan storage.
+    storage: {
+      check: (teamId, addingMb) => usage.check(teamId, "storageMb", Math.ceil(addingMb)),
+      changed: (teamId) => void usage.remeasure(teamId).catch(() => undefined),
+    },
+  });
+  // A team that goes takes its installed skills with it.
+  const removeTeamRecords = store.teams.remove.bind(store.teams);
+  store.teams.remove = async (teamId) => {
+    await removeTeamRecords(teamId);
+    await teamSkills.removeTeam(teamId).catch(() => undefined);
+  };
   const speech = new SpeechService();
 
   await app.register(cors, {
@@ -920,6 +964,7 @@ export async function buildServer(config: ServerConfig): Promise<ZelyqServer> {
     ...(appSleep ? { usage } : {}),
   });
   registerSkillRoutes(app, { skillUploads, access });
+  registerTeamSkillRoutes(app, { teamSkills, access });
   registerProviderRoutes(app, { agent, access, settings });
   registerPlanRoutes(app, { usage, access, store });
   const directory = new AdminDirectory(store, auth, accounts, usage);
@@ -1361,6 +1406,7 @@ export async function buildServer(config: ServerConfig): Promise<ZelyqServer> {
   gateway.activity = activity;
   gateway.errors = errors;
   gateway.teamStatus = teamStatus;
+  gateway.teamSkills = teamSkills;
   // Before anyone connects: turns the last process was running when it went
   // down are marked interrupted, and their projects released.
   await gateway

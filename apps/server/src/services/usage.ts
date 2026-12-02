@@ -184,6 +184,8 @@ interface Measured {
   apps: number;
   undoPoints: number;
   attachments: number;
+  /** The skills the team installed (Team settings → Skills). */
+  skills: number;
   at: string;
   perApp: Array<{
     id: string;
@@ -198,6 +200,8 @@ export interface UsagePaths {
   /** Where each app's files are: <workspace>/<projectId>; undo points under .snapshots. */
   workspaceDir: string | null;
   attachmentsDir: string;
+  /** Each team's installed skills: <teamSkillsDir>/<teamId>. */
+  teamSkillsDir?: string;
 }
 
 export class UsageService {
@@ -601,6 +605,7 @@ export class UsageService {
       studio: studio / MB,
       attachments: files.attachments / MB,
       pipelines: pipelineBytes / MB,
+      skills: (files.skills ?? 0) / MB,
     };
     const used: Record<PlanLimitKey, number> = {
       storageMb: Math.round(
@@ -608,7 +613,8 @@ export class UsageService {
           storage.undoPoints +
           storage.studio +
           storage.attachments +
-          storage.pipelines,
+          storage.pipelines +
+          storage.skills,
       ),
       apps: counts.apps,
       pipelines: counts.pipelines,
@@ -801,6 +807,15 @@ export class UsageService {
     return await this.measure(teamId);
   }
 
+  /**
+   * Measures again after something changed: waits for a measure already running (it may have
+   * started before the change) and then measures, so the next check sees the change.
+   */
+  async remeasure(teamId: string): Promise<Measured> {
+    await this.measuring.get(teamId)?.catch(() => undefined);
+    return await this.measure(teamId);
+  }
+
   /** Measures a team's files now (one at a time per team). */
   async measure(teamId: string): Promise<Measured> {
     const running = this.measuring.get(teamId);
@@ -838,7 +853,17 @@ export class UsageService {
           attachments: sent,
         });
       }
-      const result = { apps, undoPoints, attachments, at: new Date().toISOString(), perApp };
+      const skills = this.paths.teamSkillsDir
+        ? await folderBytes(path.join(this.paths.teamSkillsDir, teamId), false)
+        : 0;
+      const result = {
+        apps,
+        undoPoints,
+        attachments,
+        skills,
+        at: new Date().toISOString(),
+        perApp,
+      };
       this.measured.set(teamId, result);
       return result;
     })();

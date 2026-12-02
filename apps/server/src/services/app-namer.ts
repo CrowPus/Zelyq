@@ -81,43 +81,86 @@ export class AppNamer {
   }
 
   /** The app's own model when its provider has a key here; otherwise the team's main model. */
-  private async credentials(project: Project) {
-    const settings = this.deps.settings;
-    const teamId = project.teamId;
-    const main = await settings.value("provider");
-    const mayUseServer = teamId ? await settings.serverKeysFor(teamId) : true;
-    const usable = async (provider: string) =>
-      Boolean(await settings.apiKeyFor(provider as typeof main, teamId)) || mayUseServer;
-    const own = project.modelProvider && (await usable(project.modelProvider));
-    const provider = (own ? project.modelProvider : main) as typeof main;
-    if (!(await usable(provider))) return null;
-    const requested = own ? (project.model ?? "") : await settings.modelFor(provider);
-    const model =
-      provider === "openai"
-        ? await settings.resolveOpenAIModel(requested)
-        : provider === "anthropic"
-          ? await settings.resolveAnthropicModel(requested)
-          : provider === "google"
-            ? await settings.resolveGoogleModel(requested)
-            : requested;
-    const baseUrl =
-      provider === "openai"
-        ? await settings.openAIBaseUrl()
-        : provider === "anthropic"
-          ? await settings.anthropicBaseUrl()
-          : provider === "google"
-            ? await settings.googleBaseUrl()
-            : provider === main
-              ? await settings.value("modelBaseUrl")
-              : "";
-    const workspace = provider === "anthropic" ? await settings.value("anthropicWorkspaceId") : "";
-    return {
-      provider,
-      model,
-      apiKey: await settings.apiKeyFor(provider, teamId),
-      authMode: await settings.authModeFor(provider),
-      ...(baseUrl ? { baseUrl } : {}),
-      ...(workspace ? { anthropicWorkspaceId: workspace } : {}),
-    };
+  private credentials(project: Project) {
+    return modelCredentials(this.deps.settings, project.teamId, project);
   }
+}
+
+/**
+ * The model a small job beside the build runs on: the app's own model when its provider has a key
+ * here, otherwise the team's main model. Null when the team has no model it may use.
+ */
+export async function modelCredentials(
+  settings: SettingsService,
+  teamId: string | null,
+  project?: Pick<Project, "modelProvider" | "model">,
+) {
+  const main = await settings.value("provider");
+  const mayUseServer = teamId ? await settings.serverKeysFor(teamId) : true;
+  const usable = async (provider: string) =>
+    Boolean(await settings.apiKeyFor(provider as typeof main, teamId)) || mayUseServer;
+  const own = project?.modelProvider && (await usable(project.modelProvider));
+  const provider = (own ? project?.modelProvider : main) as typeof main;
+  if (!(await usable(provider))) return null;
+  const requested = own ? (project?.model ?? "") : await settings.modelFor(provider);
+  const model =
+    provider === "openai"
+      ? await settings.resolveOpenAIModel(requested)
+      : provider === "anthropic"
+        ? await settings.resolveAnthropicModel(requested)
+        : provider === "google"
+          ? await settings.resolveGoogleModel(requested)
+          : requested;
+  const baseUrl =
+    provider === "openai"
+      ? await settings.openAIBaseUrl()
+      : provider === "anthropic"
+        ? await settings.anthropicBaseUrl()
+        : provider === "google"
+          ? await settings.googleBaseUrl()
+          : provider === main
+            ? await settings.value("modelBaseUrl")
+            : "";
+  const workspace = provider === "anthropic" ? await settings.value("anthropicWorkspaceId") : "";
+  return {
+    provider,
+    model,
+    apiKey: await settings.apiKeyFor(provider, teamId),
+    // A key the team pasted is an API key, whatever sign-in the server itself uses.
+    authMode: "api_key",
+    ...(baseUrl ? { baseUrl } : {}),
+    ...(workspace ? { anthropicWorkspaceId: workspace } : {}),
+  };
+}
+
+/**
+ * The credentials for exactly the provider and model given, with the team's own key for it (the
+ * one on Team settings → AI keys): never the server's key, never another provider. Null when the
+ * team has no key of its own for that provider.
+ */
+export async function chosenModelCredentials(
+  settings: SettingsService,
+  teamId: string,
+  choice: { provider: string; model: string },
+) {
+  const provider = choice.provider as Awaited<ReturnType<SettingsService["value"]>>;
+  const apiKey = (await settings.teamKey(teamId, provider)).trim();
+  if (!apiKey) return null;
+  const baseUrl =
+    provider === "openai"
+      ? await settings.openAIBaseUrl()
+      : provider === "anthropic"
+        ? await settings.anthropicBaseUrl()
+        : provider === "google"
+          ? await settings.googleBaseUrl()
+          : "";
+  const workspace = provider === "anthropic" ? await settings.value("anthropicWorkspaceId") : "";
+  return {
+    provider,
+    model: choice.model,
+    apiKey,
+    authMode: await settings.authModeFor(provider),
+    ...(baseUrl ? { baseUrl } : {}),
+    ...(workspace ? { anthropicWorkspaceId: workspace } : {}),
+  };
 }

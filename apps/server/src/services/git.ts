@@ -48,6 +48,8 @@ import type { RuntimeDriver } from "@zelyq/runtime";
  */
 /** The agent's own tools for an app: kept in the app, never committed. */
 const APP_TOOLS_EXCLUDE = ".zelyq/tools/";
+/** Skills copied into the app so their scripts can run: kept with the app, never committed. */
+const APP_SKILLS_EXCLUDE = ".zelyq/skills/";
 
 export class GitService {
   constructor(private readonly runtime: RuntimeDriver) {}
@@ -222,7 +224,7 @@ export class GitService {
    */
   /**
    * Stages everything that changed, except the tools the agent made for this app
-   * (\`.zelyq/tools/\`). They are kept with the app but never committed, so never pushed: the
+   * (\`.zelyq/tools/\`) and the skills it copied in to run their scripts (\`.zelyq/skills/\`). They are kept with the app but never committed, so never pushed: the
    * folder is listed in the repository's own local exclude file (which nothing pushes either).
    * Files someone committed there themselves are theirs and stay as they are.
    */
@@ -230,7 +232,10 @@ export class GitService {
     await this.runtime.exec(projectId, {
       command: [
         "mkdir -p .git/info",
-        `(grep -qxF ${sq(APP_TOOLS_EXCLUDE)} .git/info/exclude 2>/dev/null || printf '%s\\n' ${sq(APP_TOOLS_EXCLUDE)} >> .git/info/exclude)`,
+        ...[APP_TOOLS_EXCLUDE, APP_SKILLS_EXCLUDE].map(
+          (folder) =>
+            `(grep -qxF ${sq(folder)} .git/info/exclude 2>/dev/null || printf '%s\\n' ${sq(folder)} >> .git/info/exclude)`,
+        ),
       ].join(" && "),
     });
     await this.runtime.exec(projectId, { command: "git add -A ." });

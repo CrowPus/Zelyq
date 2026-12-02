@@ -8,6 +8,7 @@ import {
   Cpu,
   Film,
   Gauge,
+  GraduationCap,
   Image,
   KeyRound,
   LifeBuoy,
@@ -26,6 +27,7 @@ import { TeamGeneralPanel } from "../components/TeamGeneralPanel";
 import { TeamIntegrations } from "../components/TeamIntegrations";
 import { TeamKeys } from "../components/TeamKeys";
 import { TeamMailPanel } from "../components/TeamMailPanel";
+import { TeamSkillsPanel } from "../components/TeamSkillsPanel";
 import { UsagePanel } from "../components/UsagePanel";
 import { Badge, Button, PageBody, PageHeader, Spinner } from "../components/ui";
 import { useSession } from "../hooks/useSession";
@@ -69,6 +71,7 @@ const SECTIONS: Record<string, { label: string; icon: typeof Cpu }> = {
   Ops: { label: t("Ops"), icon: Bot },
   email: { label: t("Email"), icon: Mail },
   integrations: { label: t("Integrations"), icon: Puzzle },
+  skills: { label: t("Skills"), icon: GraduationCap },
   "oauth-apps": { label: t("Your apps (OAuth)"), icon: Code2 },
   "connected-apps": { label: t("Connected apps"), icon: Plug },
   general: { label: t("Name and address"), icon: AtSign },
@@ -82,6 +85,7 @@ const PANELS = [
   "ai-keys",
   "email",
   "integrations",
+  "skills",
   "oauth-apps",
   "connected-apps",
   "support",
@@ -151,6 +155,7 @@ export function TeamSettingsPage() {
       ...groups.map((group) => group.name),
       "email",
       "integrations",
+      "skills",
       "connected-apps",
       ...(canManage ? ["oauth-apps"] : []),
       "support",
@@ -291,6 +296,7 @@ export function TeamSettingsPage() {
             {active === "ai-keys" && <TeamKeys teamId={id} canManage={canManage} />}
             {active === "email" && <TeamMailPanel teamId={id} canManage={canManage} />}
             {active === "integrations" && <TeamIntegrations teamId={id} canManage={canManage} />}
+            {active === "skills" && <TeamSkillsPanel teamId={id} canManage={canManage} />}
             {active === "oauth-apps" && <OAuthAppsPanel teamId={id} canManage={canManage} />}
             {active === "connected-apps" && (
               <ConnectedAppsPanel teamId={id} canManage={canManage} />
