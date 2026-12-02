@@ -35,6 +35,7 @@ import type { SettingsService } from "../services/settings.js";
 import type { SupabaseBridge } from "../services/supabase-bridge.js";
 import type { UsageService } from "../services/usage.js";
 import type { VideoBridge } from "../services/video-bridge.js";
+import { errorNote, noWordsNote, setupNote, stoppedNote, withNote } from "./turn-notes.js";
 
 /** What a provider actually knows how to embed as an image. */
 const IMAGE_MIME_TYPES = new Set(["image/png", "image/jpeg", "image/webp", "image/gif"]);
@@ -572,6 +573,8 @@ export class ChatGateway {
     // Minted for whoever sent this prompt, and sent with it — see `bridgeTokens`
     // in the prompt schema.
     let bridgeTokens: BridgeTokens = {};
+    // The AI this turn runs on, named in the reply if it fails ("Gemini stopped with an error").
+    let turnProvider: string | undefined;
     try {
       // Provider, model, and key come from settings, so a key entered in the
       // app reaches the agent. Without this the agent can only work when its
@@ -773,6 +776,7 @@ export class ChatGateway {
       // than what it happened to be created with — the same gap that let
       // this go unnoticed in the first place.
       await this.store.sessions.setModel(room.sessionId, state.provider, state.model);
+      turnProvider = state.provider;
     } catch (error) {
       // Setup failures are the ones users actually hit (no API key, agent
       // down). Reporting the agent's own message beats letting the turn fail
@@ -798,6 +802,25 @@ export class ChatGateway {
           ? { reason: (error as { details: { reason: string } }).details.reason }
           : {}),
       });
+      // Kept as the reply, so a reload shows why instead of a message nobody answered.
+      await this.store.messages
+        .append({
+          id: newId("message"),
+          sessionId: room.sessionId,
+          role: "assistant",
+          content: setupNote((error as Error).message),
+          thinking: null,
+          toolCalls: [],
+          attachments: [],
+          snapshotId: null,
+          tokensIn: 0,
+          tokensOut: 0,
+          cacheReadTokens: 0,
+          cacheCreationTokens: 0,
+          usageSchema: 1,
+          createdAt: new Date().toISOString(),
+        })
+        .catch((saveError) => this.log.error(saveError, "could not save why a turn did not start"));
       return;
     }
 
@@ -890,6 +913,8 @@ export class ChatGateway {
       createdAt: new Date().toISOString(),
     });
     let assistant = newAssistant(snapshotId);
+    // The id the page streams the reply under (the agent's), for text the gateway adds to it.
+    let streamingId = "";
     let toolCalls = new Map<string, ToolCall>();
     let turnsSeen = 0;
     // A turn's usage figures are running totals. When a reply is split (the person said something
@@ -991,6 +1016,7 @@ export class ChatGateway {
         // message of its own, and an undo point of its own taken now — between
         // passes — so "Undo this turn" on it rolls back that pass alone.
         if (event.type === "turn.start") {
+          streamingId = event.messageId;
           turnsSeen += 1;
           if (turnsSeen > 1) {
             // A pass that ended in an error sends no `turn.end`, and Auto Mode
@@ -1015,6 +1041,32 @@ export class ChatGateway {
             afterSplit = false;
             earlierParts = "";
           }
+        }
+
+        // A reply never ends blank or unexplained: an error, a stop or silence is said in it,
+        // live (as text, before the event that ends the reply) and in what is saved.
+        if (event.type === "error" || event.type === "aborted") {
+          const note =
+            event.type === "aborted"
+              ? stoppedNote([...toolCalls.values()])
+              : errorNote(event.code, event.message, turnProvider);
+          if (note && !(afterSplit && isEmpty() && event.type === "aborted")) {
+            assistant.content = withNote(assistant.content, note);
+            if (!saved) {
+              this.broadcast(room, {
+                type: "text.delta",
+                sessionId: room.sessionId,
+                messageId: streamingId,
+                text: assistant.content === note ? note : `\n\n${note}`,
+              });
+            } else if (written) {
+              // Said after the reply was saved (an Auto Mode stop): added to the saved reply.
+              await write();
+            }
+          }
+        }
+        if (event.type === "turn.end" && !assistant.content.trim() && !(afterSplit && isEmpty())) {
+          assistant.content = noWordsNote([...toolCalls.values()]);
         }
 
         if (event.type === "turn.end") {
@@ -1162,6 +1214,16 @@ export class ChatGateway {
       turnOk = false;
       turnReason ??= "internal";
       this.errors?.capture(error, { route: "agent turn", userId });
+      const note = errorNote("internal", (error as Error).message, turnProvider);
+      if (note && !saved) {
+        assistant.content = withNote(assistant.content, note);
+        this.broadcast(room, {
+          type: "text.delta",
+          sessionId: room.sessionId,
+          messageId: streamingId,
+          text: assistant.content === note ? note : `\n\n${note}`,
+        });
+      }
       this.broadcast(room, {
         type: "error",
         sessionId: room.sessionId,
