@@ -24,6 +24,7 @@ import {
   Square,
   TriangleAlert,
   Users,
+  Wrench,
   X,
 } from "lucide-react";
 import { type FormEvent, lazy, Suspense, useEffect, useRef, useState } from "react";
@@ -226,6 +227,9 @@ export function ChatPanel({
   // pass) or Engineer (keeps going until the request is done). Turning it on
   // with neither picks Engineer; leaving both modes turns it off.
   const [autoMode, setAutoMode] = useState(false);
+  // App tools: the agent may build tools of its own for this app. Off unless switched on, per
+  // conversation and not remembered, like the modes above.
+  const [appTools, setAppTools] = useState(false);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   // Anchored to the info button, but rendered in a portal so the composer's
   // `overflow-hidden` ancestors cannot clip it.
@@ -666,6 +670,7 @@ export function ChatPanel({
       ...(engineerMode ? { engineerMode: true } : {}),
       ...(architectMode ? { architectMode: true } : {}),
       ...((architectMode || engineerMode) && autoMode ? { autoMode: true } : {}),
+      ...(appTools && !architectMode ? { appTools: true } : {}),
       ...(notifying ? { notifyWhenDone: true } : {}),
     });
     setDraft("");
@@ -688,6 +693,7 @@ export function ChatPanel({
       ...(engineerMode ? { engineerMode: true } : {}),
       ...(architectMode ? { architectMode: true } : {}),
       ...((architectMode || engineerMode) && autoMode ? { autoMode: true } : {}),
+      ...(appTools && !architectMode ? { appTools: true } : {}),
       ...(notifying ? { notifyWhenDone: true } : {}),
     };
   }
@@ -1536,6 +1542,20 @@ export function ChatPanel({
                     <InfinityIcon size={14} className="text-fg-muted" /> {t("Auto Mode")}
                   </span>
                 </MenuCheckItem>
+                <MenuCheckItem
+                  checked={appTools && !architectMode}
+                  hint={t("Builds its own tools when needed")}
+                  onSelect={() => {
+                    // Architect only plans: tools are for building.
+                    const on = !(appTools && !architectMode);
+                    if (on) setArchitectMode(false);
+                    setAppTools(on);
+                  }}
+                >
+                  <span className="flex items-center gap-2">
+                    <Wrench size={14} className="text-fg-muted" /> {t("App tools")}
+                  </span>
+                </MenuCheckItem>
                 {placeWords.length > 0 && (
                   <>
                     <MenuSeparator />
@@ -1612,6 +1632,9 @@ export function ChatPanel({
                 />
               )}
               {autoMode && <ModeChip label={t("Auto")} onClear={() => setAutoMode(false)} />}
+              {appTools && !architectMode && (
+                <ModeChip label={t("App tools")} onClear={() => setAppTools(false)} />
+              )}
               {notifying && (
                 <ModeChip label={t("Notify when done")} onClear={() => toggleNotify(false)} />
               )}

@@ -3606,5 +3606,17 @@
   "Checking the page": "正在检查页面",
   "Phone · {width} px": "手机 · {width} px",
   "Tablet · {width} px": "平板 · {width} px",
-  "Desktop · {width} px": "桌面 · {width} px"
+  "Desktop · {width} px": "桌面 · {width} px",
+  "Removed the tool {name}": "已移除工具 {name}",
+  "Remove the tool {name}?": "移除工具 {name}？",
+  "The agent can no longer use it in this app. It can make a new one if a task needs it again.": "代理将无法在此应用中再使用它。如果任务需要，它可以再做一个新的。",
+  "Remove tool": "移除工具",
+  "Tools the agent made": "代理制作的工具",
+  "With App tools on in the chat (+ menu), the agent can build a tool of its own when a task needs one. Tools stay with this app, run in its sandbox, and are never pushed or deployed.": "在聊天中（+ 菜单）开启应用工具后，代理可以在任务需要时自己制作工具。工具只属于这个应用，在它的沙箱中运行，绝不会被推送或部署。",
+  "Its files are gone. It no longer loads.": "它的文件已不在，不再加载。",
+  "Builds its own tools when needed": "需要时自己制作工具",
+  "App tools": "应用工具",
+  "Making a tool: {name}": "正在制作工具：{name}",
+  "Making a tool": "正在制作工具",
+  "Using its tool {name}": "正在使用工具 {name}"
 }

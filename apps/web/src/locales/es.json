@@ -3606,5 +3606,17 @@
   "Checking the page": "Comprobando la página",
   "Phone · {width} px": "Móvil · {width} px",
   "Tablet · {width} px": "Tableta · {width} px",
-  "Desktop · {width} px": "Escritorio · {width} px"
+  "Desktop · {width} px": "Escritorio · {width} px",
+  "Removed the tool {name}": "Herramienta {name} eliminada",
+  "Remove the tool {name}?": "¿Eliminar la herramienta {name}?",
+  "The agent can no longer use it in this app. It can make a new one if a task needs it again.": "El agente ya no podrá usarla en esta app. Puede crear una nueva si una tarea la necesita.",
+  "Remove tool": "Eliminar herramienta",
+  "Tools the agent made": "Herramientas creadas por el agente",
+  "With App tools on in the chat (+ menu), the agent can build a tool of its own when a task needs one. Tools stay with this app, run in its sandbox, and are never pushed or deployed.": "Con las herramientas de app activadas en el chat (menú +), el agente puede crear su propia herramienta cuando una tarea la necesita. Las herramientas se quedan en esta app, se ejecutan en su entorno aislado y nunca se suben ni se despliegan.",
+  "Its files are gone. It no longer loads.": "Sus archivos ya no están. Ya no se carga.",
+  "Builds its own tools when needed": "Crea sus propias herramientas si hace falta",
+  "App tools": "Herramientas de app",
+  "Making a tool: {name}": "Creando una herramienta: {name}",
+  "Making a tool": "Creando una herramienta",
+  "Using its tool {name}": "Usando su herramienta {name}"
 }

@@ -22,6 +22,7 @@ import { listTemplates } from "../services/templates.js";
 import type { ThumbnailStore } from "../services/thumbnails.js";
 import type { UsageService } from "../services/usage.js";
 import type { VaultService } from "../services/vault.js";
+import { appToolsKey } from "../ws/gateway.js";
 
 export function registerProjectRoutes(
   app: FastifyInstance,
@@ -39,9 +40,72 @@ export function registerProjectRoutes(
     /** Tokens for GitHub repositories from the team's GitHub App installation. */
     /** Which connection reaches a repository (GitHub, GitLab, Bitbucket). */
     github?: Pick<GitHosts, "tokenFor" | "openRequest">;
+    /** Where the tools the agent made for each app are recorded. */
+    appToolRecords?: {
+      get(key: string): Promise<string | null>;
+      set(key: string, value: string): Promise<void>;
+    };
   },
 ): void {
   const { access } = deps;
+
+  /** The tools the agent made for an app, as recorded when each was made. */
+  async function recordedTools(projectId: string): Promise<Array<{ name: string; hash: string }>> {
+    const raw = await deps.appToolRecords?.get(appToolsKey(projectId));
+    try {
+      const parsed = raw ? (JSON.parse(raw) as Array<{ name?: unknown; hash?: unknown }>) : [];
+      return parsed.filter(
+        (entry): entry is { name: string; hash: string } =>
+          typeof entry.name === "string" && typeof entry.hash === "string",
+      );
+    } catch {
+      return [];
+    }
+  }
+
+  /** Tools the agent made for this app (app tools), with what each does. */
+  app.get<{ Params: { id: string } }>("/api/projects/:id/app-tools", async (request) => {
+    const user = access.requireUser(request);
+    await access.requireProject(user, request.params.id, "viewer");
+    const tools = await Promise.all(
+      (await recordedTools(request.params.id)).map(async ({ name }) => {
+        const manifest = await deps.runtime
+          .readFile(request.params.id, `.zelyq/tools/${name}/tool.json`)
+          .then((file) => JSON.parse(file.content) as { description?: unknown })
+          .catch(() => null);
+        return {
+          name,
+          description: typeof manifest?.description === "string" ? manifest.description : "",
+          present: manifest !== null,
+        };
+      }),
+    );
+    return { tools };
+  });
+
+  /** Removes one: its folder goes, and it no longer loads in any chat. */
+  app.delete<{ Params: { id: string; name: string } }>(
+    "/api/projects/:id/app-tools/:name",
+    async (request) => {
+      const user = access.requireUser(request);
+      const { project } = await access.requireProject(user, request.params.id, "editor");
+      const name = request.params.name;
+      if (!/^[a-z][a-z0-9_]{1,30}$/.test(name)) {
+        throw ZelyqError.badRequest("That is not the name of a tool.");
+      }
+      const kept = (await recordedTools(project.id)).filter((tool) => tool.name !== name);
+      await deps.appToolRecords?.set(appToolsKey(project.id), JSON.stringify(kept));
+      // The runtime's own delete: it refuses a path that leads out of the app.
+      await deps.runtime.deleteFile(project.id, `.zelyq/tools/${name}`).catch(() => undefined);
+      await access.recordChange(user, {
+        teamId: project.teamId,
+        projectId: project.id,
+        action: "project.updated",
+        detail: { fields: ["app tools"], removed: name },
+      });
+      return { ok: true };
+    },
+  );
 
   /**
    * The token a git command runs with: pasted, or a secret named from the

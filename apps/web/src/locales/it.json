@@ -3606,5 +3606,17 @@
   "Checking the page": "Controllo della pagina",
   "Phone · {width} px": "Telefono · {width} px",
   "Tablet · {width} px": "Tablet · {width} px",
-  "Desktop · {width} px": "Desktop · {width} px"
+  "Desktop · {width} px": "Desktop · {width} px",
+  "Removed the tool {name}": "Strumento {name} rimosso",
+  "Remove the tool {name}?": "Rimuovere lo strumento {name}?",
+  "The agent can no longer use it in this app. It can make a new one if a task needs it again.": "L’agente non potrà più usarlo in questa app. Può crearne uno nuovo se un’attività ne ha bisogno.",
+  "Remove tool": "Rimuovi strumento",
+  "Tools the agent made": "Strumenti creati dall’agente",
+  "With App tools on in the chat (+ menu), the agent can build a tool of its own when a task needs one. Tools stay with this app, run in its sandbox, and are never pushed or deployed.": "Con gli strumenti dell’app attivi nella chat (menu +), l’agente può creare un suo strumento quando un’attività lo richiede. Gli strumenti restano in questa app, girano nella sua sandbox e non vengono mai inviati né distribuiti.",
+  "Its files are gone. It no longer loads.": "I suoi file non ci sono più. Non viene più caricato.",
+  "Builds its own tools when needed": "Crea i propri strumenti se serve",
+  "App tools": "Strumenti dell’app",
+  "Making a tool: {name}": "Creazione di uno strumento: {name}",
+  "Making a tool": "Creazione di uno strumento",
+  "Using its tool {name}": "Usa il suo strumento {name}"
 }

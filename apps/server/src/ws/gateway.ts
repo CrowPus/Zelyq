@@ -89,6 +89,8 @@ type TurnOverride = {
   agents?: string[];
   /** Engineer Mode toggle. */
   engineerMode?: boolean;
+  /** App tools: the agent may build tools for this app. Off unless the person turns it on. */
+  appTools?: boolean;
   /** Architect Mode toggle — see 048. */
   architectMode?: boolean;
   /** Auto Mode toggle. Only with architectMode. */
@@ -124,6 +126,9 @@ const PROVIDER_WORDS: Record<string, string> = {
   groq: "Groq",
   openrouter: "OpenRouter",
 };
+
+/** Where the tools the agent made for an app are recorded. */
+export const appToolsKey = (projectId: string) => `project:${projectId}:appTools`;
 
 export class ChatGateway {
   /**
@@ -301,6 +306,7 @@ export class ChatGateway {
       engineerMode: message.engineerMode,
       architectMode: message.architectMode,
       autoMode: message.autoMode,
+      appTools: message.appTools,
       notifyWhenDone: message.notifyWhenDone,
     });
   }
@@ -343,6 +349,7 @@ export class ChatGateway {
         engineerMode: override.engineerMode,
         architectMode: override.architectMode,
         autoMode: override.autoMode,
+        appTools: override.appTools,
         notifyWhenDone: override.notifyWhenDone,
       };
     }
@@ -710,6 +717,10 @@ export class ChatGateway {
         engineerMode: override.engineerMode ?? false,
         architectMode: override.architectMode ?? false,
         autoMode: override.autoMode ?? false,
+        // Off unless switched on for this chat; on, it brings the tools recorded for the app.
+        ...(override.appTools
+          ? { appTools: { approved: await this.recordedAppTools(room.projectId) } }
+          : {}),
         // Always sent, even empty: the key comes from Settings (typed or
         // from Vault) and nowhere else. Omitting it would let the agent fall
         // back to whatever key its own environment happens to hold.
@@ -1007,6 +1018,15 @@ export class ChatGateway {
           continue;
         }
 
+        // A tool the agent made for this app: its fingerprint is recorded, so it loads again in a
+        // later chat with app tools on, and only while its files still match.
+        if (event.type === "notice" && event.code === "app_tool_made") {
+          await this.recordAppTool(room.projectId, event.message).catch((error) =>
+            this.log.error(error, "could not record an app tool"),
+          );
+          continue;
+        }
+
         // How a mid-turn message fared is the gateway's business, not a banner for the page.
         if (event.type === "notice" && event.code.startsWith("steer_")) {
           if (event.code === "steer_taken") {
@@ -1281,6 +1301,36 @@ export class ChatGateway {
   notifyFilesChanged(projectId: string, paths: string[]): void {
     const room = this.rooms.get(projectId);
     if (room) this.broadcast(room, { type: "files.changed", sessionId: room.sessionId, paths });
+  }
+
+  /** The tools the agent made for an app, as recorded (name + fingerprint of its files). */
+  private async recordedAppTools(
+    projectId: string,
+  ): Promise<Array<{ name: string; hash: string }>> {
+    const raw = await this.store.settings.get(appToolsKey(projectId));
+    if (!raw) return [];
+    try {
+      const parsed = JSON.parse(raw) as Array<{ name?: unknown; hash?: unknown }>;
+      return parsed
+        .filter(
+          (entry): entry is { name: string; hash: string } =>
+            typeof entry.name === "string" && typeof entry.hash === "string",
+        )
+        .slice(0, 10);
+    } catch {
+      return [];
+    }
+  }
+
+  private async recordAppTool(projectId: string, message: string): Promise<void> {
+    const made = JSON.parse(message) as { name?: unknown; hash?: unknown };
+    if (typeof made.name !== "string" || typeof made.hash !== "string") return;
+    if (!/^[a-z][a-z0-9_]{1,30}$/.test(made.name) || !/^[a-f0-9]{64}$/.test(made.hash)) return;
+    const kept = (await this.recordedAppTools(projectId)).filter((tool) => tool.name !== made.name);
+    await this.store.settings.set(
+      appToolsKey(projectId),
+      JSON.stringify([...kept, { name: made.name, hash: made.hash }].slice(-10)),
+    );
   }
 
   /** A step's pictures stored with the app; each keeps its id and what it shows. */

@@ -3606,5 +3606,17 @@
   "Checking the page": "पेज जाँचा जा रहा है",
   "Phone · {width} px": "फ़ोन · {width} px",
   "Tablet · {width} px": "टैबलेट · {width} px",
-  "Desktop · {width} px": "डेस्कटॉप · {width} px"
+  "Desktop · {width} px": "डेस्कटॉप · {width} px",
+  "Removed the tool {name}": "टूल {name} हटा दिया गया",
+  "Remove the tool {name}?": "टूल {name} हटाएँ?",
+  "The agent can no longer use it in this app. It can make a new one if a task needs it again.": "एजेंट इस ऐप में इसे अब इस्तेमाल नहीं कर पाएगा। किसी काम को ज़रूरत हुई तो वह नया बना सकता है।",
+  "Remove tool": "टूल हटाएँ",
+  "Tools the agent made": "एजेंट द्वारा बनाए गए टूल",
+  "With App tools on in the chat (+ menu), the agent can build a tool of its own when a task needs one. Tools stay with this app, run in its sandbox, and are never pushed or deployed.": "चैट में (+ मेनू) ऐप टूल चालू होने पर, एजेंट ज़रूरत पड़ने पर अपना टूल बना सकता है। टूल इसी ऐप में रहते हैं, इसके सैंडबॉक्स में चलते हैं, और कभी पुश या डिप्लॉय नहीं होते।",
+  "Its files are gone. It no longer loads.": "इसकी फ़ाइलें नहीं हैं। यह अब लोड नहीं होता।",
+  "Builds its own tools when needed": "ज़रूरत पर अपने टूल बनाता है",
+  "App tools": "ऐप टूल",
+  "Making a tool: {name}": "टूल बन रहा है: {name}",
+  "Making a tool": "टूल बन रहा है",
+  "Using its tool {name}": "अपना टूल {name} इस्तेमाल हो रहा है"
 }

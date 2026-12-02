@@ -46,6 +46,9 @@ import type { RuntimeDriver } from "@zelyq/runtime";
  * helper reading it from the environment. After any operation that was given
  * one, `.git/config` is checked to prove it was not persisted.
  */
+/** The agent's own tools for an app: kept in the app, never committed. */
+const APP_TOOLS_EXCLUDE = ".zelyq/tools/";
+
 export class GitService {
   constructor(private readonly runtime: RuntimeDriver) {}
 
@@ -217,6 +220,22 @@ export class GitService {
    * is in the list for the obvious reason — a push should not be how a
    * project's secrets leave the machine.
    */
+  /**
+   * Stages everything that changed, except the tools the agent made for this app
+   * (\`.zelyq/tools/\`). They are kept with the app but never committed, so never pushed: the
+   * folder is listed in the repository's own local exclude file (which nothing pushes either).
+   * Files someone committed there themselves are theirs and stay as they are.
+   */
+  private async stageAll(projectId: string): Promise<void> {
+    await this.runtime.exec(projectId, {
+      command: [
+        "mkdir -p .git/info",
+        `(grep -qxF ${sq(APP_TOOLS_EXCLUDE)} .git/info/exclude 2>/dev/null || printf '%s\\n' ${sq(APP_TOOLS_EXCLUDE)} >> .git/info/exclude)`,
+      ].join(" && "),
+    });
+    await this.runtime.exec(projectId, { command: "git add -A ." });
+  }
+
   private async ensureDefaultExcludes(projectId: string): Promise<void> {
     const hasIgnore = await this.runtime.exec(projectId, { command: "test -f .gitignore" });
     if (hasIgnore.exitCode === 0) return;
@@ -289,7 +308,7 @@ export class GitService {
 
     // Pathspec, not a bare `git add -A`: without one git stages the whole
     // repository the command happens to be inside, not this directory's.
-    await this.runtime.exec(projectId, { command: "git add -A ." });
+    await this.stageAll(projectId);
     const staged = await this.runtime.exec(projectId, { command: "git diff --cached --quiet" });
 
     let committed = false;
@@ -327,7 +346,7 @@ export class GitService {
     const head = await this.runtime.exec(projectId, { command: "git rev-parse --verify -q HEAD" });
     if (head.exitCode === 0) return;
 
-    await this.runtime.exec(projectId, { command: "git add -A ." });
+    await this.stageAll(projectId);
     const staged = await this.runtime.exec(projectId, { command: "git diff --cached --quiet" });
     if (staged.exitCode === 0) {
       throw ZelyqError.badRequest(
@@ -721,7 +740,7 @@ export class GitService {
   private async commitPending(projectId: string, message: string): Promise<boolean> {
     if (!(await this.status(projectId)).dirty) return false;
 
-    await this.runtime.exec(projectId, { command: "git add -A ." });
+    await this.stageAll(projectId);
     const staged = await this.runtime.exec(projectId, { command: "git diff --cached --quiet" });
     // 0 = nothing staged, which a dirty tree of entirely ignored files gives.
     if (staged.exitCode === 0) return false;

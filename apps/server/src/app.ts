@@ -1030,6 +1030,7 @@ export async function buildServer(config: ServerConfig): Promise<ZelyqServer> {
     // GitHub, GitLab or Bitbucket: whichever the repository is on.
     github: gitHosts,
     namer: new AppNamer({ settings, agent, projects }),
+    appToolRecords: store.settings,
   });
   registerGitHubRoutes(app, {
     github,

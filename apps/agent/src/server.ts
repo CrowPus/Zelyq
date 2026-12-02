@@ -352,6 +352,7 @@ export function buildAgentServer(config: AgentConfig, deps: AgentServerDeps = {}
         input.model ?? (provider === config.provider ? config.model : defaultModelFor(provider)),
       effort: resolvedEffort,
       engineerMode: input.engineerMode ?? false,
+      ...(input.appTools ? { appTools: input.appTools } : {}),
       ...(engineerModeSkill
         ? {
             engineerModeSkill: {

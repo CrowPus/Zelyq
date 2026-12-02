@@ -19,7 +19,12 @@ const agentState = {
   accept: true,
   steers: [] as string[],
   prompts: [] as string[],
-  created: [] as Array<{ engineerMode?: boolean }>,
+  created: [] as Array<{
+    engineerMode?: boolean;
+    appTools?: { approved: Array<{ name: string; hash: string }> };
+  }>,
+  /** Extra flags on the first message of a chat. */
+  firstFlags: {} as Record<string, unknown>,
   holdFirst: true,
   release: () => undefined as void,
   /** Writes to the held first turn's stream, as the agent would mid-turn. */
@@ -56,7 +61,7 @@ function fakeAgent() {
         });
       if (req.method === "POST" && req.url === "/sessions") {
         const input = JSON.parse(body);
-        agentState.created.push({ engineerMode: input.engineerMode });
+        agentState.created.push({ engineerMode: input.engineerMode, appTools: input.appTools });
         return json(201, {
           sessionId: input.sessionId,
           projectId: input.projectId,
@@ -204,7 +209,14 @@ async function chat(during: (ws: WebSocket) => Promise<void>, turnsToWait: numbe
       const msg = JSON.parse(raw.toString());
       if (msg.type === "connected") {
         sessionId = msg.sessionId;
-        ws.send(JSON.stringify({ type: "prompt", message: "build a shop", engineerMode: true }));
+        ws.send(
+          JSON.stringify({
+            type: "prompt",
+            message: "build a shop",
+            engineerMode: true,
+            ...agentState.firstFlags,
+          }),
+        );
       }
       if (msg.type === "turn.start" && ends === 0 && agentState.prompts.length === 1) {
         void during(ws);
@@ -421,6 +433,78 @@ test("a step's pictures are kept with the app; the chat and the history get thei
   assert.equal(image.statusCode, 200);
   assert.equal(image.headers["content-type"], "image/jpeg");
   assert.equal(image.rawPayload.toString("base64"), jpeg);
+});
+
+test("app tools: off unless switched on; a tool made is recorded, listed and removable", async () => {
+  const hash = "a".repeat(64);
+  Object.assign(agentState, {
+    accept: true,
+    steers: [],
+    prompts: [],
+    created: [],
+    holdFirst: true,
+    firstFlags: { appTools: true },
+    opening: [
+      {
+        type: "notice",
+        sessionId: "x",
+        code: "app_tool_made",
+        message: JSON.stringify({ name: "shout", hash }),
+      },
+      // Not ours to record: a bad name or fingerprint is ignored.
+      {
+        type: "notice",
+        sessionId: "x",
+        code: "app_tool_made",
+        message: JSON.stringify({ name: "../x", hash }),
+      },
+    ],
+  });
+  const { projectId, errors } = await chat(async () => {
+    await new Promise((r) => setTimeout(r, 200));
+    agentState.release();
+  }, 1);
+  assert.deepEqual(errors, []);
+  assert.deepEqual(agentState.created.at(-1)?.appTools, { approved: [] }, "switched on: sent");
+
+  const listed = await server.app.inject({
+    method: "GET",
+    url: `/api/projects/${projectId}/app-tools`,
+    headers: { cookie },
+  });
+  assert.deepEqual(
+    listed.json().tools.map((tool: { name: string }) => tool.name),
+    ["shout"],
+  );
+  const removed = await server.app.inject({
+    method: "DELETE",
+    url: `/api/projects/${projectId}/app-tools/shout`,
+    headers: { cookie },
+  });
+  assert.equal(removed.statusCode, 200, removed.body);
+  const after = await server.app.inject({
+    method: "GET",
+    url: `/api/projects/${projectId}/app-tools`,
+    headers: { cookie },
+  });
+  assert.deepEqual(after.json().tools, []);
+  agentState.firstFlags = {};
+});
+
+test("app tools stay off when the chat did not switch them on", async () => {
+  Object.assign(agentState, {
+    accept: true,
+    steers: [],
+    prompts: [],
+    created: [],
+    holdFirst: true,
+    firstFlags: {},
+    opening: [],
+  });
+  await chat(async () => {
+    agentState.release();
+  }, 1);
+  assert.equal(agentState.created.at(-1)?.appTools, undefined);
 });
 
 test("files or a / pick mid-turn are refused plainly; the turn goes on", async () => {

@@ -14,6 +14,7 @@ import { useEffect, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { AppCardThumb } from "../components/AppCardThumb";
 import { AppShell } from "../components/AppShell";
+import { AppToolsCard } from "../components/AppToolsCard";
 import {
   Avatar,
   Button,
@@ -542,6 +543,8 @@ function SettingsTab({ projectId }: { projectId: string }) {
             />
           </ul>
         </Card>
+
+        <AppToolsCard projectId={projectId} canEdit={canEdit} />
 
         {canDelete && (
           <section className="overflow-hidden rounded-lg border border-danger/40">
