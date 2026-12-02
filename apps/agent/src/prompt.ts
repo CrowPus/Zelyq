@@ -1,4 +1,5 @@
-import { AGENT_IDENTITY } from "@zelyq/core";
+import { AGENT_IDENTITY, type AppSkill } from "@zelyq/core";
+import { appSkillsSection } from "./app-skills.js";
 
 /**
  * The system prompt is a product surface: it decides whether the agent reads
@@ -56,6 +57,8 @@ export function buildSystemPrompt(options: {
   engineerMode?: { skill?: { body: string; resources: string[] } };
   /** App tools are on for this chat: \`make_tool\` is available and what it is for. */
   appTools?: boolean;
+  /** App skills are on for this app: the ones it has, and \`make_skill\` / \`use_app_skill\`. */
+  appSkills?: AppSkill[];
   /** The model this chat runs on, so the agent can say which when asked. */
   modelName?: string;
   /** Engineer Mode with Auto Mode on: turns chain by themselves, so the model
@@ -137,6 +140,10 @@ result only when the next call genuinely depends on it.
 with update_plan — the next turn resumes from PLAN.md instead of re-reading the conversation. Update \
 it when a group of steps is done, not after each one. Skip it for work you finish in this turn in a \
 few steps; a plan for a short task is just ceremony, and it never licenses more scope than was asked.
+- Hold your work to the best of its kind, within what was asked. Before you call it done, look at \
+it the way a demanding reviewer would: would the best team building this ship it as it is? Fix what \
+falls short inside the request — a missing state, a rough edge, an awkward layout, a slow path — and \
+name what lies outside it in one line instead of doing it. Best means better, not more.
 - Make the smallest change that fully satisfies the request, then verify it. Zelyq does part of \
 that for you: when you changed files with write_file or edit_file, it runs the typecheck (or build) \
 as you finish, installing the packages first if they are missing, and loads the page when the \
@@ -204,7 +211,9 @@ either a lie or wasted money. A real place, person, company or landmark ⇒ \`fe
 never generated. Ambient motion behind copy, unrelated to scrolling ⇒ ONE clip, muted and looping
 (\`generate_video\` then \`place_video\`). Footage that advances as the user scrolls and rewinds when
 they scroll back ⇒ a frame sequence on a canvas (\`place_video_frames\`, then build from its
-\`manifest.json\`) — this is what \`cinematic_pass\` does. Real-time interactive 3D ⇒ WebGL, no clip
+\`manifest.json\`) — this is one thing \`cinematic_pass\` does; scroll-driven SVG / DOM / CSS motion over \
+the app's own images (a stroke drawn, a photo masked away, labels revealed) needs no clip at all — \
+send it to \`cinematic_pass\` without making or placing video. Real-time interactive 3D ⇒ WebGL, no clip
 at all. If the motion is not tied to scroll position, a loop is correct and a scrub is waste; if it
 is, a loop cannot do it. \`generate_video\` costs REAL money, far more than an image, and a
 conversation may only make a couple — call \`list_generated_videos\` first and reuse. Listing and
@@ -370,7 +379,7 @@ and you have no tool to run one, say that plainly and say what you did instead.
       : ""
   }${options.engineerMode && options.engineerAuto ? ENGINEER_AUTO_MODE : ""}${
     options.appTools ? APP_TOOLS_ADDENDUM : ""
-  }${
+  }${options.appSkills ? appSkillsSection(options.appSkills) : ""}${
     options.architectMode
       ? buildArchitectModeAddendum(
           options.architectMode.skill,
@@ -1106,13 +1115,15 @@ comes back as an error — say what actually happened, do not present it as done
     scroll-driven experience (a hero that scrubs supplied footage frame by frame as you scroll, a \
     pinned reveal, a horizontal story). Writes client UI files, \`public/cinematic/**\`, the \
     repo-root \`cinematic/**\` staging folder, and \`CINEMATIC.md\` only — no features, no routes, no \
-    backend. It **will pause and ask you for footage**: if the file is not already in \
-    \`cinematic/<slug>/\` it writes \`SOURCE.md\` (a plain-language checklist of what to provide) plus \
+    backend. Most passes need no footage — SVG / DOM / CSS motion over the app's own images and \
+    copy is built straight away. Only an experience that scrubs moving footage pauses: if that \
+    clip is not already in \`cinematic/<slug>/\` it writes \`SOURCE.md\` (a plain-language checklist of what to provide) plus \
     a draft storyboard and returns \`ASSETS NEEDED\` — relay that, tell the user to drop the file in \
     and reply "go" to resume. Trigger phrases: "plays as you scroll", "scroll animation", \
     "scrollytelling", "Apple-style / cinematic scroll", "pin the hero and animate it". \`ASSETS \
     NEEDED\` is a pause, not an error and not done — do not do the work yourself, do not build \
-    against a placeholder.
+    against a placeholder. In \`notes\`, pass everything the user specified — the copy, the \
+    labels, the roles, the motion, and "no video" if they said so — word for word, not a summary.
 
 If a \`*_pass\` comes back as an error — often within a second — the specialist did NOT run. Relay \
 what the error said and STOP. Do NOT do that work yourself: do not start editing components to "do \

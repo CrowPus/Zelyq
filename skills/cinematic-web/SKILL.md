@@ -108,7 +108,8 @@ Read `references/performance.md` and `references/accessibility.md`.
 
 ### 6. Select a known pattern
 Load only the recipe needed:
-- `recipes/scroll-video-scrub.md` — supplied footage painted on a DOM canvas as scroll progresses (the common "hero plays as you scroll"; no WebGL)
+- `recipes/svg-dom-motion.md` — strokes drawn, photos masked, labels revealed with SVG / DOM over the project's own images; no footage at all (the most common case)
+- `recipes/scroll-video-scrub.md` — supplied footage painted on a DOM canvas as scroll progresses ("the hero video plays as you scroll"; no WebGL)
 - `recipes/product-reveal.md`
 - `recipes/camera-dolly.md`
 - `recipes/orbit-sequence.md`

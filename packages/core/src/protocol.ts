@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { appSkillSchema, MAX_APP_SKILLS } from "./app-skills.js";
 import {
   effortSchema,
   messageSchema,
@@ -240,6 +241,8 @@ export const createAgentSessionSchema = z.object({
       approved: z.array(z.object({ name: z.string().max(40), hash: z.string().max(80) })).max(10),
     })
     .optional(),
+  /** App skills on for this app, with the skills Zelyq recorded for it. Absent: off. */
+  appSkills: z.object({ skills: z.array(appSkillSchema).max(MAX_APP_SKILLS) }).optional(),
   /** Guarantees the senior-engineering behavior profile for this session
    * instead of the default fast-implementer prompt.
    * Requires `effort` at `high` or above — the agent refuses otherwise. */
@@ -413,6 +416,9 @@ export const agentSessionStateSchema = z.object({
   autoMode: z.boolean(),
   /** App tools on for this chat. Absent from an older agent. Recreated when it changes. */
   appTools: z.boolean().optional(),
+  /** The app's skills this session holds (`appSkillsDigest`), or null when App skills are off.
+   * Absent from an older agent. Recreated when it no longer matches the records. */
+  appSkills: z.string().nullable().optional(),
   /** Whether this session is authenticated with a classic key or a
    * CLI-sourced subscription token. `ensureSession` recreates the
    * session when this changes, the same as a changed provider already does. */
@@ -453,6 +459,8 @@ export const clientMessageSchema = z.discriminatedUnion("type", [
     agents: z.array(z.string()).optional(),
     /** App tools: the agent may build tools for this app. Off unless the person turns it on. */
     appTools: z.boolean().optional(),
+    /** App skills: on unless the person switched them off for this app (false). */
+    appSkills: z.boolean().optional(),
     /** Engineer Mode toggle. Omitted or false means the default
      * fast-implementer behavior, unchanged. */
     engineerMode: z.boolean().optional(),

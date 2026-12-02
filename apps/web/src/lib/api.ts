@@ -1704,7 +1704,6 @@ export const api = {
       body: JSON.stringify(input),
     }),
 
-  /** A model names a new app from what was asked for (best effort: the app as it ends up). */
   /** Tools the agent made for an app (App tools). */
   listAppTools: (projectId: string) =>
     request<{ tools: Array<{ name: string; description: string; present: boolean }> }>(
@@ -1716,6 +1715,18 @@ export const api = {
       method: "DELETE",
     }),
 
+  /** Guidance the agent saved for an app (App skills). */
+  listAppSkills: (projectId: string) =>
+    request<{
+      skills: Array<{ name: string; description: string; body: string; agents: string[] }>;
+    }>(`/projects/${projectId}/app-skills`),
+
+  removeAppSkill: (projectId: string, name: string) =>
+    request<{ ok: true }>(`/projects/${projectId}/app-skills/${encodeURIComponent(name)}`, {
+      method: "DELETE",
+    }),
+
+  /** A model names a new app from what was asked for (best effort: the app as it ends up). */
   nameAppFromRequest: (projectId: string, input: { request: string; provisional: string }) =>
     request<{ project: Project }>(`/projects/${projectId}/name-from-request`, {
       method: "POST",

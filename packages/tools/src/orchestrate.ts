@@ -112,7 +112,8 @@ export const dispatchTaskTool = defineTool({
       .describe(
         "Set true for a Cinematic pass on ONE screen — a bounded child that owns CINEMATIC.md and " +
           "turns a screen into a scroll-driven experience (frame-scrub hero, pinned reveal, " +
-          "horizontal story). It PAUSES and returns ASSETS NEEDED if the footage is not already in " +
+          "horizontal story). SVG / DOM / CSS motion over the app's own images is built straight " +
+          "away; only a footage scrub PAUSES with ASSETS NEEDED when the clip is not already in " +
           "cinematic/<slug>/; the user drops the file in and replies 'go' to resume. It writes only " +
           "client UI + public/cinematic/** + CINEMATIC.md, adds no features or routes. Not part of " +
           "the automatic pipeline — a plan-noted, user-gated step only. Relay its CINEMATIC REVIEW " +
@@ -260,7 +261,9 @@ export const cinematicPassTool = defineTool({
     "a hero that scrubs supplied footage frame by frame as you scroll, a pinned product reveal, a " +
     "horizontal story, a DOM↔canvas hand-off. It writes ONLY client UI files, public/cinematic/**, " +
     "the repo-root cinematic/** staging folder, and CINEMATIC.md — no features, no routes, no " +
-    "backend. Footage: when a clip is not already in cinematic/<slug>/, reuse one from the video " +
+    "backend. Most passes need no footage: SVG / DOM / CSS motion over the app's own images and " +
+    "copy is built straight away. Footage only matters when the experience scrubs moving " +
+    "pictures: when such a clip is not already in cinematic/<slug>/, reuse one from the video " +
     "library if it fits (list_generated_videos, then place_video_frames to write the sequence into " +
     "public/cinematic/<slug>/); otherwise, if generate_video is offered, generate one first — and " +
     "say in the review that the footage is generated, never that it is real. With neither a " +
@@ -282,7 +285,8 @@ export const cinematicPassTool = defineTool({
       .string()
       .optional()
       .describe(
-        "Any art direction the user gave — the feeling, a reference, the motion, things to avoid.",
+        "Everything the user specified, word for word — the copy, labels and roles to show, the " +
+          "feeling, a reference, the motion, things to avoid, and 'no video' if they said so.",
       ),
   }),
   async run() {

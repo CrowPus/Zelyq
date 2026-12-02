@@ -1,11 +1,16 @@
 import {
   type AgentEvent,
+  type AppSkill,
   type AttachmentRef,
+  appSkillsKey,
   type BridgeTokens,
   clientMessageSchema,
+  MAX_APP_SKILLS,
   type Message,
   newId,
   type PromptAttachment,
+  parseAppSkill,
+  parseRecordedAppSkills,
   type Role,
   roleAtLeast,
   stripHeavyToolInputs,
@@ -91,6 +96,8 @@ type TurnOverride = {
   engineerMode?: boolean;
   /** App tools: the agent may build tools for this app. Off unless the person turns it on. */
   appTools?: boolean;
+  /** App skills: on unless the person switched them off for this app (false). */
+  appSkills?: boolean;
   /** Architect Mode toggle — see 048. */
   architectMode?: boolean;
   /** Auto Mode toggle. Only with architectMode. */
@@ -307,6 +314,7 @@ export class ChatGateway {
       architectMode: message.architectMode,
       autoMode: message.autoMode,
       appTools: message.appTools,
+      appSkills: message.appSkills,
       notifyWhenDone: message.notifyWhenDone,
     });
   }
@@ -350,6 +358,7 @@ export class ChatGateway {
         architectMode: override.architectMode,
         autoMode: override.autoMode,
         appTools: override.appTools,
+        appSkills: override.appSkills,
         notifyWhenDone: override.notifyWhenDone,
       };
     }
@@ -721,6 +730,10 @@ export class ChatGateway {
         ...(override.appTools
           ? { appTools: { approved: await this.recordedAppTools(room.projectId) } }
           : {}),
+        // On unless switched off for the app; on, it brings the skills recorded for the app.
+        ...(override.appSkills !== false
+          ? { appSkills: { skills: await this.recordedAppSkills(room.projectId) } }
+          : {}),
         // Always sent, even empty: the key comes from Settings (typed or
         // from Vault) and nowhere else. Omitting it would let the agent fall
         // back to whatever key its own environment happens to hold.
@@ -1023,6 +1036,15 @@ export class ChatGateway {
         if (event.type === "notice" && event.code === "app_tool_made") {
           await this.recordAppTool(room.projectId, event.message).catch((error) =>
             this.log.error(error, "could not record an app tool"),
+          );
+          continue;
+        }
+
+        // A skill the agent saved for this app: checked again here, then recorded, so later chats
+        // read it.
+        if (event.type === "notice" && event.code === "app_skill_made") {
+          await this.recordAppSkill(room.projectId, event.message).catch((error) =>
+            this.log.error(error, "could not record an app skill"),
           );
           continue;
         }
@@ -1331,6 +1353,30 @@ export class ChatGateway {
       appToolsKey(projectId),
       JSON.stringify([...kept, { name: made.name, hash: made.hash }].slice(-10)),
     );
+  }
+
+  /** The skills the agent saved for an app, as recorded — only ones that still pass the checks. */
+  private async recordedAppSkills(projectId: string): Promise<AppSkill[]> {
+    return parseRecordedAppSkills(await this.store.settings.get(appSkillsKey(projectId)));
+  }
+
+  private async recordAppSkill(projectId: string, message: string): Promise<void> {
+    let raw: unknown;
+    try {
+      raw = JSON.parse(message);
+    } catch {
+      return;
+    }
+    // The agent checked it; the server checks again, since what it records reaches later chats.
+    const skill = parseAppSkill(raw);
+    if (typeof skill === "string") {
+      this.log.info(`refused an app skill for ${projectId}: ${skill}`);
+      return;
+    }
+    const recorded = await this.recordedAppSkills(projectId);
+    const kept = recorded.filter((entry) => entry.name !== skill.name);
+    if (kept.length >= MAX_APP_SKILLS) return;
+    await this.store.settings.set(appSkillsKey(projectId), JSON.stringify([...kept, skill]));
   }
 
   /** A step's pictures stored with the app; each keeps its id and what it shows. */

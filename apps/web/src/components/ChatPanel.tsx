@@ -4,6 +4,7 @@ import {
   ArrowRight,
   ArrowUp,
   Bell,
+  BookMarked,
   ChevronRight,
   CircleAlert,
   Clapperboard,
@@ -171,6 +172,15 @@ interface Props {
 
 /** Whether "Notify me when done" is on, per browser. */
 const NOTIFY_KEY = "zelyq.notifyWhenDone";
+/** Remembered per app: App skills were switched off there. On is the default. */
+const appSkillsOffKey = (projectId: string) => `zelyq.appSkillsOff.${projectId}`;
+function readAppSkillsOff(projectId: string): boolean {
+  try {
+    return localStorage.getItem(appSkillsOffKey(projectId)) === "1";
+  } catch {
+    return false;
+  }
+}
 
 export function ChatPanel({
   chat,
@@ -191,10 +201,22 @@ export function ChatPanel({
    * means "whatever the app has saved"; null means the team default. */
   const [pickedChoice, setPickedChoice] = useState<ModelChoice | null | undefined>(undefined);
   const [choiceProject, setChoiceProject] = useState(projectId);
+  // App skills: the agent keeps guidance for this app and reads it in later chats. On unless the
+  // person switches it off, and remembered for each app.
+  const [appSkillsOff, setAppSkillsOff] = useState(() => readAppSkillsOff(projectId));
+  const toggleAppSkills = (on: boolean) => {
+    setAppSkillsOff(!on);
+    try {
+      localStorage.setItem(appSkillsOffKey(projectId), on ? "0" : "1");
+    } catch {
+      // Without storage it lasts this visit.
+    }
+  };
   if (choiceProject !== projectId) {
     // Another app in the same panel: its own saved model.
     setChoiceProject(projectId);
     setPickedChoice(undefined);
+    setAppSkillsOff(readAppSkillsOff(projectId));
   }
   const queryClient = useQueryClient();
   /** Uploaded and ready to send with the next prompt. */
@@ -671,6 +693,7 @@ export function ChatPanel({
       ...(architectMode ? { architectMode: true } : {}),
       ...((architectMode || engineerMode) && autoMode ? { autoMode: true } : {}),
       ...(appTools && !architectMode ? { appTools: true } : {}),
+      ...(appSkillsOff ? { appSkills: false } : {}),
       ...(notifying ? { notifyWhenDone: true } : {}),
     });
     setDraft("");
@@ -694,6 +717,7 @@ export function ChatPanel({
       ...(architectMode ? { architectMode: true } : {}),
       ...((architectMode || engineerMode) && autoMode ? { autoMode: true } : {}),
       ...(appTools && !architectMode ? { appTools: true } : {}),
+      ...(appSkillsOff ? { appSkills: false } : {}),
       ...(notifying ? { notifyWhenDone: true } : {}),
     };
   }
@@ -1556,6 +1580,15 @@ export function ChatPanel({
                     <Wrench size={14} className="text-fg-muted" /> {t("App tools")}
                   </span>
                 </MenuCheckItem>
+                <MenuCheckItem
+                  checked={!appSkillsOff}
+                  hint={t("Keeps what it learns about this app")}
+                  onSelect={() => toggleAppSkills(appSkillsOff)}
+                >
+                  <span className="flex items-center gap-2">
+                    <BookMarked size={14} className="text-fg-muted" /> {t("App skills")}
+                  </span>
+                </MenuCheckItem>
                 {placeWords.length > 0 && (
                   <>
                     <MenuSeparator />
@@ -1634,6 +1667,9 @@ export function ChatPanel({
               {autoMode && <ModeChip label={t("Auto")} onClear={() => setAutoMode(false)} />}
               {appTools && !architectMode && (
                 <ModeChip label={t("App tools")} onClear={() => setAppTools(false)} />
+              )}
+              {appSkillsOff && (
+                <ModeChip label={t("App skills off")} onClear={() => toggleAppSkills(true)} />
               )}
               {notifying && (
                 <ModeChip label={t("Notify when done")} onClear={() => toggleNotify(false)} />

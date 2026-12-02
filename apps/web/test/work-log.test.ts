@@ -50,6 +50,14 @@ test("a step in plain words, not a tool name", () => {
     "Making a tool: shout",
   );
   assert.equal(stepWords(call({ name: "app_shout" })), "Using its tool shout");
+  assert.equal(
+    stepWords(call({ name: "make_skill", input: { name: "work-section-motion" } })),
+    "Saving what it learned: work-section-motion",
+  );
+  assert.equal(
+    stepWords(call({ name: "use_app_skill", input: { name: "work-section-motion" } })),
+    "Reading its notes: work-section-motion",
+  );
 });
 
 test("what it is doing now is the step without a result", () => {

@@ -97,10 +97,14 @@ async function setup(
     seedSource = false,
     provider: providerOverride,
     videoBridge,
+    autoMode,
+    appSkills,
   }: {
     seedSource?: boolean;
     provider?: ModelProvider;
     videoBridge?: { url: string; token: string; generate?: boolean };
+    autoMode?: boolean;
+    appSkills?: unknown[];
   } = {},
 ) {
   const workspaceDir = path.join(os.tmpdir(), `zelyq-cinematic-${Date.now()}-${Math.random()}`);
@@ -149,6 +153,8 @@ async function setup(
       sessionId: "s_c",
       projectId,
       engineerMode: true,
+      ...(autoMode ? { autoMode: true } : {}),
+      ...(appSkills ? { appSkills: { skills: appSkills } } : {}),
       ...(videoBridge ? { videoBridge } : {}),
     }),
   });
@@ -604,6 +610,202 @@ test("a library-only video token offers reuse, never generation", async () => {
     for (const name of ["list_generated_videos", "place_video", "place_video_frames"])
       assert.ok(tools.includes(name), `${name} should be offered; had: ${tools.join(", ")}`);
     assert.ok(!tools.includes("generate_video"), "a library token must not offer generate_video");
+  } finally {
+    await close();
+  }
+});
+
+// ---------------------------------------------------------------------------
+// No footage needed — SVG / DOM motion is built, not paused; the user's own
+// words reach the child. (A user asked for an SVG brush stroke over supplied
+// PNGs, "no video"; the pass paused twice for a frame sequence and reported
+// their copy and labels as "not present".)
+// ---------------------------------------------------------------------------
+
+function promptRecordingProvider(
+  scripts: Array<Array<{ events: ProviderEvent[]; result: TurnResult }>>,
+  seen: Array<{ system: string; user: string[] }>,
+): ModelProvider {
+  let session = 0;
+  return {
+    id: "anthropic",
+    model: "scripted",
+    createConversation(options) {
+      const index = session++;
+      const record = { system: options.systemPrompt, user: [] as string[] };
+      seen[index] = record;
+      const script = scripts[Math.min(index, scripts.length - 1)]!;
+      let i = 0;
+      return {
+        addUserMessage: (message: string) => {
+          record.user.push(message);
+        },
+        addToolResults: () => undefined,
+        async *stream() {
+          const step = script[Math.min(i++, script.length - 1)]!;
+          for (const e of step.events) yield e;
+          return step.result;
+        },
+      };
+    },
+  };
+}
+
+test("the Cinematic child is told most passes need no footage and the user's word decides", async () => {
+  const parent = [call("cinematic_pass", { scope: "the Work section" }), say("relayed")];
+  const child = [say("CINEMATIC REVIEW\nnothing to do")];
+  const seen: Array<{ system: string; user: string[] }> = [];
+  const { base, close } = await setup([parent, child], {
+    provider: promptRecordingProvider([parent, child], seen),
+  });
+  try {
+    await turn(base);
+    const system = seen[1]?.system ?? "";
+    assert.match(system, /Most scroll experiences need NO footage/);
+    assert.match(system, /NEVER write SOURCE\.md, ask for a frame sequence or a clip/);
+    assert.match(system, /said no video \/ no footage, it is the no-footage kind/);
+    assert.match(system, /You ask ONCE/);
+    assert.match(system, /NONE NEEDED/);
+    assert.doesNotMatch(system, /A cinematic hero IS the footage/);
+  } finally {
+    await close();
+  }
+});
+
+test("the user's own words reach the Cinematic child verbatim, beyond the parent's short notes", async () => {
+  const words =
+    "Work section: the photo turns into a brush stroke drawn in SVG, no video. " +
+    'Sentence: "I design calm interfaces for loud problems." Labels: Brand, Product, Motion.';
+  const parent = [
+    call("cinematic_pass", { scope: "the Work section", notes: "brush animation" }),
+    say("relayed"),
+  ];
+  const child = [say("CINEMATIC REVIEW\nnothing to do")];
+  const seen: Array<{ system: string; user: string[] }> = [];
+  const { base, close } = await setup([parent, child], {
+    provider: promptRecordingProvider([parent, child], seen),
+  });
+  try {
+    await turn(base, words);
+    const childPrompt = seen[1]?.user.join("\n") ?? "";
+    assert.match(childPrompt, /THE USER'S OWN WORDS/);
+    assert.ok(childPrompt.includes(words), "the child must get the user's message word for word");
+    assert.match(childPrompt, /DIRECTION FROM THE USER:\nbrush animation/);
+  } finally {
+    await close();
+  }
+});
+
+test("a DOM / SVG cinematic pass with no footage at all finishes as built, not paused", async () => {
+  const parent = [call("cinematic_pass", { scope: "the Work section" }), say("relayed")];
+  const child = [
+    call("write_file", {
+      path: "CINEMATIC.md",
+      content: "# Cinematic\n## Assets\nNONE NEEDED — public/work/photo.png\n",
+    }),
+    call("write_file", {
+      path: "src/components/WorkBrush.tsx",
+      content: "export const WorkBrush = () => <svg aria-hidden><path d='M0 0' /></svg>;\n",
+    }),
+    say("CINEMATIC.md created — Cinematic DOM, SVG brush, no footage needed.\nCINEMATIC REVIEW"),
+  ];
+  const { base, workspaceDir, projectId, close } = await setup([parent, child]);
+  try {
+    const events = await turn(base, "SVG brush stroke over my photo, no video");
+    const end = endOf(events, "cinematic_pass");
+    assert.ok(end);
+    assert.equal(end.call.isError, false, end.call.result);
+    assert.match(end.call.result, /Cinematic pass finished/);
+    assert.doesNotMatch(end.call.result, /PAUSED/);
+    await assert.rejects(fs.access(path.join(workspaceDir, projectId, "cinematic")));
+  } finally {
+    await close();
+  }
+});
+
+test("an Auto Mode pass's 'keep going' never takes the place of the user's own words", async () => {
+  // Pass 1 uses every step; Auto Mode starts pass 2 by itself with its own
+  // "keep going" message, and pass 2 dispatches the cinematic pass.
+  const words = "Work section: SVG brush stroke over my photo, no video. Labels: Brand, Motion.";
+  let n = 0;
+  const editStep = () =>
+    call("write_file", { path: `src/part${++n}.ts`, content: `export const p${n} = ${n};\n` });
+  const parent = [
+    ...Array.from({ length: 20 }, editStep),
+    call("cinematic_pass", { scope: "the Work section" }),
+    say("Relayed.\nREMAINING: none"),
+  ];
+  const child = [say("CINEMATIC REVIEW\nnothing to do")];
+  const seen: Array<{ system: string; user: string[] }> = [];
+  const { base, close } = await setup([parent, child], {
+    provider: promptRecordingProvider([parent, child], seen),
+    autoMode: true,
+  });
+  try {
+    const events = await turn(base, words);
+    assert.ok(endOf(events, "cinematic_pass"), "the second pass dispatched the specialist");
+    const parentMessages = seen[0]?.user ?? [];
+    assert.ok(parentMessages.length >= 2, "Auto Mode sent a pass message of its own");
+    const childPrompt = seen[1]?.user.join("\n") ?? "";
+    const block = childPrompt.split("THE USER'S OWN WORDS")[1] ?? "";
+    assert.ok(block.includes(words), "the user's message is still there");
+    assert.equal(block.match(/<<</g)?.length, 1, "and nothing Auto Mode said was added to it");
+  } finally {
+    await close();
+  }
+});
+
+test("a skill saved for the cinematic engineer reaches it, and the server is told to record it", async () => {
+  const body =
+    "This app's Work section: the photo becomes a brush stroke drawn with an SVG path. No video " +
+    "and no frame sequence — scrub stroke-dashoffset and a mask on one timeline.";
+  const parent = [
+    call("make_skill", {
+      name: "work-section-motion",
+      description: "How the Work section's scroll animation is built here.",
+      body,
+      agents: ["cinematic"],
+    }),
+    call("cinematic_pass", { scope: "the Work section" }),
+    say("relayed"),
+  ];
+  const child = [say("CINEMATIC REVIEW\nnothing to do")];
+  const seen: Array<{ system: string; user: string[] }> = [];
+  const { base, close } = await setup([parent, child], {
+    provider: promptRecordingProvider([parent, child], seen),
+    appSkills: [],
+  });
+  try {
+    const events = await turn(base);
+    assert.match(seen[0]?.system ?? "", /<app_skills>/);
+    const notice = events.find((e) => e.type === "notice" && e.code === "app_skill_made");
+    assert.ok(notice, "the server hears about the new skill");
+    assert.equal(JSON.parse(String(notice.message)).name, "work-section-motion");
+    const childPrompt = seen[1]?.user.join("\n") ?? "";
+    assert.match(childPrompt, /APP SKILLS/);
+    assert.ok(childPrompt.includes(body), "the cinematic engineer gets the skill written for it");
+    const state = (await (await fetch(`${base}/sessions/s_c/state`)).json()) as {
+      appSkills?: string | null;
+    };
+    assert.match(String(state.appSkills), /^1-/, "the session reports one skill");
+  } finally {
+    await close();
+  }
+});
+
+test("with App skills off there is no make_skill and no section", async () => {
+  const parent = [say("done")];
+  const seen: Array<{ system: string; user: string[] }> = [];
+  const { base, close } = await setup([parent], {
+    provider: promptRecordingProvider([parent], seen),
+  });
+  try {
+    await turn(base);
+    assert.doesNotMatch(seen[0]?.system ?? "", /<app_skills>/);
+    const state = (await (await fetch(`${base}/sessions/s_c/state`)).json()) as {
+      appSkills?: string | null;
+    };
+    assert.equal(state.appSkills, null);
   } finally {
     await close();
   }
