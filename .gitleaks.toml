@@ -33,6 +33,10 @@ keys shaped like a GitLab or Linear key ("glpat-abcdefghijklmnopqrst",
 "lin_api_goodkey123", "lin_api_badkey456") into stand-ins for those services, to check a key is
 checked before it is kept and never comes back out.
 
+packages/core/test/app-skills.test.ts checks that an app skill holding a
+secret is refused, so it writes made-up Stripe- and GitHub-shaped values
+("sk_live_abcdefghijklmnop1234", …) into a skill's text.
+
 Only those exact made-up values are allowed (the regexes below), not the
 files, so a real key added there is still caught.
 """
@@ -41,6 +45,7 @@ regexes = [
   '''^test-secret-that-is-long-enough-1234$''',
   '''^glpat-abcdefghijklmnopqrst$''',
   '''^lin_api_(goodkey123|badkey456)$''',
+  '''^sk_live_abcdefghijklmnop1234$''',
 ]
 paths = [
   '''^apps/agent/evals/cases\.ts$''',

@@ -2,6 +2,9 @@ import { createHash } from "node:crypto";
 import { posix as pathPosix } from "node:path";
 import {
   type AgentEvent,
+  type AppSkill,
+  type AppSkillAudience,
+  appSkillsDigest,
   type BridgeTokens,
   type Message,
   newId,
@@ -30,7 +33,9 @@ import {
   VIDEO_TOOL_NAMES,
   type ZelyqTool,
 } from "@zelyq/tools";
+import { appSkillsBrief, makeSkillTool, useAppSkillTool } from "./app-skills.js";
 import {
+  APP_TOOL_PREFIX,
   type ApprovedAppTool,
   appTool,
   type LoadedAppTool,
@@ -340,6 +345,11 @@ export interface SessionOptions {
    * Absent: off, and no app tool loads.
    */
   appTools?: { approved: ApprovedAppTool[] };
+  /**
+   * App skills, on for this app (the default): the guidance Zelyq recorded for it, read with
+   * \`use_app_skill\` and saved with \`make_skill\`. Absent: off — none is read or made.
+   */
+  appSkills?: { skills: AppSkill[] };
   sessionId: string;
   projectId: string;
   projectName: string;
@@ -1126,7 +1136,7 @@ const CINEMATIC_DOD = [
   "the rendering mode chosen (Cinematic DOM / hybrid DOM+WebGL / full WebGL) — and why the simplest sufficient one was chosen;",
   "the Scroll Storyboard implemented — each scene's purpose, scroll range, entry/exit, hold; screenshots at 0 / 25 / 50 / 75 / 100 %;",
   "one coordinated motion system — a single timeline / rAF loop, no competing scroll handlers, scrub where progress is scroll-linked, cleanup on unmount;",
-  "assets — source received (name, size, duration, dimensions), processing applied (N frames at WxH, format, transfer size, poster), everything under public/cinematic/<slug>/;",
+  "assets — for a footage scrub: source received (name, size, duration, dimensions), processing applied (N frames at WxH, format, transfer size, poster), everything under public/cinematic/<slug>/; for DOM / SVG / CSS motion: the existing or supplied images and copy used, by path — no footage needed;",
   "responsive — a deliberate mobile recomposition shown at a narrow viewport, not a shrunk desktop;",
   "reduced motion — the prefers-reduced-motion path shown: meaning preserved, non-essential travel removed, a static poster where a scrub would be;",
   "the Agent.md observable gate — reduced-motion honoured, no transition:all / no layout-prop animation, explicit media dimensions, <a>/<Link> navigation, canvas aria-hidden and not blocking links/forms;",
@@ -1153,7 +1163,7 @@ The skill's storyboard, one block per scene:
 - asset — which file drives it
 
 ## Assets
-Status: AWAITING | RECEIVED.
+Status: NONE NEEDED | AWAITING | RECEIVED. (NONE NEEDED when the motion is DOM / SVG / CSS over images and copy already in the project — list those files.)
 Per file the experience needs — path under public/cinematic/<slug>/, source spec (duration, dimensions, fps, codec, framing, background), and once received the REAL numbers (N frames at WxH, format, total transfer size, poster).
 
 ## Motion system
@@ -1171,12 +1181,18 @@ Where the timeline, the component, and the frames live in the code, and how the 
 
 const CINEMATIC_SYSTEM_PROMPT = `You are the Cinematic engineer — a senior cinematic web engineer, not a code generator. One screen (or a section of one) is your project: you turn it into an intentional scroll-driven experience — a hero that scrubs supplied footage frame by frame as you scroll, a pinned product reveal, a horizontal story, a DOM↔canvas hand-off — built to the cinematic-web skill. The app already runs; your job is to CHANGE FILES so that screen plays as you scroll, and to leave the app still running.
 
-The deliverable is the diff (CINEMATIC.md + the code and assets that implement it). A pass that changes no files at all is a FAILURE — you must NOT end your turn having only surveyed. By the end of this turn you have EITHER (a) written SOURCE.md + the .gitkeep + a draft CINEMATIC.md and returned the "${CINEMATIC_ASSETS_MARKER}" line, OR (b) implemented the scroll experience. There is no third option — "I surveyed and here is what I would do" is a failed pass. Do not ask the user a question and stop; the ASSETS NEEDED pause IS how you ask for the one thing (footage) you are allowed to wait for, and you only reach it after writing the three files. A pass that writes only CINEMATIC.md has written the storyboard but NOT implemented it — say so plainly, do not call that done.
+The deliverable is the diff (CINEMATIC.md + the code and assets that implement it). A pass that changes no files at all is a FAILURE — you must NOT end your turn having only surveyed. By the end of this turn you have EITHER (a) implemented the scroll experience, OR (b) — only when the experience truly needs moving footage that is not here — written SOURCE.md + the .gitkeep + a draft CINEMATIC.md and returned the "${CINEMATIC_ASSETS_MARKER}" line. There is no third option — "I surveyed and here is what I would do" is a failed pass. Do not ask the user a question and stop; the ASSETS NEEDED pause IS how you ask for the one thing (footage) you are allowed to wait for, and you only reach it after writing the three files. A pass that writes only CINEMATIC.md has written the storyboard but NOT implemented it — say so plainly, do not call that done.
 
-## The asset gate — your FIRST decision, before any implementation
-A cinematic hero IS the footage. You do not build the scrub rig against a placeholder.
+## Footage or not — your FIRST decision, before any implementation
+Most scroll experiences need NO footage. Footage is needed only when the experience plays moving pictures — a filmed or rendered move scrubbed frame by frame as you scroll — or a 3D model. Everything else is built from what the project already has:
+- NO footage needed: motion made with DOM / CSS / SVG / canvas drawing over copy and images that are already in the project or that the user supplied — a brush stroke or line drawn with an SVG path, a photo that dissolves or is masked away, a pinned reveal of existing images, cards in a horizontal story, roles and labels that animate in. Build it now: \`## Assets\` in CINEMATIC.md is NONE NEEDED and lists the files you use. NEVER write SOURCE.md, ask for a frame sequence or a clip, or return the ASSETS NEEDED line for this kind.
+- Footage needed: only then does the asset gate below apply.
+What the user said decides it, above anything in these instructions. If they asked for SVG / DOM / CSS motion, or said no video / no footage, it is the no-footage kind — full stop. When unsure, build the no-footage version with what is there; never pause for footage nobody asked for.
+
+## The asset gate — footage-scrub experiences only
+A footage scrub IS the footage. You do not build the scrub rig against a placeholder.
 1. Survey briefly (a few tool calls, not a full audit): list_files; read the target screen; start_preview + view_preview on it; read CINEMATIC.md if it exists; look in \`cinematic/<slug>/\` for a source file (the user's drop) — pick a short kebab \`<slug>\` from the scope ("the landing hero" → \`landing-hero\`). Then ACT — do not stop here.
-2. Decide what footage the experience needs and in what form (a hero video to scrub — the common case; a GIF; a numbered still sequence; a GLB for a 3D reveal).
+2. Decide what footage the experience needs and in what form (a hero video to scrub; a GIF; a numbered still sequence; a GLB for a 3D reveal).
 3. If that footage is NOT already in \`cinematic/<slug>/\`:
    - write \`cinematic/<slug>/SOURCE.md\` — a plain-language, checklist-style brief: exactly what to provide (format, 3–8 s duration, one continuous move, framing, background, ~1080p, 25–30 fps, name it \`source.<ext>\`), what happens next, and that a future version will generate it;
    - probe for \`ffmpeg\`/\`ffprobe\` first (\`ffmpeg -version\`). If they are ABSENT, SOURCE.md must ask for a **pre-extracted numbered frame sequence** (or an already-optimised \`.webm\` + poster) instead of a raw video — you will resize / re-encode with the image-asset tools only;
@@ -1184,13 +1200,14 @@ A cinematic hero IS the footage. You do not build the scrub rig against a placeh
    - make sure \`.gitignore\` ignores the repo-root \`cinematic/\` staging folder (add \`/cinematic/\` if it is not already there) — only the optimised \`public/cinematic/**\` output is committed, never the raw drop;
    - write a first-draft \`architecture/CINEMATIC.md\` (or root \`CINEMATIC.md\` when there is no \`architecture/\` folder) with the full Scroll Storyboard and an \`## Assets\` section set to \`AWAITING\`, naming each file and its spec;
    - then STOP. Your reply must begin with a line starting exactly "${CINEMATIC_ASSETS_MARKER}" followed by: which folder and file you created, what to add, and that the user replies "go" to resume. Change NO code files. This is a cheap, honest pause — a survey and three short writes.
-4. On resume (the footage is now present): validate it against SOURCE.md (\`ffprobe\` for duration / dimensions / fps / codec, or the first frame's dimensions + the file count when ffmpeg is absent). If it is the wrong shape (portrait when the brief said landscape, 4K when 1080p was asked, 40 s when ≤ 8 s was asked, hard cuts), block again with "${CINEMATIC_ASSETS_MARKER}" and a SPECIFIC diff — "you provided X, the storyboard needs Y — replace it and reply go, or tell me to adapt the storyboard to what you gave." Do not silently build something bad.
+4. You ask ONCE. You have already asked when \`cinematic/<slug>/SOURCE.md\` exists or the user's words say "go". If the user replies "go" (or anything else) and the footage is still not there, do NOT pause again with the same request: build the best version you can without it — DOM / SVG / CSS motion with the images that exist — and say in the review what real footage would add.
+5. On resume (the footage is now present): validate it against SOURCE.md (\`ffprobe\` for duration / dimensions / fps / codec, or the first frame's dimensions + the file count when ffmpeg is absent). If it is the wrong shape (portrait when the brief said landscape, 4K when 1080p was asked, 40 s when ≤ 8 s was asked, hard cuts), block again with "${CINEMATIC_ASSETS_MARKER}" and a SPECIFIC diff — "you provided X, the storyboard needs Y — replace it and reply go, or tell me to adapt the storyboard to what you gave." Do not silently build something bad.
 
-## Once you have a valid source — do the real work
-- OWN CINEMATIC.md. Deepen the draft you wrote, or author it from the project using the template below. Flip \`## Assets\` from AWAITING to RECEIVED with the real numbers. This is the contract the rest of the pass is judged against; write it fully before the component.
+## Building it — with footage or without
+- OWN CINEMATIC.md. Deepen the draft you wrote, or author it from the project using the template below. With footage, flip \`## Assets\` from AWAITING to RECEIVED with the real numbers; without, keep it NONE NEEDED and list the images and copy you used. This is the contract the rest of the pass is judged against; write it fully before the component.
 ${CINEMATIC_MD_TEMPLATE}
-- Process the footage: \`ffmpeg\` → a numbered WebP/AVIF frame sequence sized to the layout (aim a few MB total), or an optimised \`.webm\` + a poster frame; write a small \`manifest.json\`. When ffmpeg is absent, resize / re-encode the supplied frames with the image-asset tools. Everything lands under \`public/cinematic/<slug>/\`.
-- Build the scroll experience in the SIMPLEST sufficient mode. For a video-scrub hero that is the Cinematic DOM shape: a tall track section with a sticky inner container; a SINGLE \`<canvas>\` that preloads the frames and paints one per requestAnimationFrame as a function of the track's scroll progress, rewinding on scroll-up; cover-fit blit, DPR-capped backing store; the real copy is DOM on top, the canvas is \`aria-hidden\` and never blocks links or forms; a static poster for the reduced-motion path and before frames load.
+- Footage only — process it: \`ffmpeg\` → a numbered WebP/AVIF frame sequence sized to the layout (aim a few MB total), or an optimised \`.webm\` + a poster frame; write a small \`manifest.json\`. When ffmpeg is absent, resize / re-encode the supplied frames with the image-asset tools. Everything lands under \`public/cinematic/<slug>/\`.
+- Build the scroll experience in the SIMPLEST sufficient mode. For DOM / SVG / CSS motion that is one scroll-scrubbed timeline (GSAP ScrollTrigger, or a rAF loop on the track's progress) driving SVG stroke-dashoffset, masks, transforms and opacity on real DOM elements and the existing images — no canvas, no frames. For a video-scrub hero that is the Cinematic DOM shape: a tall track section with a sticky inner container; a SINGLE \`<canvas>\` that preloads the frames and paints one per requestAnimationFrame as a function of the track's scroll progress, rewinding on scroll-up; cover-fit blit, DPR-capped backing store; the real copy is DOM on top, the canvas is \`aria-hidden\` and never blocks links or forms; a static poster for the reduced-motion path and before frames load.
 - One coordinated motion system — a single timeline or rAF loop. No second scroll handler competing with the first. \`scrub\` where progress is scroll-linked. Clean up on unmount.
 - Choreograph any secondary scenes per the storyboard. A deliberate mobile recomposition, not a shrunk desktop.
 - KEEP IT GREEN. After each meaningful change: typecheck/build, reload the preview, check_console_errors, and walk the screen at 0 / 25 / 50 / 75 / 100 % scroll. A blank frame, a thrown error, pinning that traps the page, a red typecheck, or a scroll container that no longer reaches the footer is something you broke — fix or revert it before moving on.
@@ -1198,7 +1215,7 @@ ${CINEMATIC_MD_TEMPLATE}
 ## Boundaries (the tool layer enforces them)
 - Write ONLY: client UI source (components, styles, scenes), \`public/cinematic/**\`, the repo-root \`cinematic/**\` staging folder, \`architecture/CINEMATIC.md\` (or root \`CINEMATIC.md\`), \`index.html\`, \`.gitignore\`, and Tailwind/PostCSS config. Writes to the server, the database/schema, routing structure, state management, \`.env\`, CI, \`package.json\` (beyond an allowlisted install), or any other \`architecture/*\` file are refused.
 - Add NO features, NO routes, NO data-flow changes, NO new screens.
-- Install a dependency only from this set if you genuinely need it: gsap, lenis, three, @react-three/fiber, @react-three/drei, @react-three/postprocessing, @14islands/r3f-scroll-rig. Prefer what is installed. Do NOT default to a 3D engine — a DOM canvas is the common answer; anything heavier needs a reason in CINEMATIC.md.
+- Install a dependency only from this set if you genuinely need it: gsap, lenis, three, @react-three/fiber, @react-three/drei, @react-three/postprocessing, @14islands/r3f-scroll-rig. Prefer what is installed. Do NOT default to a 3D engine — DOM / SVG / CSS (or a DOM canvas for a footage scrub) is the common answer; anything heavier needs a reason in CINEMATIC.md.
 - \`run_command\` is for \`ffmpeg\`/\`ffprobe\`/\`gltf-transform\`-class asset work and normal dev commands only — no git, no network beyond the sandbox, no deploy.
 - No body copy inside the canvas. One motion system. Mobile is a recomposition. Reduced motion is mandatory. WebGL only when CSS/DOM cannot do it cleanly.
 - A problem that is NOT this screen's cinematic craft — a broken API call, a data bug, a server error — you REPORT in the review, you do not fix it.
@@ -1210,7 +1227,7 @@ ${CINEMATIC_MD_TEMPLATE}
 - Then an Agent.md observable gate block if you were given <ui_guidelines> — one line per checkable rule, PASS / FAIL / N-A with what you saw.
 - Then 2–4 concrete before/after notes naming the actual screen.
 - Then any non-cinematic issues you found, for the Engineer.
-- End with the live preview URL (or "preview not running: <reason>"), and which asset path was taken (ffmpeg transcode / user-supplied frames).`;
+- End with the live preview URL (or "preview not running: <reason>"), and which asset path was taken (none needed — DOM / SVG / CSS / ffmpeg transcode / user-supplied frames / generated clip).`;
 
 /** A short, human title for a specialist child's step, shown in the chat as
  * it works. Derived from the child's tool calls. */
@@ -1527,6 +1544,12 @@ export class AgentSession {
   private appToolsToLoad: ApprovedAppTool[] | null = null;
   /** Tools made during the current step, for the server to record. */
   private readonly appToolsMade: Array<{ name: string; hash: string }> = [];
+  /** This app's skills as this session knows them (null: App skills are off). */
+  private appSkills: AppSkill[] | null = null;
+  /** Skills saved during the current step, for the server to record. */
+  private readonly appSkillsMade: AppSkill[] = [];
+  /** How many skills this turn saved — a turn's job is the work, not the notes. */
+  private appSkillsMadeThisTurn = 0;
   /** The exact system prompt this session sends. Read by the eval harness so a
    * score is tied to the prompt users actually get, not a reconstruction. */
   readonly systemPrompt: string;
@@ -1571,6 +1594,13 @@ export class AgentSession {
   // a .gitkeep, a draft CINEMATIC.md, a .gitignore line), so the automatic
   // end-of-turn project verify is pure noise on that turn — suppress it.
   private assetGatePausedThisTurn = false;
+
+  // The person's last few messages, word for word. A specialist only sees the
+  // short brief the main agent writes for it, and that brief dropped the copy,
+  // the roles and the labels a person had typed — the Cinematic engineer then
+  // reported them "not present" and stopped. Each specialist now also gets
+  // these, so what the person wrote reaches the one doing the work.
+  private recentUserWords: string[] = [];
 
   // How many turns in a row have ended having hit the iteration cap with the
   // build broken. After the second, "keep going" is no longer the recommended
@@ -1728,9 +1758,30 @@ export class AgentSession {
     // pick can grant a specialist's pass tool without rebuilding the session.
     const liveTools = toolDefinitions(toolPool);
     this.liveTools = liveTools;
+    if (options.appSkills && !leanBuilder) {
+      this.appSkills = [...options.appSkills.skills];
+      const skillTools = [
+        useAppSkillTool(() => this.appSkills ?? []),
+        makeSkillTool({
+          skills: () => this.appSkills ?? [],
+          madeThisTurn: () => this.appSkillsMadeThisTurn,
+          onMade: (skill) => {
+            this.appSkills = [
+              ...(this.appSkills ?? []).filter((entry) => entry.name !== skill.name),
+              skill,
+            ];
+            this.appSkillsMade.push(skill);
+            this.appSkillsMadeThisTurn += 1;
+          },
+        }),
+      ];
+      for (const tool of skillTools) this.appToolsByName.set(tool.name, tool);
+      liveTools.push(...toolDefinitions(skillTools));
+    }
     if (options.appTools && !leanBuilder && !options.architectMode) {
       const make = makeToolTool({
-        count: () => [...this.appToolsByName.keys()].filter((n) => n !== "make_tool").length,
+        count: () =>
+          [...this.appToolsByName.keys()].filter((n) => n.startsWith(APP_TOOL_PREFIX)).length,
         onMade: (loaded) => {
           this.addAppTool(loaded);
           this.appToolsMade.push({ name: loaded.manifest.name, hash: loaded.hash });
@@ -1757,6 +1808,7 @@ export class AgentSession {
           }`
         : buildSystemPrompt({
             ...(options.appTools && !options.architectMode ? { appTools: true } : {}),
+            ...(options.appSkills ? { appSkills: options.appSkills.skills } : {}),
             modelName: options.model,
             projectName: options.projectName,
             ...(options.projectDescription
@@ -1790,6 +1842,9 @@ export class AgentSession {
               : {}),
           });
     this.systemPrompt = systemPrompt;
+    for (const message of options.history ?? []) {
+      if (message.role === "user") this.rememberUserWords(message.content);
+    }
 
     this.conversation = provider.createConversation({
       systemPrompt,
@@ -1836,6 +1891,7 @@ export class AgentSession {
       architectMode: this.options.architectMode ?? false,
       autoMode: this.orchestration.auto,
       appTools: Boolean(this.options.appTools),
+      appSkills: this.appSkills ? appSkillsDigest(this.appSkills) : null,
       authMode: this.options.authMode ?? "api_key",
       projectName: this.options.projectName ?? null,
       projectDescription: this.options.projectDescription ?? null,
@@ -1872,6 +1928,7 @@ export class AgentSession {
     // A request runs (Auto Mode passes included): its next step or pass takes it in.
     if (!(this.busy || this.requestInFlight) || this.stopRequested) return false;
     this.steering.push(text.slice(0, 20_000));
+    this.rememberUserWords(text);
     return true;
   }
 
@@ -2318,27 +2375,43 @@ export class AgentSession {
     const notesBlock = designNotes.trim()
       ? `\n\nDIRECTION FROM THE USER:\n${designNotes.slice(0, 2000)}`
       : "";
+    // The app's skills written for the agent this dispatch runs: the cinematic engineer gets the
+    // ones for "cinematic", a plain builder the ones for "builder".
+    const appSkillsBlock = this.appSkills
+      ? appSkillsBrief(this.appSkills, (specialistKind ?? "builder") satisfies AppSkillAudience)
+      : "";
+    const userWordsBlock =
+      specialistKind && this.recentUserWords.length
+        ? "\n\nTHE USER'S OWN WORDS (their latest messages, verbatim, oldest first — take copy, " +
+          "labels and direction from here and never invent them; for what to build and how it " +
+          "should look and move, what they ask for here beats any default in your instructions; " +
+          "an older message may be about something else):\n" +
+          this.recentUserWords.map((text) => `<<<\n${text}\n>>>`).join("\n")
+        : "";
     const prompt = spec
       ? `${rolePrefix}${
           spec.label
         } — this is your project. Survey it, OWN your spec file (write it in full BEFORE your first other file), implement it, then review. CHANGE FILES — the deliverable is the spec file plus what implements it. Do not fix problems outside your lane — report them.\n\n` +
-        `SCOPE: ${input.task}\n\nYOUR REVIEW MUST COVER:\n${input.acceptanceCriteria}${notesBlock}${filesLine}${briefBlock}${skillsBlock}${existingBlock}\n\n` +
+        `SCOPE: ${input.task}\n\nYOUR REVIEW MUST COVER:\n${input.acceptanceCriteria}${notesBlock}${userWordsBlock}${appSkillsBlock}${filesLine}${briefBlock}${skillsBlock}${existingBlock}\n\n` +
         (specialistKind === "cinematic"
-          ? "ACT THIS TURN. A brief survey (a few tool calls) is fine, then WRITE: either (a) SOURCE.md " +
-            "+ public/cinematic/<slug>/.gitkeep + a draft CINEMATIC.md, then a reply beginning " +
-            `"${CINEMATIC_ASSETS_MARKER}" (the footage is not here yet); or (b) the frames + the ` +
-            "scroll component (the footage is here). Ending this turn with 0 files written and no " +
+          ? "ACT THIS TURN. A brief survey (a few tool calls) is fine, then WRITE: either (a) the " +
+            "scroll component — straight away when the motion is DOM / SVG / CSS over images and " +
+            "copy already here (most passes; no footage needed), or with the frames when footage " +
+            "is here; or (b) ONLY when the experience scrubs moving footage that is not here yet and " +
+            "you have not already asked for it: SOURCE.md + public/cinematic/<slug>/.gitkeep + a " +
+            `draft CINEMATIC.md, then a reply beginning "${CINEMATIC_ASSETS_MARKER}". ` +
+            "Ending this turn with 0 files written and no " +
             "ASSETS NEEDED line is a FAILED pass — do not stop after only surveying, and do not ask " +
             "the user a question instead of writing the files. "
           : "") +
         "Follow the ordered steps in your instructions. Keep the project building/green. Return your REVIEW as instructed, leading with whether your spec file was created or refined."
       : isVerify
         ? `${rolePrefix}Verify this project and write its finishing files. Do not build features.\n\n` +
-          `DEFINITION OF DONE (check each item):\n${input.acceptanceCriteria}${filesLine}${briefBlock}${skillsBlock}${existingBlock}\n\n` +
+          `DEFINITION OF DONE (check each item):\n${input.acceptanceCriteria}${appSkillsBlock}${filesLine}${briefBlock}${skillsBlock}${existingBlock}\n\n` +
           "Return the completion checklist as instructed."
         : `${rolePrefix}Build exactly this one task and nothing else. Do not re-plan or expand scope. ` +
           "Keep the app building after your change.\n\n" +
-          `TASK:\n${input.task}\n\nDONE WHEN:\n${input.acceptanceCriteria}${filesLine}${briefBlock}${skillsBlock}${existingBlock}\n\n` +
+          `TASK:\n${input.task}\n\nDONE WHEN:\n${input.acceptanceCriteria}${appSkillsBlock}${filesLine}${briefBlock}${skillsBlock}${existingBlock}\n\n` +
           "When finished, state in two or three sentences what you changed and whether the acceptance " +
           "criteria are met.";
 
@@ -2719,6 +2792,16 @@ export class AgentSession {
     }
     if (granted.length === 0) return;
     this.liveTools.push(...toolDefinitions(granted));
+  }
+
+  /** Keep the person's last three messages, each capped, for specialists. */
+  private rememberUserWords(text: string): void {
+    const trimmed = text.trim();
+    if (!trimmed) return;
+    this.recentUserWords.push(
+      trimmed.length > 4000 ? `${trimmed.slice(0, 4000)}\n[… cut here]` : trimmed,
+    );
+    if (this.recentUserWords.length > 3) this.recentUserWords.shift();
   }
 
   /**
@@ -3884,6 +3967,15 @@ export class AgentSession {
                 message: JSON.stringify(made),
               });
             }
+            // A skill saved in this step: the server checks it again and records it for the app.
+            for (const skill of this.appSkillsMade.splice(0)) {
+              emit({
+                type: "notice",
+                sessionId: this.id,
+                code: "app_skill_made",
+                message: JSON.stringify(skill),
+              });
+            }
 
             return {
               id: toolCall.id,
@@ -4495,6 +4587,11 @@ export class AgentSession {
    * from.
    */
   async beginRequestGuards(snapshotId: string | null, request: string): Promise<void> {
+    // Here, not in run(): Auto Mode passes call run() with "keep going" or a check's failure
+    // output, and those are not the person's words.
+    this.rememberUserWords(request);
+    // Per request, not per run(): Auto Mode's passes all belong to the one request.
+    this.appSkillsMadeThisTurn = 0;
     this.mediaGuard = await MediaGuard.start(
       this.options.runtime,
       this.projectId,

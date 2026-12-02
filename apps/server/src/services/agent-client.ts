@@ -1,8 +1,10 @@
 import {
   type AgentEvent,
   type AgentSessionState,
+  type AppSkill,
   type AvailableProviders,
   agentEventSchema,
+  appSkillsDigest,
   availableProvidersSchema,
   type BridgeTokens,
   type Message,
@@ -188,6 +190,8 @@ export class AgentClient {
     autoMode?: boolean;
     /** App tools on for this chat, with the app's recorded tools. Absent: off. */
     appTools?: { approved: Array<{ name: string; hash: string }> };
+    /** App skills on for this app, with the app's recorded skills. Absent: off. */
+    appSkills?: { skills: AppSkill[] };
     apiKey?: string;
     /** Whether `apiKey` is a classic key or a CLI-sourced subscription
      * token. */
@@ -229,6 +233,9 @@ export class AgentClient {
         (input.autoMode !== undefined && input.autoMode !== state.autoMode) ||
         // An agent too old to report it would otherwise be rebuilt every turn.
         (state.appTools !== undefined && Boolean(input.appTools) !== state.appTools) ||
+        // Switched on or off, or the skills changed somewhere else (one removed in Settings).
+        (state.appSkills !== undefined &&
+          (input.appSkills ? appSkillsDigest(input.appSkills.skills) : null) !== state.appSkills) ||
         // The prompt was written with the app's name and description as they
         // were then. Edited since (a description added after the first
         // message), an open session would never see it: a fresh one does,

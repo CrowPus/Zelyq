@@ -1,10 +1,12 @@
 import {
+  appSkillsKey,
   createProjectSchema,
   createPullRequestRequestSchema,
   gitBranchSchema,
   gitFetchSchema,
   gitPullSchema,
   type Project,
+  parseRecordedAppSkills,
   pushToRemoteSchema,
   setGitRemoteSchema,
   type User,
@@ -40,10 +42,11 @@ export function registerProjectRoutes(
     /** Tokens for GitHub repositories from the team's GitHub App installation. */
     /** Which connection reaches a repository (GitHub, GitLab, Bitbucket). */
     github?: Pick<GitHosts, "tokenFor" | "openRequest">;
-    /** Where the tools the agent made for each app are recorded. */
+    /** Where the tools and skills the agent made for each app are recorded. */
     appToolRecords?: {
       get(key: string): Promise<string | null>;
       set(key: string, value: string): Promise<void>;
+      remove(key: string): Promise<void>;
     };
   },
 ): void {
@@ -106,6 +109,41 @@ export function registerProjectRoutes(
         projectId: project.id,
         action: "project.updated",
         detail: { fields: ["app tools"], removed: name },
+      });
+      return { ok: true };
+    },
+  );
+
+  /** Guidance the agent saved for this app (App skills), each with whom it is for. */
+  app.get<{ Params: { id: string } }>("/api/projects/:id/app-skills", async (request) => {
+    const user = access.requireUser(request);
+    await access.requireProject(user, request.params.id, "viewer");
+    const skills = parseRecordedAppSkills(
+      await deps.appToolRecords?.get(appSkillsKey(request.params.id)),
+    );
+    return { skills };
+  });
+
+  /** Removes one: no chat reads it again, and an open chat starts afresh without it. */
+  app.delete<{ Params: { id: string; name: string } }>(
+    "/api/projects/:id/app-skills/:name",
+    async (request) => {
+      const user = access.requireUser(request);
+      const { project } = await access.requireProject(user, request.params.id, "editor");
+      const recorded = parseRecordedAppSkills(
+        await deps.appToolRecords?.get(appSkillsKey(project.id)),
+      );
+      const skill = recorded.find((entry) => entry.name === request.params.name);
+      if (!skill) throw ZelyqError.notFound("App skill", request.params.name);
+      await deps.appToolRecords?.set(
+        appSkillsKey(project.id),
+        JSON.stringify(recorded.filter((entry) => entry !== skill)),
+      );
+      await access.recordChange(user, {
+        teamId: project.teamId,
+        projectId: project.id,
+        action: "project.updated",
+        detail: { fields: ["app skills"], removed: skill.name },
       });
       return { ok: true };
     },
@@ -428,6 +466,9 @@ export function registerProjectRoutes(
     const { project } = await access.requireProject(user, request.params.id, "admin");
     await deps.projects.remove(request.params.id);
     await deps.thumbnails.remove(request.params.id);
+    // What the agent made for the app goes with it.
+    await deps.appToolRecords?.remove(appToolsKey(request.params.id)).catch(() => undefined);
+    await deps.appToolRecords?.remove(appSkillsKey(request.params.id)).catch(() => undefined);
     await access.recordChange(user, {
       teamId: project.teamId,
       projectId: project.id,

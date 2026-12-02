@@ -14,6 +14,7 @@ import { useEffect, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { AppCardThumb } from "../components/AppCardThumb";
 import { AppShell } from "../components/AppShell";
+import { AppSkillsCard } from "../components/AppSkillsCard";
 import { AppToolsCard } from "../components/AppToolsCard";
 import {
   Avatar,
@@ -543,6 +544,8 @@ function SettingsTab({ projectId }: { projectId: string }) {
             />
           </ul>
         </Card>
+
+        <AppSkillsCard projectId={projectId} canEdit={canEdit} />
 
         <AppToolsCard projectId={projectId} canEdit={canEdit} />
 

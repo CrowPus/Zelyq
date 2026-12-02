@@ -79,6 +79,14 @@ export function stepWords(call: ToolCall): string {
       const name = typeof input.name === "string" ? input.name : "";
       return name ? t("Making a tool: {name}", { name }) : t("Making a tool");
     }
+    case "make_skill": {
+      const name = typeof input.name === "string" ? input.name : "";
+      return name ? t("Saving what it learned: {name}", { name }) : t("Saving what it learned");
+    }
+    case "use_app_skill": {
+      const name = typeof input.name === "string" ? input.name : "";
+      return name ? t("Reading its notes: {name}", { name }) : t("Reading its notes");
+    }
     default:
       // A tool the agent made for this app.
       if (call.name.startsWith("app_")) {

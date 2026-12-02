@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import http from "node:http";
 import { after, before, test } from "node:test";
+import { appSkillsDigest } from "@zelyq/core";
 import { AgentClient } from "../src/services/agent-client.js";
 
 /**
@@ -16,6 +17,8 @@ function fakeAgent() {
     /** Undefined: an agent too old to report what its prompt says. */
     projectName: undefined as string | null | undefined,
     projectDescription: undefined as string | null | undefined,
+    /** Undefined: an agent too old to report its app skills. */
+    appSkills: undefined as string | null | undefined,
     /** Mirrors the real agent: GET only succeeds once POST has created it. */
     created: true,
   };
@@ -43,6 +46,7 @@ function fakeAgent() {
         ...(state.projectDescription !== undefined
           ? { projectDescription: state.projectDescription }
           : {}),
+        ...(state.appSkills !== undefined ? { appSkills: state.appSkills } : {}),
         busy: state.busy,
         turns: 1,
         tokensIn: 10,
@@ -245,4 +249,50 @@ test("an agent that does not report its description is never rebuilt for it", as
     projectDescription: "Anything",
   });
   assert.deepEqual(agent.calls, ["GET state"]);
+});
+
+test("app skills: a session holding other skills than the records, or switched, starts afresh", async () => {
+  const skill = {
+    name: "work-section-motion",
+    description: "How the Work section's scroll animation is built here.",
+    body: "x".repeat(120),
+    agents: ["cinematic" as const],
+  };
+  const ask = (skills?: (typeof skill)[]) =>
+    client.ensureSession({
+      sessionId: "ses_fixed",
+      projectId: "prj_1",
+      provider: "google",
+      model: "gemini-3.7-flash",
+      ...(skills ? { appSkills: { skills } } : {}),
+    });
+  const reset = (appSkills: string | null | undefined) => {
+    Object.assign(agent.state, {
+      provider: "google",
+      model: "gemini-3.7-flash",
+      busy: false,
+      created: true,
+      projectName: undefined,
+      projectDescription: undefined,
+      appSkills,
+    });
+    agent.calls.length = 0;
+  };
+
+  reset(appSkillsDigest([skill]));
+  await ask([skill]);
+  assert.deepEqual(agent.calls, ["GET state"], "the same skills: kept");
+
+  reset(appSkillsDigest([skill]));
+  await ask([]);
+  assert.deepEqual(agent.calls, ["GET state", "DELETE", "POST create"], "one removed: rebuilt");
+
+  reset(appSkillsDigest([]));
+  await ask(undefined);
+  assert.deepEqual(agent.calls, ["GET state", "DELETE", "POST create"], "switched off: rebuilt");
+
+  reset(undefined);
+  await ask([skill]);
+  assert.deepEqual(agent.calls, ["GET state"], "an older agent is never rebuilt for it");
+  agent.state.appSkills = undefined;
 });

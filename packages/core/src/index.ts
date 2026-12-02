@@ -4,6 +4,7 @@ export * from "./admin-api.js";
 export * from "./agent-identity.js";
 export * from "./agents.js";
 export * from "./anthropic-models.js";
+export * from "./app-skills.js";
 export * from "./auth.js";
 export * from "./command-error.js";
 export * from "./errors.js";

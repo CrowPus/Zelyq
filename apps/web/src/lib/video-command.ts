@@ -113,9 +113,10 @@ export function buildCinematicDirective(brief: string, rest: string): string {
   return assemble(
     CINEMATIC_PREFIX,
     [
-      "This is the SCROLL-DRIVEN treatment: the footage advances as the user scrolls down and",
-      "rewinds as they scroll up. Use `cinematic_pass` — it owns CINEMATIC.md, the Scroll",
-      "Storyboard and the asset ledger.",
+      "This is the SCROLL-DRIVEN treatment: what is on screen advances as the user scrolls down",
+      "and rewinds as they scroll up. Use `cinematic_pass` — it owns CINEMATIC.md, the Scroll",
+      "Storyboard and the asset ledger. SVG / DOM / CSS motion over the app's own images needs no",
+      "footage: pass the brief straight to `cinematic_pass` and do not make a clip.",
       "",
       "You can produce the footage yourself instead of stopping to ask for it. If the storyboard",
       "needs a clip that is not already in `cinematic/`, check `list_generated_videos`, then",
