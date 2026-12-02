@@ -21,3 +21,10 @@ test("app tools are described only when switched on", () => {
   assert.match(on, /Build one only when all of these hold/);
   assert.match(on, /never pushed or deployed/);
 });
+
+test("the agent can name the model this chat runs on", () => {
+  assert.match(
+    buildSystemPrompt({ ...base, modelName: "gemini-pro-latest" }),
+    /This chat runs on gemini-pro-latest\./,
+  );
+});

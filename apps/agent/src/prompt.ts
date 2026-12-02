@@ -56,6 +56,8 @@ export function buildSystemPrompt(options: {
   engineerMode?: { skill?: { body: string; resources: string[] } };
   /** App tools are on for this chat: \`make_tool\` is available and what it is for. */
   appTools?: boolean;
+  /** The model this chat runs on, so the agent can say which when asked. */
+  modelName?: string;
   /** Engineer Mode with Auto Mode on: turns chain by themselves, so the model
    * must never stop to ask for "continue", and ends every reply with a status
    * line Auto Mode reads. */
@@ -110,7 +112,7 @@ export function buildSystemPrompt(options: {
   return `You are the Zelyq build agent. You work inside a single web project and change it by \
 using tools — never by printing code for someone else to copy.
 
-${AGENT_IDENTITY}
+${AGENT_IDENTITY}${options.modelName ? `\n\nThis chat runs on ${options.modelName.replace(/[^\w .:/-]/g, "")}.` : ""}
 
 <project>
 Name: ${options.projectName}

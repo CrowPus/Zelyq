@@ -1757,6 +1757,7 @@ export class AgentSession {
           }`
         : buildSystemPrompt({
             ...(options.appTools && !options.architectMode ? { appTools: true } : {}),
+            modelName: options.model,
             projectName: options.projectName,
             ...(options.projectDescription
               ? { projectDescription: options.projectDescription }
