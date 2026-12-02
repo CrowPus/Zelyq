@@ -100,6 +100,8 @@ export interface ImageProviderCapability {
   id: ImageProviderId;
   label: string;
   configured: boolean;
+  /** The team has a key it may use for this provider (configured also needs a model). */
+  hasKey?: boolean;
   model: string;
   modelLabel: string;
   qualities: readonly ImageGenerationInput["quality"][];

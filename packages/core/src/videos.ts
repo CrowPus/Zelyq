@@ -109,6 +109,8 @@ export interface VideoModelCapability {
   model: string;
   modelLabel: string;
   configured: boolean;
+  /** The team has a key it may use for this provider (configured also needs the model). */
+  hasKey?: boolean;
   ratios: VideoGenerationInput["aspectRatio"][];
   durations: number[];
   resolutions: VideoGenerationInput["resolution"][];

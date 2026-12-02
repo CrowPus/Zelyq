@@ -45,6 +45,8 @@ export interface ChatState {
   /** The running reply was split where the agent took in a message: its last part may be empty. */
   split: boolean;
   error: string | null;
+  /** Why the last error happened, when the page can do better than show it ("no_key"). */
+  errorReason?: string | null;
   /**
    * Something worth knowing that is not a failure — a collaborator's commits
    * arriving while a turn ran, say. Separate from `error` so a successful turn
@@ -556,6 +558,7 @@ export function reduce(
         // look the same as one that ended cleanly.
         body: { ...onRest(state.body, Date.now()), tension: Math.max(0.5, state.body.tension) },
         error: message.message,
+        errorReason: message.reason ?? null,
         // What was added mid-turn stays in the conversation, as it was said.
         ...(state.addedMidTurn.length > 0
           ? { messages: [...state.messages, ...state.addedMidTurn], addedMidTurn: [] }

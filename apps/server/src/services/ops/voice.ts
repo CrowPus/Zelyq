@@ -1,5 +1,6 @@
 import { GoogleGenAI, type LiveServerMessage, Modality, type Session } from "@google/genai";
 import type { User } from "@zelyq/core";
+import { noAiKeyError } from "@zelyq/core";
 import type { SettingsService } from "../settings.js";
 import type { OpsBrain } from "./brain.js";
 import type { OpsService } from "./service.js";
@@ -149,9 +150,7 @@ export class OpsVoice {
     }
     const apiKey = (await this.settings.apiKeyFor("google", teamId)).trim();
     if (!apiKey) {
-      return fail(
-        "Talking live uses Gemini. Add a Google AI key in Settings → Model (it does not change the model Zelyq builds with).",
-      );
+      return fail(noAiKeyError("talk").message);
     }
 
     // The conversation's job: the one open on the page, or a new one named by the first words.

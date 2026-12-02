@@ -116,7 +116,10 @@ test("the server's keys serve the server admin's team, not a stranger's", async 
     idempotencyKey: "00000000-0000-4000-8000-000000000001",
   });
   assert.equal(image.statusCode, 502, image.body);
-  assert.match(image.json().error.message, /team has no .*key yet.*Team page/);
+  assert.match(
+    image.json().error.message,
+    /^Your team has no Gemini key to make images yet\. A team admin adds the team.s own key in Team settings → AI keys\. Or connect your own agent/,
+  );
 });
 
 test("a team admin adds the team's own key: used first, kept in its Vault, never shown", async () => {

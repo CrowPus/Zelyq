@@ -117,7 +117,6 @@ export function StartComposer({
     staleTime: 60_000,
   });
   const noKey = hasNoAiKey(providers);
-  const [keyAsked, setKeyAsked] = useState(false);
   const voice = useVoiceInput({
     transcribe: (input) => api.transcribeTeamVoice(teamId!, input),
     onText: (spoken) => {
@@ -249,11 +248,8 @@ export function StartComposer({
     event?.preventDefault();
     if (!canSend) return;
     setError(null);
-    // No key, no agent: say where to add one rather than make an app that cannot answer.
-    if (noKey) {
-      setKeyAsked(true);
-      return;
-    }
+    // No key, no agent: the notice below already says where to add one.
+    if (noKey) return;
     start.mutate();
   }
 
@@ -502,7 +498,8 @@ export function StartComposer({
           </div>
         </div>
       </form>
-      {keyAsked && noKey && <NoAiKeyNotice className="mt-3" />}
+      {/* Said up front: an app made now could not answer. */}
+      {noKey && <NoAiKeyNotice section="build" className="mt-3" />}
       {(error || voice.error) && (
         <p role="alert" className="mt-2 text-center text-xs text-danger">
           {error ?? voice.error}

@@ -21,6 +21,7 @@ import { registerAgentConnectionRoutes } from "./routes/agent-connections.js";
 import { registerAgentOAuthRoutes } from "./routes/agent-oauth.js";
 import { registerAgentPlatformRoutes } from "./routes/agent-platform.js";
 import { registerAgentRoutes } from "./routes/agents.js";
+import { registerAiReadinessRoutes } from "./routes/ai-readiness.js";
 import { registerApiV1Routes } from "./routes/api-v1.js";
 import { registerAttachmentRoutes } from "./routes/attachments.js";
 import { registerAuthRoutes, SESSION_COOKIE } from "./routes/auth.js";
@@ -964,6 +965,7 @@ export async function buildServer(config: ServerConfig): Promise<ZelyqServer> {
     ...(appSleep ? { usage } : {}),
   });
   registerSkillRoutes(app, { skillUploads, access });
+  registerAiReadinessRoutes(app, { settings, access });
   registerTeamSkillRoutes(app, { teamSkills, access });
   registerProviderRoutes(app, { agent, access, settings });
   registerPlanRoutes(app, { usage, access, store });

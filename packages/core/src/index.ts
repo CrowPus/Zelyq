@@ -3,6 +3,7 @@ export * from "./account-service.js";
 export * from "./admin-api.js";
 export * from "./agent-identity.js";
 export * from "./agents.js";
+export * from "./ai-keys.js";
 export * from "./anthropic-models.js";
 export * from "./app-skills.js";
 export * from "./auth.js";

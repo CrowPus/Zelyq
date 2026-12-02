@@ -47,7 +47,7 @@ test("a missing provider key fails before any external request", async () => {
         { provider: "openai", model: "whisper-1", apiKey: "" },
         { audio: Buffer.from("audio"), mimeType: "audio/webm" },
       ),
-    /needs an API key/i,
+    /Your team has no OpenAI key for voice input yet\. A team admin adds the team.s own key in Team settings → AI keys\.$/,
   );
   assert.equal(calls, 0);
 });

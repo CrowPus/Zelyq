@@ -1,5 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { AttachmentRef, Message, ToolCall } from "@zelyq/core";
+import { NO_AI_KEY_REASON } from "@zelyq/core";
 import {
   ArrowRight,
   ArrowUp,
@@ -298,8 +299,6 @@ export function ChatPanel({
   /** It is in the box and goes by itself, unless the person changes it first. */
   const [autoSend, setAutoSend] = useState(false);
   const firstSent = useRef(false);
-  /** Tried to send with no AI key: the notice says where to add one. */
-  const [keyAsked, setKeyAsked] = useState(false);
   /**
    * Follow the stream, unless the reader has scrolled up to look at something.
    * Yanking somebody back to the bottom while they are reading is worse than
@@ -583,11 +582,8 @@ export function ChatPanel({
       selectedPlugins.length === 0 &&
       selectedAgents.length === 0;
     if (nothingToSend || uploading > 0 || voiceState !== "idle") return;
-    // No key, no agent: say where to add one instead of sending into an error.
-    if (hasNoAiKey(providers)) {
-      setKeyAsked(true);
-      return;
-    }
+    // No key, no agent: the notice above already says where to add one; nothing is sent.
+    if (hasNoAiKey(providers)) return;
     if (chat.busy) {
       // While the turn runs: a reply to an agent that is waiting on the person (only a slow
       // tool keeps the turn open) stops that step and goes as a fresh turn; any other plain
@@ -1103,7 +1099,11 @@ export function ChatPanel({
             </p>
           )}
 
-          {chat.error && (
+          {/* No key: the same notice as before sending, with where to add one. */}
+          {chat.error && chat.errorReason === NO_AI_KEY_REASON && (
+            <NoAiKeyNotice section="build" className="mx-3 my-3" />
+          )}
+          {chat.error && chat.errorReason !== NO_AI_KEY_REASON && (
             <p className="mx-3 my-3 flex items-start gap-2 rounded-md border border-danger/25 bg-danger-subtle px-2.5 py-2 text-xs break-words text-danger">
               <CircleAlert size={14} strokeWidth={1.75} className="mt-px shrink-0" />
               {chat.error}
@@ -1393,7 +1393,10 @@ export function ChatPanel({
               )}
             </div>
           )}
-          {keyAsked && hasNoAiKey(providers) && <NoAiKeyNotice className="mx-2.5 mt-2" />}
+          {/* Said up front, before anyone types into a chat that cannot answer. */}
+          {hasNoAiKey(providers) && !(chat.error && chat.errorReason === NO_AI_KEY_REASON) && (
+            <NoAiKeyNotice section="build" className="mx-2.5 mt-2" />
+          )}
           {uploadError && <p className="px-2.5 pt-2 text-2xs text-danger">{uploadError}</p>}
           {commandError && <p className="px-2.5 pt-2 text-2xs text-danger">{commandError}</p>}
           {voiceError && <p className="px-2.5 pt-2 text-2xs text-danger">{voiceError}</p>}

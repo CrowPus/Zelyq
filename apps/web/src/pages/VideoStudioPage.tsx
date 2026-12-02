@@ -1,5 +1,6 @@
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
+  aiKeyName,
   defaultFrameCount,
   defaultFrameWidth,
   type FrameExportInput,
@@ -36,9 +37,10 @@ import {
   X,
 } from "lucide-react";
 import { useRef, useState } from "react";
-import { Link, useSearchParams } from "react-router-dom";
+import { useSearchParams } from "react-router-dom";
 import { AppShell } from "../components/AppShell";
 import { ProviderMark } from "../components/BrandIcon";
+import { NoAiKeyNotice } from "../components/NoAiKeyNotice";
 import {
   Badge,
   Button,
@@ -392,17 +394,8 @@ export function VideoStudioPage() {
                 }))}
               />
             </label>
-            {provider && !provider.configured && (
-              <p className="mt-3 rounded-lg bg-canvas p-3 text-xs leading-relaxed text-fg-secondary">
-                {t("This provider needs a video API key. ")}
-                {user?.instanceRole === "admin" ? (
-                  <Link to="/admin#video-generation" className="underline">
-                    {t("Configure video in Server admin")}
-                  </Link>
-                ) : (
-                  t("Ask an administrator to configure video in Server admin.")
-                )}
-              </p>
+            {provider && provider.hasKey === false && (
+              <NoAiKeyNotice section="video" provider={aiKeyName(provider.id)} className="mt-3" />
             )}
             {mode === "image-to-video" && (
               <div className="mt-5">

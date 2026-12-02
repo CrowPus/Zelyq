@@ -8,6 +8,7 @@ import {
   MAX_APP_SKILLS,
   type Message,
   newId,
+  noAiKeyError,
   type PromptAttachment,
   parseAppSkill,
   parseRecordedAppSkills,
@@ -631,11 +632,7 @@ export class ChatGateway {
       const apiKey = await this.settings.apiKeyFor(provider, teamId);
       const authMode = await this.settings.authModeFor(provider);
       if (!apiKey && teamId && !(await this.settings.serverKeysFor(teamId))) {
-        throw new ZelyqError(
-          "model_error",
-          `Your team has no ${PROVIDER_WORDS[provider] ?? provider} key yet. A team admin adds one on the Team page, under AI keys.`,
-          { reason: "no_key" },
-        );
+        throw noAiKeyError("build", PROVIDER_WORDS[provider] ?? provider);
       }
       // Settings' own `model` and `modelBaseUrl` were configured for
       // whichever provider settings actually names — forwarding either to a
@@ -809,6 +806,9 @@ export class ChatGateway {
         code: (error as { code?: string }).code ?? "runtime_unavailable",
         message: (error as Error).message,
         fatal: false,
+        ...((error as { details?: { reason?: string } }).details?.reason
+          ? { reason: (error as { details: { reason: string } }).details.reason }
+          : {}),
       });
       return;
     }

@@ -1,4 +1,4 @@
-import { ZelyqError } from "@zelyq/core";
+import { noAiKeyError, ZelyqError } from "@zelyq/core";
 
 const OPENAI_TRANSCRIPTIONS_URL = "https://api.openai.com/v1/audio/transcriptions";
 const MAX_RESPONSE_BYTES = 1024 * 1024;
@@ -23,9 +23,7 @@ export class SpeechService {
 
   async transcribe(config: SpeechConfig, input: SpeechInput): Promise<string> {
     if (!config.apiKey) {
-      throw ZelyqError.badRequest(
-        `Voice input needs an API key for ${config.provider}. Add it in Settings or the server environment.`,
-      );
+      throw noAiKeyError("voice", config.provider);
     }
     if (!config.model) {
       throw ZelyqError.badRequest("Voice input needs a transcription model in Settings.");
