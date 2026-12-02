@@ -3,6 +3,7 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
+import { BLIND_EDITS_ALLOWED, BlindLayoutGuard, visualComplaint } from "../src/blind-layout.js";
 import type { AgentConfig } from "../src/config.js";
 import { replyDrift } from "../src/drift.js";
 import type {
@@ -67,7 +68,7 @@ const streamed = (text: string): Step => ({
   result: { toolCalls: [], stopReason: "end_turn", usage },
 });
 
-async function run(script: Step[]) {
+async function run(script: Step[], message = "the line is not drawn") {
   let i = 0;
   const told: string[] = [];
   const conversation: Conversation = {
@@ -119,7 +120,7 @@ async function run(script: Step[]) {
     const res = await fetch(`${base}/sessions/ses_d/prompt`, {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ message: "the line is not drawn" }),
+      body: JSON.stringify({ message }),
     });
     const events = (await res.text())
       .split("\n\n")
@@ -136,7 +137,10 @@ async function run(script: Step[]) {
     const end = events.find((e) => e.type === "turn.end") as
       | { message: { content: string } }
       | undefined;
-    return { seen, saved: end?.message.content ?? "", told };
+    const calls = events
+      .filter((e) => e.type === "tool.end")
+      .map((e) => e.call as { name: string; isError?: boolean; result?: string });
+    return { seen, saved: end?.message.content ?? "", told, calls };
   } finally {
     await server.close();
     await fs.rm(workspaceDir, { recursive: true, force: true });
@@ -205,4 +209,54 @@ test("a reply claiming a test no tool did is taken back; the AI replies again", 
   ]);
   assert.equal(seen, "Gave the wrapper the paper's size. I have not checked it in the browser.");
   assert.ok(told.some((one) => /no tool looked at the running app/.test(one)));
+});
+
+test("a looks-wrong complaint: two blind changes to a layout file, then a look first", () => {
+  assert.equal(visualComplaint("the line is not showing when I scroll"), true);
+  assert.equal(visualComplaint("Still broken on mobile, the cards overlap"), true);
+  assert.equal(visualComplaint("The header looks wrong"), true);
+  assert.equal(visualComplaint("Build a shop with a sidebar layout and good spacing"), false);
+  assert.equal(visualComplaint("Add a login page"), false);
+
+  const guard = new BlindLayoutGuard(true);
+  for (let i = 0; i < BLIND_EDITS_ALLOWED; i++) {
+    assert.equal(guard.check("edit_file", "src/Work.tsx"), null);
+    guard.record("edit_file", "src/Work.tsx", true);
+  }
+  assert.match(guard.check("edit_file", "src/Work.tsx") ?? "", /measure first.*inspect_page/is);
+  assert.equal(guard.check("edit_file", "src/Other.tsx"), null, "another file is not held");
+  assert.equal(guard.check("edit_file", "src/store.ts"), null, "logic files are not held");
+  guard.record("inspect_page", null, false);
+  assert.equal(
+    guard.check("edit_file", "src/Work.tsx"),
+    null,
+    "a look, even a failed one, frees it",
+  );
+
+  const off = new BlindLayoutGuard(false);
+  for (let i = 0; i < 5; i++) off.record("edit_file", "src/Work.tsx", true);
+  assert.equal(off.check("edit_file", "src/Work.tsx"), null, "no complaint, no hold");
+});
+
+test("in a turn: the third blind change to the same component is refused", async () => {
+  const write = (id: string): Step => ({
+    events: [],
+    result: {
+      toolCalls: [
+        { id, name: "write_file", input: { path: "src/Work.tsx", content: `// ${id}\n` } },
+      ],
+      stopReason: "tool_use",
+      usage,
+    },
+  });
+  const { calls } = await run(
+    [write("w1"), write("w2"), write("w3"), streamed("Gave up guessing.")],
+    "the line is not showing when I scroll",
+  );
+  const writes = calls.filter((call) => call.name === "write_file");
+  assert.deepEqual(
+    writes.map((call) => Boolean(call.isError)),
+    [false, false, true],
+  );
+  assert.match(writes[2]?.result ?? "", /measure first/i);
 });
