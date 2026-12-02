@@ -2,7 +2,6 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { parseSkillFile } from "@zelyq/core";
 import { skillFolderFingerprint } from "@zelyq/core/node";
-import type { ScaffoldFile } from "@zelyq/runtime";
 import {
   defineTool,
   type ToolContext,
@@ -336,32 +335,58 @@ export async function teamSkillOptions(
 
 /** Every file of a skill, written into the app at `.zelyq/skills/<name>/` in one go. */
 async function copyToApp(context: ToolContext, skill: Skill): Promise<ToolResult> {
+  const target = `${APP_SKILLS_DIR}/${skill.name}`;
+  // Cleared first. The runtime refuses a folder that leads outside the app (a planted link), and
+  // that refusal ends the copy: nothing is written anywhere.
+  try {
+    await context.runtime.deleteFile(context.projectId, target);
+  } catch (error) {
+    return {
+      output: `${target} could not be prepared, so nothing was copied: ${(error as Error).message}`,
+      isError: true,
+    };
+  }
   const resources = await listResources(skill.dir);
-  const files: ScaffoldFile[] = [];
-  for (const relative of ["SKILL.md", ...resources]) {
+  const copy = async (relative: string) => {
     const full = path.join(skill.dir, relative);
     const stat = await fs.lstat(full).catch(() => null);
     // Only plain files that are really inside the skill: never a link out of it.
-    if (!stat?.isFile()) continue;
-    const bytes = await fs.readFile(full);
-    files.push({
-      path: `${APP_SKILLS_DIR}/${skill.name}/${relative}`,
-      content: bytes.toString("base64"),
-      encoding: "base64",
-      ...(/\.(sh|py)$/.test(relative) || relative.startsWith("scripts/") ? { mode: 0o755 } : {}),
-    });
+    if (!stat?.isFile()) return 0;
+    // One file at a time through the runtime's own write, which refuses any path, or link, that
+    // leads outside the app.
+    await context.runtime.writeFile(
+      context.projectId,
+      `${target}/${relative}`,
+      (await fs.readFile(full)).toString("base64"),
+      "base64",
+    );
+    return 1;
+  };
+  const queue = ["SKILL.md", ...resources];
+  let copied = 0;
+  try {
+    await Promise.all(
+      Array.from({ length: 8 }, async () => {
+        for (let next = queue.shift(); next !== undefined; next = queue.shift()) {
+          const added = await copy(next);
+          copied += added;
+        }
+      }),
+    );
+  } catch (error) {
+    await context.runtime.deleteFile(context.projectId, target).catch(() => undefined);
+    return {
+      output: `Copying the ${skill.name} skill into the app stopped: ${(error as Error).message}`,
+      isError: true,
+    };
   }
-  await context.runtime
-    .deleteFile(context.projectId, `${APP_SKILLS_DIR}/${skill.name}`)
-    .catch(() => undefined);
-  await context.runtime.scaffold(context.projectId, files);
-  context.log(`Copied the ${skill.name} skill into ${APP_SKILLS_DIR}/${skill.name}/`);
+  context.log(`Copied the ${skill.name} skill into ${target}/`);
   return {
     output:
-      `Copied ${files.length} files to ${APP_SKILLS_DIR}/${skill.name}/ in this app. Run its scripts ` +
-      `with run_command from the app's folder, e.g. python3 ${APP_SKILLS_DIR}/${skill.name}/scripts/<script>. ` +
-      "The folder stays with this app and is never committed or deployed; write what you make for " +
-      "the person into the app itself, not into that folder.",
+      `Copied ${copied} files to ${target}/ in this app. Run its scripts with run_command from the ` +
+      `app's folder, through their interpreter (e.g. python3 ${target}/scripts/<script>.py, ` +
+      `sh ${target}/scripts/<script>.sh). The folder stays with this app and is never committed or ` +
+      "deployed; write what you make for the person into the app itself, not into that folder.",
   };
 }
 

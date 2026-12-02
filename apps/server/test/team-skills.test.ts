@@ -476,7 +476,7 @@ test("routes: a team's admin installs and removes; its members see the list; oth
   // The model read the skill's own words, inside the frame that marks them as data.
   assert.match(
     checks.at(-1) ?? "",
-    /<skill>[\s\S]*How we write copy[\s\S]*references\/tone\.md[\s\S]*<\/skill>/,
+    /<skill-\w+>[\s\S]*How we write copy[\s\S]*references\/tone\.md[\s\S]*<\/skill-\w+>/,
   );
 
   const harmful = await call(owner, "POST", `${skills}/upload`, {

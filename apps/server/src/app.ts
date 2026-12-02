@@ -806,7 +806,7 @@ export async function buildServer(config: ServerConfig): Promise<ZelyqServer> {
     // Its size counts against the team's plan storage.
     storage: {
       check: (teamId, addingMb) => usage.check(teamId, "storageMb", Math.ceil(addingMb)),
-      changed: (teamId) => void usage.measure(teamId).catch(() => undefined),
+      changed: (teamId) => void usage.remeasure(teamId).catch(() => undefined),
     },
   });
   // A team that goes takes its installed skills with it.

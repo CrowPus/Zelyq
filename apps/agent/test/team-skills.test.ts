@@ -271,6 +271,19 @@ test("a skill with scripts is copied into the app, kept out of git, and its scri
     command: "python3 .zelyq/skills/logo-kit/scripts/search.py food mono",
   });
   assert.equal(ran.stdout.trim(), "found 2 terms", ran.stderr);
+  // A link planted where the copy goes, pointing outside the app: refused, nothing written there.
+  const outside = path.join(tmp, "outside-the-app");
+  await fs.mkdir(outside, { recursive: true });
+  const appRoot = path.join(tmp, "scripts-ws", "prj_logo");
+  await fs.rm(path.join(appRoot, ".zelyq", "skills", "logo-kit"), { recursive: true, force: true });
+  await fs.symlink(outside, path.join(appRoot, ".zelyq", "skills", "logo-kit"));
+  const planted = await team.tool.run(context, { name: "logo-kit", copy_to_app: true });
+  assert.equal(planted.isError, true);
+  assert.match(planted.output, /nothing was copied/);
+  assert.deepEqual(await fs.readdir(outside), [], "nothing was written outside the app");
+  await fs.rm(path.join(appRoot, ".zelyq", "skills", "logo-kit"));
+  await team.tool.run(context, { name: "logo-kit", copy_to_app: true });
+
   // Hidden from the app's file tree, like the agent's own tools.
   const tree = await runtime.listFiles("prj_logo");
   assert.ok(!tree.some((entry) => entry.path.startsWith(".zelyq")));

@@ -281,10 +281,20 @@ export class TeamSkillService {
       teamId,
       chosen.map(({ found, parsed }) => ({ name: parsed.name, files: found.files })),
     );
+    // Checked three at a time: a repository's twenty skills should not take minutes.
+    const reviews: SkillReview[] = new Array(chosen.length);
+    let next = 0;
+    await Promise.all(
+      Array.from({ length: Math.min(3, chosen.length) }, async () => {
+        for (let at = next++; at < chosen.length; at = next++) {
+          reviews[at] = await this.deps.reviewer.review(teamId, chosen[at]!.found.files);
+        }
+      }),
+    );
     const installed: string[] = [];
     const refused: RefusedSkill[] = [];
-    for (const { found, parsed } of chosen) {
-      const review = await this.deps.reviewer.review(teamId, found.files);
+    for (const [at, { found, parsed }] of chosen.entries()) {
+      const review = reviews[at]!;
       if (!review.allowed) {
         refused.push({ path: found.path, name: parsed.name, reason: review.reason });
         continue;

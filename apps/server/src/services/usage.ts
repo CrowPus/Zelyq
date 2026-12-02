@@ -807,6 +807,15 @@ export class UsageService {
     return await this.measure(teamId);
   }
 
+  /**
+   * Measures again after something changed: waits for a measure already running (it may have
+   * started before the change) and then measures, so the next check sees the change.
+   */
+  async remeasure(teamId: string): Promise<Measured> {
+    await this.measuring.get(teamId)?.catch(() => undefined);
+    return await this.measure(teamId);
+  }
+
   /** Measures a team's files now (one at a time per team). */
   async measure(teamId: string): Promise<Measured> {
     const running = this.measuring.get(teamId);
