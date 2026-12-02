@@ -24,6 +24,8 @@ const script = {
   prompts: 0,
   /** Keep the stream open (a turn still running) until `held` is ended. */
   hold: false,
+  /** The message the AI was last given. */
+  lastPrompt: "",
 };
 let held: http.ServerResponse | null = null;
 
@@ -70,6 +72,7 @@ function fakeAgent() {
       }
       if (req.method === "POST" && req.url?.match(/\/prompt$/)) {
         script.prompts += 1;
+        script.lastPrompt = JSON.parse(body).message ?? "";
         res.writeHead(200, { "content-type": "text/event-stream" });
         const send = (event: unknown) => res.write(`data: ${JSON.stringify(event)}\n\n`);
         send({ type: "turn.start", sessionId: "x", messageId: "m1", at: new Date().toISOString() });
@@ -553,4 +556,63 @@ test("earlier chats: a viewer may read the list; someone outside the team may no
     });
   assert.equal((await as(viewer.cookie)).statusCode, 200);
   assert.ok([403, 404].includes((await as(stranger.cookie)).statusCode));
+});
+
+test("a long pasted message is saved in the app and the AI works from the file", {
+  timeout: 15_000,
+}, async () => {
+  Object.assign(script, {
+    events: [{ type: "text.delta", sessionId: "x", messageId: "m1", text: "Read it." }],
+    end: true,
+    hold: false,
+  });
+  const project = (
+    await server.app.inject({
+      method: "POST",
+      url: "/api/projects",
+      headers: { cookie },
+      payload: { name: `Long ${Date.now()}` },
+    })
+  ).json().project;
+  const spec = Array.from(
+    { length: 120 },
+    (_, i) => `${i + 1}. The shop needs feature ${i + 1}.`,
+  ).join("\n");
+  const short = "Use blue buttons.";
+  const upload = async (filename: string, text: string) =>
+    (
+      await server.app.inject({
+        method: "POST",
+        url: `/api/projects/${project.id}/attachments`,
+        headers: { cookie },
+        payload: { filename, mimeType: "text/plain", data: Buffer.from(text).toString("base64") },
+      })
+    ).json().attachment.id as string;
+  const ids = [await upload("Pasted text.txt", spec), await upload("notes.txt", short)];
+  const a = await openChat(project.id);
+  await a.next("connected");
+  a.ws.send(JSON.stringify({ type: "prompt", message: "build this", attachments: ids }));
+  await a.next("turn.end");
+  a.ws.close();
+
+  const given = script.lastPrompt;
+  assert.doesNotMatch(given, /feature 120/, "the long text is not in the message");
+  assert.match(given, /Use blue buttons\./, "a short attachment is still inlined");
+  const savedAt = /`(\.zelyq\/prompts\/pasted-text-[\d-]+\.txt)`/.exec(given)?.[1];
+  assert.ok(savedAt, given);
+  assert.match(given, /read it in full with read_file/);
+  assert.match(given, /remove the file with delete_file/);
+  assert.match(given, /paste it into a file in the app/);
+  const onDisk = await fs.readFile(path.join(tmp, "workspace", project.id, savedAt), "utf8");
+  assert.equal(onDisk, spec, "the whole message is in the file");
+  const userRow = (
+    await server.store.messages.listForSession(
+      (await server.store.sessions.listForProject(project.id))[0]?.id ?? "",
+    )
+  ).find((row) => row.role === "user");
+  assert.equal(
+    userRow?.content,
+    "build this",
+    "the chat shows what they typed, with the file attached",
+  );
 });

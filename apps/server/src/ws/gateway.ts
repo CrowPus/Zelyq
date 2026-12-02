@@ -35,6 +35,7 @@ import type { SettingsService } from "../services/settings.js";
 import type { SupabaseBridge } from "../services/supabase-bridge.js";
 import type { UsageService } from "../services/usage.js";
 import type { VideoBridge } from "../services/video-bridge.js";
+import { LONG_PROMPT_CHARS, longPromptNote, promptPath } from "./long-prompt.js";
 import { errorNote, noWordsNote, setupNote, stoppedNote, withNote } from "./turn-notes.js";
 
 /** What a provider actually knows how to embed as an image. */
@@ -451,6 +452,8 @@ export class ChatGateway {
     const attachmentRefs: AttachmentRef[] = [];
     const imageAttachments: PromptAttachment[] = [];
     let promptForAgent = prompt;
+    // Long texts are saved in the app after the turn's snapshot, and the AI reads them there.
+    const longTexts: Array<{ filename: string; text: string }> = [];
     if (override.attachmentIds?.length) {
       let inlinedText = "";
       for (const id of override.attachmentIds) {
@@ -488,6 +491,10 @@ export class ChatGateway {
             fatal: false,
           });
           return;
+        }
+        if (text.length > LONG_PROMPT_CHARS) {
+          longTexts.push({ filename: found.ref.filename, text });
+          continue;
         }
         inlinedText += `\n\n--- Attached file: ${found.ref.filename} ---\n${text}\n--- End of ${found.ref.filename} ---`;
       }
@@ -869,6 +876,27 @@ export class ChatGateway {
       snapshotId = snapshot.id;
     } catch (error) {
       this.log.error(error, "could not snapshot before the turn");
+    }
+
+    // A long message goes into the app as a file the AI reads (see long-prompt.ts). Written after
+    // the snapshot, so undoing the turn also takes the file away. Should saving fail, the text is
+    // given to the AI the old way, in the message: the request is never lost.
+    if (longTexts.length) {
+      const at = new Date();
+      const used = new Set<string>();
+      const saved: Array<{ filename: string; path: string; lines: number }> = [];
+      for (const one of longTexts) {
+        const path = promptPath(one.filename, at, (candidate) => used.has(candidate));
+        used.add(path);
+        try {
+          await this.projects.writeText(room.projectId, path, one.text);
+          saved.push({ filename: one.filename, path, lines: one.text.split(/\r?\n/).length });
+        } catch (error) {
+          this.log.error(error, "could not save a long message in the app");
+          promptForAgent += `\n\n--- Attached file: ${one.filename} ---\n${one.text}\n--- End of ${one.filename} ---`;
+        }
+      }
+      if (saved.length) promptForAgent += longPromptNote(saved);
     }
 
     // Real, ordinary git, alongside the snapshot above. Same best-effort

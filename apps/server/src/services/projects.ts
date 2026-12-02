@@ -380,6 +380,11 @@ export class ProjectService {
    * Copies the project's files and records it. Used before every agent turn so
    * the turn can be undone, and by the manual snapshot button.
    */
+  /** Saves a text into the app (a long message the agent works from), returning nothing. */
+  async writeText(id: string, path: string, text: string): Promise<void> {
+    await this.runtime.writeFile(id, path, text, "utf8");
+  }
+
   async snapshot(id: string, label: string): Promise<Snapshot> {
     const snapshot = await this.runtime.createSnapshot(id, label);
     await this.store.snapshots.create(snapshot);

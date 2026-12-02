@@ -312,9 +312,12 @@ test("tools the agent made for an app are kept but never committed, so never pus
   await projects.ensureGitRepo("prj_tools");
   await driver.writeFile("prj_tools", ".zelyq/tools/shout/tool.json", "{}", "utf8");
   await driver.writeFile("prj_tools", ".zelyq/tools/shout/run.mjs", "console.log(1)", "utf8");
+  // A long message saved for the agent: someone's spec, never in the app's history.
+  await driver.writeFile("prj_tools", ".zelyq/prompts/pasted-text.txt", "a long spec", "utf8");
   await projects.commitTurn("prj_tools", "make a tool");
   const tracked = await driver.exec("prj_tools", { command: "git ls-files" });
   assert.doesNotMatch(tracked.stdout, /\.zelyq\/tools/);
+  assert.doesNotMatch(tracked.stdout, /\.zelyq\/prompts/);
   assert.match(tracked.stdout, /index\.html/);
 
   await driver.writeFile("prj_tools", "index.html", "<html>2</html>", "utf8");
@@ -330,6 +333,7 @@ test("tools the agent made are left out of what is deployed", async () => {
   await driver.scaffold("prj_deploy_tools", [
     { path: "index.html", content: "<html></html>" },
     { path: ".zelyq/tools/shout/run.mjs", content: "console.log(1)" },
+    { path: ".zelyq/prompts/pasted-text.txt", content: "a long spec" },
   ]);
   const archive = await driver.archive("prj_deploy_tools");
   const listed = await new Promise<string>((resolve, reject) => {
@@ -344,4 +348,5 @@ test("tools the agent made are left out of what is deployed", async () => {
   });
   assert.match(listed, /index\.html/);
   assert.doesNotMatch(listed, /\.zelyq\/tools/);
+  assert.doesNotMatch(listed, /\.zelyq\/prompts/);
 });
