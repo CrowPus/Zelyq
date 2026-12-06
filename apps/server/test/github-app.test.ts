@@ -614,6 +614,7 @@ async function oauthConnected(
   suffix: string,
   routes: Array<{ method: string; path: RegExp; status?: number; json: unknown }>,
   scope = "repo,workflow,admin:repo_hook,read:org",
+  now?: () => number,
 ) {
   const { user, teamId } = await person(suffix);
   const gh = fakeGitHub([
@@ -629,6 +630,7 @@ async function oauthConnected(
     env: OAUTH_ENV,
     fetch: gh.fetch,
     publicUrl: "https://zelyq.example.com",
+    ...(now ? { now } : {}),
   });
   const { url } = await github.beginConnect(user, teamId);
   const state = new URL(url).searchParams.get("state");
@@ -712,7 +714,6 @@ test("sign-in app: tokens only for repositories the person can push to; the pick
 // A repository made on GitHub right after Zelyq looked for it, and found nothing, was out of
 // reach for ten minutes: the "no" was remembered as long as a "yes".
 test("sign-in app: a no from GitHub is asked again after thirty seconds, a yes is kept", async () => {
-  const { user, teamId } = await person("fresh");
   let now = Date.now();
   const fresh = {
     method: "GET",
@@ -720,22 +721,13 @@ test("sign-in app: a no from GitHub is asked again after thirty seconds, a yes i
     status: 404,
     json: { message: "Not Found" } as unknown,
   };
-  const gh = fakeGitHub([
-    fresh,
-    {
-      method: "POST",
-      path: /^\/login\/oauth\/access_token$/,
-      json: { access_token: "gho_fresh", scope: "repo,workflow,admin:repo_hook,read:org" },
-    },
-    { method: "GET", path: /^\/user$/, json: { login: "Ada", avatar_url: null } },
-  ]);
-  const github = new GitHubAppService(store, secrets, {
-    env: OAUTH_ENV,
-    fetch: gh.fetch,
-    now: () => now,
-  });
-  const { url } = await github.beginConnect(user, teamId);
-  await github.completeConnect(user, "code", null, new URL(url).searchParams.get("state"));
+  const { user, teamId, gh, github, state } = await oauthConnected(
+    "fresh",
+    [fresh],
+    undefined,
+    () => now,
+  );
+  await github.completeConnect(user, "code", null, state);
   const asked = () => gh.calls.filter((call) => call.url.endsWith("/repos/Ada/fresh")).length;
 
   assert.equal(await github.tokenFor(teamId, "https://github.com/Ada/fresh"), null);
