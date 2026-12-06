@@ -45,7 +45,8 @@ export function previewFailureReason(lastError: string | null | undefined): Prev
   if (/ran out of memory/i.test(text) || looksOutOfMemory(text)) return "out_of_memory";
   if (/install failed/i.test(text)) return "install_failed";
   if (/started on port \d+, not the/i.test(text)) return "wrong_port";
-  if (/not start listening|nothing is listening/i.test(text)) return "not_listening";
+  if (/not start listening|did not open port|nothing is listening/i.test(text))
+    return "not_listening";
   if (/stopped while starting|exited/i.test(text)) return "exited";
   return "error";
 }

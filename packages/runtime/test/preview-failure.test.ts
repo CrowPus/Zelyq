@@ -33,6 +33,12 @@ test("every failure gets a reason word", () => {
   assert.equal(previewFailureReason("Dependency install failed (exit 1)"), "install_failed");
   assert.equal(previewFailureReason("Dev server did not start listening in time"), "not_listening");
   assert.equal(
+    previewFailureReason(
+      "The dev server did not open port 4305 within 90 seconds. Its last lines:\nStarting Metro Bundler",
+    ),
+    "not_listening",
+  );
+  assert.equal(
     previewFailureReason("The dev server started on port 9999, not the 4301 Zelyq assigned it."),
     "wrong_port",
   );

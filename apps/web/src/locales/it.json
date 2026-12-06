@@ -3706,5 +3706,7 @@
   "No earlier chats yet. Start one with New chat at the top of the chat.": "Ancora nessuna chat precedente. Iniziane una con Nuova chat in cima alla chat.",
   "(no messages)": "(nessun messaggio)",
   "messages": "messaggi",
-  "That chat is not part of this app.": "Quella chat non fa parte di questa app."
+  "That chat is not part of this app.": "Quella chat non fa parte di questa app.",
+  "The team’s GitHub ({accounts}) cannot push to this repository. Paste a token below, or connect the account that owns it in Team settings → Integrations.": "Il GitHub del team ({accounts}) non può inviare a questo repository. Incolla un token qui sotto, oppure collega l’account che lo possiede in Impostazioni del team → Integrazioni.",
+  "The team’s connected account cannot push to this repository. Paste a token below, or connect the account that owns it in Team settings → Integrations.": "L’account collegato del team non può inviare a questo repository. Incolla un token qui sotto, oppure collega l’account che lo possiede in Impostazioni del team → Integrazioni."
 }

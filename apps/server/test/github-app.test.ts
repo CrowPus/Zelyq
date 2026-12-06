@@ -614,6 +614,7 @@ async function oauthConnected(
   suffix: string,
   routes: Array<{ method: string; path: RegExp; status?: number; json: unknown }>,
   scope = "repo,workflow,admin:repo_hook,read:org",
+  now?: () => number,
 ) {
   const { user, teamId } = await person(suffix);
   const gh = fakeGitHub([
@@ -629,6 +630,7 @@ async function oauthConnected(
     env: OAUTH_ENV,
     fetch: gh.fetch,
     publicUrl: "https://zelyq.example.com",
+    ...(now ? { now } : {}),
   });
   const { url } = await github.beginConnect(user, teamId);
   const state = new URL(url).searchParams.get("state");
@@ -707,6 +709,40 @@ test("sign-in app: tokens only for repositories the person can push to; the pick
   assert.match(revoke?.headers.authorization ?? "", /^Basic /);
   assert.deepEqual(JSON.parse(revoke?.body ?? "{}"), { access_token: "gho_push" });
   assert.equal(await github.tokenFor(teamId, "https://github.com/acme/shop"), null);
+});
+
+// A repository made on GitHub right after Zelyq looked for it, and found nothing, was out of
+// reach for ten minutes: the "no" was remembered as long as a "yes".
+test("sign-in app: a no from GitHub is asked again after thirty seconds, a yes is kept", async () => {
+  let now = Date.now();
+  const fresh = {
+    method: "GET",
+    path: /^\/repos\/Ada\/fresh$/,
+    status: 404,
+    json: { message: "Not Found" } as unknown,
+  };
+  const { user, teamId, gh, github, state } = await oauthConnected(
+    "fresh",
+    [fresh],
+    undefined,
+    () => now,
+  );
+  await github.completeConnect(user, "code", null, state);
+  const asked = () => gh.calls.filter((call) => call.url.endsWith("/repos/Ada/fresh")).length;
+
+  assert.equal(await github.tokenFor(teamId, "https://github.com/Ada/fresh"), null);
+  // The repository is made on GitHub.
+  fresh.status = 200;
+  fresh.json = { permissions: { push: true } };
+  now += 10_000;
+  assert.equal(await github.tokenFor(teamId, "https://github.com/Ada/fresh"), null);
+  assert.equal(asked(), 1);
+  now += 25_000;
+  assert.equal(await github.tokenFor(teamId, "https://github.com/Ada/fresh"), "gho_fresh");
+  assert.equal(asked(), 2);
+  now += 5 * 60_000;
+  assert.equal(await github.tokenFor(teamId, "https://github.com/Ada/fresh"), "gho_fresh");
+  assert.equal(asked(), 2);
 });
 
 test("sign-in app: a webhook goes on GitHub only from a public address and for a reachable repository", async () => {

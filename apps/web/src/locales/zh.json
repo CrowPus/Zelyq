@@ -3706,5 +3706,7 @@
   "No earlier chats yet. Start one with New chat at the top of the chat.": "还没有之前的对话。点击聊天顶部的“新对话”开始一个。",
   "(no messages)": "（无消息）",
   "messages": "条消息",
-  "That chat is not part of this app.": "该对话不属于此应用。"
+  "That chat is not part of this app.": "该对话不属于此应用。",
+  "The team’s GitHub ({accounts}) cannot push to this repository. Paste a token below, or connect the account that owns it in Team settings → Integrations.": "团队的 GitHub（{accounts}）无法推送到此仓库。请在下方粘贴令牌，或在“团队设置 → 集成”中连接拥有该仓库的账户。",
+  "The team’s connected account cannot push to this repository. Paste a token below, or connect the account that owns it in Team settings → Integrations.": "团队已连接的账户无法推送到此仓库。请在下方粘贴令牌，或在“团队设置 → 集成”中连接拥有该仓库的账户。"
 }
