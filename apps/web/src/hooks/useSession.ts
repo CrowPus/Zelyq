@@ -1,7 +1,7 @@
 import { type QueryClient, useQuery, useQueryClient } from "@tanstack/react-query";
 import { accountServiceLinks, type SessionResponse } from "@zelyq/core";
 import { useCallback } from "react";
-import { ApiError, api, dropEarly } from "../lib/api";
+import { ApiError, api, dropEarly, takeEarlyProviders } from "../lib/api";
 
 /**
  * Ends the local session and drops everything cached for the previous user.
@@ -35,7 +35,9 @@ export function useSession() {
     queryKey: ["session"],
     queryFn: async () => {
       try {
-        return await api.me();
+        const session = await api.me();
+        await primeTeamProviders(queryClient, session);
+        return session;
       } catch (error) {
         if (error instanceof ApiError && error.status === 401) return null;
         throw error;
@@ -91,4 +93,21 @@ export function useSession() {
     refresh,
     signOut,
   };
+}
+
+/**
+ * The address's team's AI providers, put in the cache before the first page draws, when
+ * index.html already asked for them: a page that says "no AI key" up front then says it in
+ * its first paint, instead of one render later, pushing everything below it down.
+ */
+async function primeTeamProviders(
+  queryClient: QueryClient,
+  session: SessionResponse | null,
+): Promise<void> {
+  if (typeof window === "undefined" || !session) return;
+  const part = decodeURIComponent(window.location.pathname.split("/")[1] ?? "");
+  const team = session.teams?.find((one) => one.slug === part);
+  if (!team || queryClient.getQueryData(["providers", team.id])) return;
+  const providers = await takeEarlyProviders(part).catch(() => null);
+  if (providers) queryClient.setQueryData(["providers", team.id], providers);
 }
