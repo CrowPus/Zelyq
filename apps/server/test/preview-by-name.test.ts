@@ -41,6 +41,14 @@ before(async () => {
   // live-reload socket.
   devServer = http.createServer((request, response) => {
     lastHost = request.headers.host;
+    if (request.url === "/slow-bundle") {
+      // Like Expo's first bundle: headers at once, then the body takes a long while.
+      response.writeHead(200, { "content-type": "application/javascript" });
+      response.write("// part one\n");
+      const timer = setTimeout(() => response.end("// the rest\n"), 1_500);
+      response.on("close", () => clearTimeout(timer));
+      return;
+    }
     response.writeHead(200, { "content-type": "text/html" });
     response.end(`<h1>the project</h1><p>host=${request.headers.host}</p>`);
   });
@@ -252,6 +260,42 @@ test("the live-reload socket is proxied, both ways, with its subprotocol", async
   client.send("ping");
   assert.equal(await next(), "echo:ping");
   client.close();
+});
+
+test("a visitor who leaves mid-download does not take Zelyq down", async () => {
+  // Found on production: Expo's bundle was still streaming when the tab reloaded. The early
+  // hang-up let the request carry on into Zelyq's own routes, the "not found" answer was
+  // written on top of the bundle's, and the error that raised stopped the whole server.
+  const address = server.app.server.address() as AddressInfo;
+  // Before the fix this threw where nothing catches it, which fails this file.
+  await new Promise<void>((resolve, reject) => {
+    const request = http.get(
+      {
+        host: "127.0.0.1",
+        port: address.port,
+        path: "/slow-bundle",
+        headers: { host: `${previewHostLabel(project)}.${DOMAIN}` },
+      },
+      (response) => {
+        assert.equal(response.statusCode, 200);
+        response.once("data", () => {
+          request.destroy();
+          resolve();
+        });
+      },
+    );
+    request.on("error", () => {});
+    setTimeout(() => reject(new Error("no first bytes")), 10_000).unref();
+  });
+  // Long enough for the dev server to finish and the request to wind down.
+  await new Promise((resolve) => setTimeout(resolve, 2_500));
+
+  const after = await server.app.inject({
+    method: "GET",
+    url: "/",
+    headers: { host: `${previewHostLabel(project)}.${DOMAIN}` },
+  });
+  assert.equal(after.statusCode, 200, "the preview still answers");
 });
 
 test("Zelyq's own address is untouched by any of this", async () => {

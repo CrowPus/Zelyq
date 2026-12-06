@@ -85,7 +85,12 @@ export async function registerPreviewProxy(
       return reply.status(503).header("retry-after", "3").type("text/html").send(wakingPage());
     }
 
-    return reply.from(`http://127.0.0.1:${target.port}${request.url}`, {
+    // Awaited, then taken over if it is not finished. A visitor who leaves while the body is
+    // still streaming (a reload during Expo's first bundle) ends the wait without an error and
+    // with the reply unsent: Fastify would carry on into Zelyq's own routes and answer a second
+    // time on top of the dev server's answer, and the error that raises stopped the whole
+    // server on production. Taken over, the request ends here, whatever happens to it next.
+    await reply.from(`http://127.0.0.1:${target.port}${request.url}`, {
       rewriteRequestHeaders: (original, headers) => ({
         ...headers,
         host: `127.0.0.1:${target.port}`,
@@ -126,6 +131,11 @@ export async function registerPreviewProxy(
         void errorReply.send(error);
       },
     });
+    if (!reply.sent) {
+      reply.hijack();
+      if (!reply.raw.writableEnded) reply.raw.destroy();
+    }
+    return reply;
   });
 
   /**
