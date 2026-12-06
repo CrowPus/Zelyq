@@ -406,9 +406,15 @@ export function PreviewPanel({
         ) : preview?.status === "crashed" ? (
           <EmptyState
             title={t("The dev server stopped")}
-            description={preview.lastError ?? t("Check the logs to see what went wrong.")}
+            description={<CrashReason text={preview.lastError} />}
             action={
-              <Button size="sm" onClick={() => setShowLogs(true)}>
+              <Button
+                size="sm"
+                onClick={() => {
+                  setShowLogs(true);
+                  onRefreshLogs();
+                }}
+              >
                 {t("Show logs")}
               </Button>
             }
@@ -469,5 +475,24 @@ export function PreviewPanel({
         )}
       </div>
     </section>
+  );
+}
+
+/**
+ * A failed start's reason, then the dev server's last lines (the runtime adds
+ * them after "Its last lines:") as output, not squashed into the sentence.
+ */
+function CrashReason({ text }: { text: string | null }) {
+  if (!text) return <>{t("Check the logs to see what went wrong.")}</>;
+  const [reason, ...lines] = text.split("\n");
+  return (
+    <>
+      <span>{reason}</span>
+      {lines.length > 0 && (
+        <pre className="mt-2 max-h-32 overflow-auto rounded-md bg-surface-subtle px-2.5 py-2 text-left font-mono text-2xs leading-relaxed whitespace-pre-wrap text-fg-secondary">
+          {lines.join("\n")}
+        </pre>
+      )}
+    </>
   );
 }

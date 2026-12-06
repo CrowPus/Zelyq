@@ -10,6 +10,7 @@ import {
   detectDevCommand,
   LocalRuntimeDriver,
   PREVIEW_READY_TIMEOUT_MS,
+  previewLogFile,
   readPreviewRecord,
   recordedPreviewPorts,
   runCaptured,
@@ -757,7 +758,14 @@ export class ContainerRuntimeDriver implements RuntimeDriver {
           timeoutMs: 10 * 60_000,
         });
         if (install.exitCode !== 0) {
-          return this.fail(projectId, `Dependency install failed (exit ${install.exitCode})`);
+          // The install's output never reaches the dev server's log: kept, so
+          // the logs panel shows why instead of "No output yet".
+          const output = [install.stdout, install.stderr].filter(Boolean).join("\n");
+          await this.keepLog(projectId, output);
+          return this.fail(
+            projectId,
+            `Dependency install failed (exit ${install.exitCode}).${lastLines(output)}`,
+          );
         }
       }
 
@@ -800,6 +808,9 @@ export class ContainerRuntimeDriver implements RuntimeDriver {
       }
 
       const startedAt = new Date().toISOString();
+      await fs
+        .rm(previewLogFile(this.workspaceDir, projectId), { force: true })
+        .catch(() => undefined);
       await writePreviewRecord(this.workspaceDir, projectId, {
         pid: spawned.pid,
         port,
@@ -863,6 +874,9 @@ export class ContainerRuntimeDriver implements RuntimeDriver {
 
       const oomAfter = await this.oomKills(name);
       const log = await this.readLog(name);
+      // Kept on the host: the container's own copy goes with the container
+      // (the next start recreates it for a new port), and a read of it can fail.
+      await this.keepLog(projectId, log);
       if (
         (oomBefore !== null && oomAfter !== null && oomAfter > oomBefore) ||
         looksOutOfMemory(log)
@@ -870,16 +884,12 @@ export class ContainerRuntimeDriver implements RuntimeDriver {
         return this.fail(projectId, outOfMemoryMessage(this.memory));
       }
       if (died) {
-        const last = log.trim().split("\n").slice(-5).join("\n");
-        return this.fail(
-          projectId,
-          `The dev server stopped while starting.${last ? ` Its last lines:\n${last}` : ""}`,
-        );
+        return this.fail(projectId, `The dev server stopped while starting.${lastLines(log)}`);
       }
       return this.fail(
         projectId,
         elsewhere === null
-          ? "Dev server did not start listening in time"
+          ? `The dev server did not open port ${port} within ${Math.round(PREVIEW_READY_TIMEOUT_MS / 1000)} seconds.${lastLines(log)}`
           : `The dev server started on port ${elsewhere}, not the ${port} Zelyq assigned it. ` +
               "That usually means the project's own config sets a fixed port.",
       );
@@ -913,8 +923,23 @@ export class ContainerRuntimeDriver implements RuntimeDriver {
   }
 
   async previewLogs(projectId: string, lines = 200): Promise<string> {
-    const text = await this.readLog(containerName(projectId));
+    let text = await this.readLog(containerName(projectId));
+    // The container's copy is gone or unreadable (the container was replaced,
+    // or the engine is busy): the output kept when the last start failed.
+    if (!text.trim()) {
+      text = await fs
+        .readFile(previewLogFile(this.workspaceDir, projectId), "utf8")
+        .catch(() => "");
+    }
     return text.split("\n").slice(-lines).join("\n");
+  }
+
+  /** The tail of a failed start's output, on the host, beside the preview record. */
+  private async keepLog(projectId: string, text: string): Promise<void> {
+    if (!text.trim()) return;
+    const file = previewLogFile(this.workspaceDir, projectId);
+    await fs.mkdir(path.dirname(file), { recursive: true }).catch(() => undefined);
+    await fs.writeFile(file, text.slice(-65536)).catch(() => undefined);
   }
 
   /**
@@ -930,8 +955,10 @@ export class ContainerRuntimeDriver implements RuntimeDriver {
     const alive = await this.processAliveInContainer(name, record.pid);
     if (!alive) {
       await clearPreviewRecord(this.workspaceDir, projectId);
+      const log = await this.readLog(name);
+      await this.keepLog(projectId, log);
       // Killed for memory while it ran (a big page, a heavy build): said, not shown as "stopped".
-      if (looksOutOfMemory(await this.readLog(name))) {
+      if (looksOutOfMemory(log)) {
         return this.fail(projectId, outOfMemoryMessage(this.memory));
       }
       return this.lastFailure.get(projectId) ?? stoppedPreview(projectId);
@@ -1036,22 +1063,28 @@ export class ContainerRuntimeDriver implements RuntimeDriver {
   }
 
   /**
-   * Whether something is actually answering on `port`, checked from *inside*
-   * the container.
+   * Whether something is listening on `port`, checked from *inside* the
+   * container, by opening a TCP connection — the check `local.ts` makes with
+   * `waitForPort`.
    *
-   * `waitForPort` — a host-side TCP connect — is not a valid check here and
-   * was tried first: `docker-proxy` accepts the TCP handshake on the
-   * published host port the moment the container exists, whether or not
-   * anything inside is listening, so the host-side connect succeeds
-   * immediately regardless of whether the dev server has even started.
-   * Confirmed against a real container, not assumed:
-   * a script that never binds the assigned port at all still read as
-   * "running" under the host-side check.
+   * A host-side connect is not valid here: `docker-proxy` accepts the TCP
+   * handshake on the published host port the moment the container exists,
+   * whether or not anything inside is listening. Inside the container there
+   * is no proxy, so a connection that opens means the dev server is up.
+   *
+   * Not an HTTP request: a dev server that renders on request (Expo's
+   * `web.output: "static"`, any SSR framework) answers its first page only
+   * once a bundle is built — 55 s for a real Expo app under gVisor. Every
+   * 5-second request timed out, each one left a render running, and a healthy
+   * server was killed as "did not start in time" with no output shown.
    *
    * `node` is always present in the image; `curl`/`wget` are not.
    */
   private async probeInContainer(name: string, port: number): Promise<boolean> {
-    const script = `node -e "fetch('http://127.0.0.1:${port}').then(()=>process.exit(0)).catch(()=>process.exit(1))"`;
+    const script =
+      `node -e "const s=require('net').connect(${port},'127.0.0.1');` +
+      `s.on('connect',()=>{s.destroy();process.exit(0)});s.on('error',()=>process.exit(1));` +
+      `setTimeout(()=>process.exit(1),3000)"`;
     const result = await this.engineRun(["exec", name, "bash", "-c", script], 5_000);
     return result.exitCode === 0;
   }
@@ -1975,4 +2008,10 @@ function chained<T>(
     run.catch(() => undefined),
   );
   return run;
+}
+
+/** The last lines of a dev server's output, for a failure message. */
+function lastLines(log: string, count = 5): string {
+  const last = log.trim().split("\n").slice(-count).join("\n");
+  return last ? ` Its last lines:\n${last}` : "";
 }

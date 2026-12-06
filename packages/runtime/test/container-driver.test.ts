@@ -1179,3 +1179,69 @@ for (const how of ["stop", "timeout"] as const) {
     }
   });
 }
+
+// A dev server that renders on request (Expo `web.output: "static"`, SSR)
+// opens its port long before its first page is ready: a real Expo app under
+// gVisor opened the port at 17 s and answered at 55 s. Readiness is the open
+// port; an HTTP request with a short timeout read it as never ready, and the
+// healthy server was killed as "did not start in time".
+test("a dev server whose first page is slow still counts as started once its port is open", {
+  skip: !hasEngine,
+}, async () => {
+  const driver = makeDriver(previewConfig([4841, 4844]));
+  try {
+    await driver.ensureProject("prj_preview_slow_page");
+    await driver.scaffold("prj_preview_slow_page", [
+      {
+        path: "package.json",
+        content: JSON.stringify({ name: "x", scripts: { dev: "node server.js" } }),
+      },
+      {
+        path: "server.js",
+        content:
+          "require('http').createServer((_,res)=>setTimeout(()=>res.end('ok'),8000))" +
+          ".listen(process.env.PORT,'0.0.0.0',()=>console.log('Waiting on http://localhost:'+process.env.PORT));",
+      },
+    ]);
+
+    const started = await driver.startPreview("prj_preview_slow_page");
+    assert.equal(started.status, "running", JSON.stringify(started));
+    assert.equal((await driver.previewStatus("prj_preview_slow_page")).status, "running");
+  } finally {
+    await driver.removeProject("prj_preview_slow_page").catch(() => undefined);
+    await driver.dispose().catch(() => undefined);
+  }
+});
+
+// The logs panel read only the container's own copy of the output. When that
+// container was replaced, or the read failed, a crashed preview showed
+// "No output yet" and the person had nothing to go on.
+test("a failed start's output is in the error and still readable after its container is gone", {
+  skip: !hasEngine,
+}, async () => {
+  const driver = makeDriver(previewConfig([4846, 4849]));
+  try {
+    await driver.ensureProject("prj_preview_kept_log");
+    await driver.scaffold("prj_preview_kept_log", [
+      {
+        path: "package.json",
+        content: JSON.stringify({ name: "x", scripts: { dev: "node server.js" } }),
+      },
+      {
+        path: "server.js",
+        content:
+          "console.log('reading config');console.error('Error: missing API_URL');process.exit(1);",
+      },
+    ]);
+
+    const failed = await driver.startPreview("prj_preview_kept_log");
+    assert.equal(failed.status, "crashed", JSON.stringify(failed));
+    assert.match(failed.lastError ?? "", /missing API_URL/);
+
+    execFileSync("docker", ["rm", "-f", containerName("prj_preview_kept_log")], { stdio: "pipe" });
+    assert.match(await driver.previewLogs("prj_preview_kept_log"), /missing API_URL/);
+  } finally {
+    await driver.removeProject("prj_preview_kept_log").catch(() => undefined);
+    await driver.dispose().catch(() => undefined);
+  }
+});
