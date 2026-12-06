@@ -314,3 +314,45 @@ test("a team that picked its own provider sees it as its default, model included
   ).json();
   assert.equal(server_.default, "anthropic");
 });
+
+// index.html asks by the address's team slug while it is still asking who is signed in, so a
+// team page can say "no AI key" with its first paint. The slug only reaches the person's own teams.
+test("the providers answer by team slug is the team's own, and only for its members", async () => {
+  const team = (
+    await server.app.inject({ method: "GET", url: "/api/teams", headers: { cookie } })
+  ).json().teams[0];
+  const byId = (
+    await server.app.inject({
+      method: "GET",
+      url: `/api/providers?teamId=${team.id}`,
+      headers: { cookie },
+    })
+  ).json();
+  const bySlug = await server.app.inject({
+    method: "GET",
+    url: `/api/providers?teamSlug=${team.slug}`,
+    headers: { cookie },
+  });
+  assert.equal(bySlug.statusCode, 200, bySlug.body);
+  assert.deepEqual(bySlug.json(), byId);
+
+  const missing = await server.app.inject({
+    method: "GET",
+    url: "/api/providers?teamSlug=no-such-team",
+    headers: { cookie },
+  });
+  assert.equal(missing.statusCode, 404);
+
+  const stranger = await server.app.inject({
+    method: "POST",
+    url: "/api/auth/register",
+    payload: { email: "stranger@example.com", name: "Stranger", password: "correct-horse-battery" },
+  });
+  const strangerCookie = `zelyq_session=${stranger.cookies.find((c) => c.name === "zelyq_session")?.value}`;
+  const refused = await server.app.inject({
+    method: "GET",
+    url: `/api/providers?teamSlug=${team.slug}`,
+    headers: { cookie: strangerCookie },
+  });
+  assert.ok([403, 404].includes(refused.statusCode), `got ${refused.statusCode}`);
+});

@@ -251,6 +251,23 @@ async function takeEarly(path: string): Promise<Response | null> {
   return response?.ok ? response : null;
 }
 
+/**
+ * The team's AI providers, if index.html asked for them by the address's team slug and the
+ * answer is in (or arrives within `waitMs`): the page can then draw "no AI key" with its first
+ * paint instead of pushing itself down a moment later.
+ */
+export async function takeEarlyProviders(
+  slug: string,
+  waitMs = 400,
+): Promise<AvailableProviders | null> {
+  const response = await Promise.race([
+    takeEarly(`/providers?teamSlug=${encodeURIComponent(slug)}`),
+    new Promise<null>((resolve) => setTimeout(() => resolve(null), waitMs)),
+  ]);
+  if (!response) return null;
+  return (await response.json().catch(() => null)) as AvailableProviders | null;
+}
+
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   // Signing in, up or out changes whose answers these would be.
   if (/^\/auth\/(login|register|logout)/.test(path)) dropEarly();

@@ -967,7 +967,7 @@ export async function buildServer(config: ServerConfig): Promise<ZelyqServer> {
   registerSkillRoutes(app, { skillUploads, access });
   registerAiReadinessRoutes(app, { settings, access });
   registerTeamSkillRoutes(app, { teamSkills, access });
-  registerProviderRoutes(app, { agent, access, settings });
+  registerProviderRoutes(app, { agent, access, settings, teams: store.teams });
   registerPlanRoutes(app, { usage, access, store });
   const directory = new AdminDirectory(store, auth, accounts, usage);
   // Support (with the team's permission to look inside) and feature switches.
