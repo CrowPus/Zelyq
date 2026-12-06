@@ -1081,11 +1081,12 @@ export class ContainerRuntimeDriver implements RuntimeDriver {
    * `node` is always present in the image; `curl`/`wget` are not.
    */
   private async probeInContainer(name: string, port: number): Promise<boolean> {
-    const script =
-      `node -e "const s=require('net').connect(${port},'127.0.0.1');` +
-      `s.on('connect',()=>{s.destroy();process.exit(0)});s.on('error',()=>process.exit(1));` +
-      `setTimeout(()=>process.exit(1),3000)"`;
-    const result = await this.engineRun(["exec", name, "bash", "-c", script], 5_000);
+    if (!Number.isInteger(port) || port < 1 || port > 65_535) return false;
+    // No shell: node runs directly, and the port arrives as an argument, not as code.
+    const result = await this.engineRun(
+      ["exec", name, "node", "-e", PORT_PROBE, String(port)],
+      5_000,
+    );
     return result.exitCode === 0;
   }
 
@@ -2009,6 +2010,12 @@ function chained<T>(
   );
   return run;
 }
+
+/** Exits 0 once a TCP connection to 127.0.0.1:<argv port> opens, 1 otherwise. */
+const PORT_PROBE =
+  "const s=require('net').connect(Number(process.argv[1]),'127.0.0.1');" +
+  "s.on('connect',()=>{s.destroy();process.exit(0)});s.on('error',()=>process.exit(1));" +
+  "setTimeout(()=>process.exit(1),3000)";
 
 /** The last lines of a dev server's output, for a failure message. */
 function lastLines(log: string, count = 5): string {
