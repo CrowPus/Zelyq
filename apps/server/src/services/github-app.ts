@@ -1080,7 +1080,9 @@ export class GitHubAppService {
       const key = `${row.id}:${repo.owner.toLowerCase()}/${repo.name.toLowerCase()}`;
       const known = this.access.get(key);
       let ok: boolean;
-      if (known && this.now() - known.at < 10 * 60_000) {
+      // A yes is kept for ten minutes; a no for thirty seconds, so a repository made on
+      // GitHub, or access granted there, works straight after instead of ten minutes later.
+      if (known && this.now() - known.at < (known.ok ? 10 * 60_000 : 30_000)) {
         ok = known.ok;
       } else {
         const response = await this.fetch(

@@ -709,6 +709,50 @@ test("sign-in app: tokens only for repositories the person can push to; the pick
   assert.equal(await github.tokenFor(teamId, "https://github.com/acme/shop"), null);
 });
 
+// A repository made on GitHub right after Zelyq looked for it, and found nothing, was out of
+// reach for ten minutes: the "no" was remembered as long as a "yes".
+test("sign-in app: a no from GitHub is asked again after thirty seconds, a yes is kept", async () => {
+  const { user, teamId } = await person("fresh");
+  let now = Date.now();
+  const fresh = {
+    method: "GET",
+    path: /^\/repos\/Ada\/fresh$/,
+    status: 404,
+    json: { message: "Not Found" } as unknown,
+  };
+  const gh = fakeGitHub([
+    fresh,
+    {
+      method: "POST",
+      path: /^\/login\/oauth\/access_token$/,
+      json: { access_token: "gho_fresh", scope: "repo,workflow,admin:repo_hook,read:org" },
+    },
+    { method: "GET", path: /^\/user$/, json: { login: "Ada", avatar_url: null } },
+  ]);
+  const github = new GitHubAppService(store, secrets, {
+    env: OAUTH_ENV,
+    fetch: gh.fetch,
+    now: () => now,
+  });
+  const { url } = await github.beginConnect(user, teamId);
+  await github.completeConnect(user, "code", null, new URL(url).searchParams.get("state"));
+  const asked = () => gh.calls.filter((call) => call.url.endsWith("/repos/Ada/fresh")).length;
+
+  assert.equal(await github.tokenFor(teamId, "https://github.com/Ada/fresh"), null);
+  // The repository is made on GitHub.
+  fresh.status = 200;
+  fresh.json = { permissions: { push: true } };
+  now += 10_000;
+  assert.equal(await github.tokenFor(teamId, "https://github.com/Ada/fresh"), null);
+  assert.equal(asked(), 1);
+  now += 25_000;
+  assert.equal(await github.tokenFor(teamId, "https://github.com/Ada/fresh"), "gho_fresh");
+  assert.equal(asked(), 2);
+  now += 5 * 60_000;
+  assert.equal(await github.tokenFor(teamId, "https://github.com/Ada/fresh"), "gho_fresh");
+  assert.equal(asked(), 2);
+});
+
 test("sign-in app: a webhook goes on GitHub only from a public address and for a reachable repository", async () => {
   const { user, teamId, gh, github, state } = await oauthConnected("hook", [
     { method: "GET", path: /^\/repos\/acme\/shop$/, json: { permissions: { push: true } } },

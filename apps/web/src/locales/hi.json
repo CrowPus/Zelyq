@@ -3706,5 +3706,7 @@
   "No earlier chats yet. Start one with New chat at the top of the chat.": "अभी कोई पिछली चैट नहीं। चैट के ऊपर नई चैट से एक शुरू करें।",
   "(no messages)": "(कोई संदेश नहीं)",
   "messages": "संदेश",
-  "That chat is not part of this app.": "वह चैट इस ऐप का हिस्सा नहीं है।"
+  "That chat is not part of this app.": "वह चैट इस ऐप का हिस्सा नहीं है।",
+  "The team’s GitHub ({accounts}) cannot push to this repository. Paste a token below, or connect the account that owns it in Team settings → Integrations.": "टीम का GitHub ({accounts}) इस रिपॉज़िटरी में पुश नहीं कर सकता। नीचे टोकन चिपकाएँ, या टीम सेटिंग्स → इंटीग्रेशन में उस खाते को जोड़ें जिसकी यह रिपॉज़िटरी है।",
+  "The team’s connected account cannot push to this repository. Paste a token below, or connect the account that owns it in Team settings → Integrations.": "टीम का जुड़ा हुआ खाता इस रिपॉज़िटरी में पुश नहीं कर सकता। नीचे टोकन चिपकाएँ, या टीम सेटिंग्स → इंटीग्रेशन में उस खाते को जोड़ें जिसकी यह रिपॉज़िटरी है।"
 }

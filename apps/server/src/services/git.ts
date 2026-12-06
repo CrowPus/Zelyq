@@ -1368,8 +1368,9 @@ export function remoteFailure(
     return ZelyqError.badRequest(
       token
         ? `That token was refused. Check it has ${access} to this repository and has not expired.`
-        : `This repository needs a token with ${access}. Create one and paste it into the token ` +
-            "field.",
+        : `This repository needs a token with ${access}. Paste one into the token field, or ` +
+            "connect a GitHub, GitLab or Bitbucket account that can push to it in Team settings → " +
+            "Integrations.",
     );
   }
   if (/repository not found|not found|does not exist/i.test(output)) {

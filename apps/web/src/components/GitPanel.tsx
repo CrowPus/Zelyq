@@ -11,7 +11,7 @@ import {
 import { type ReactNode, useState } from "react";
 import { Link } from "react-router-dom";
 import { useTeamGitHub } from "../hooks/useTeamGitHub";
-import { ApiError, api } from "../lib/api";
+import { ApiError, api, type GitHubConnection } from "../lib/api";
 import { t } from "../lib/i18n";
 import { teamHref } from "../lib/routes";
 import { BrandIcon } from "./BrandIcon";
@@ -136,8 +136,22 @@ function GitBody({
           : {};
   const [remoteUrl, setRemoteUrl] = useState("");
   const github = useTeamGitHub(teamId);
+  const address = state.remote ?? remoteUrl;
+  /**
+   * Asked of the server, which asks the host: with GitHub connected by sign-in the screen
+   * can only tell that *some* account is connected, not that it can push to this repository.
+   */
+  const reach = useQuery({
+    queryKey: ["git-reach", projectId, address],
+    queryFn: () => api.gitReach(projectId, address || undefined),
+    enabled: github.covers(address),
+    staleTime: 30_000,
+    retry: false,
+  });
   /** The team's GitHub reaches this app's repository: no token to give. */
-  const covered = github.covers(state.remote ?? remoteUrl);
+  const covered = github.covers(address) && reach.data?.reaches !== false;
+  /** Something is connected, and the host said it cannot push here. */
+  const notReached = github.covers(address) && reach.data?.reaches === false;
   const hasCredential =
     covered || (source === "vault" ? Boolean(vaultName) : Boolean(token.trim()));
   const [prTitle, setPrTitle] = useState("");
@@ -326,15 +340,18 @@ function GitBody({
           {covered ? (
             <ConnectedNote />
           ) : (
-            <TokenField
-              value={token}
-              onChange={setToken}
-              teamId={teamId}
-              source={source}
-              onSource={setSource}
-              vaultName={vaultName}
-              onVaultName={setVaultName}
-            />
+            <>
+              {notReached && <NotReachedNote accounts={github.connections} />}
+              <TokenField
+                value={token}
+                onChange={setToken}
+                teamId={teamId}
+                source={source}
+                onSource={setSource}
+                vaultName={vaultName}
+                onVaultName={setVaultName}
+              />
+            </>
           )}
 
           <div className="flex flex-wrap gap-1.5">
@@ -539,16 +556,19 @@ function GitBody({
           {covered ? (
             <ConnectedNote />
           ) : (
-            <TokenField
-              value={token}
-              onChange={setToken}
-              teamId={teamId}
-              source={source}
-              onSource={setSource}
-              vaultName={vaultName}
-              onVaultName={setVaultName}
-              required
-            />
+            <>
+              {notReached && <NotReachedNote accounts={github.connections} />}
+              <TokenField
+                value={token}
+                onChange={setToken}
+                teamId={teamId}
+                source={source}
+                onSource={setSource}
+                vaultName={vaultName}
+                onVaultName={setVaultName}
+                required
+              />
+            </>
           )}
           <div className="flex justify-end gap-1.5">
             <Button size="sm" variant="ghost" onClick={() => setPane("main")} type="button">
@@ -619,6 +639,30 @@ function ConnectedNote() {
     <p className="flex items-center gap-1.5 text-2xs text-fg-secondary">
       <BrandIcon brand="github" size={12} className="text-fg-muted" />
       {t("Connected through the team’s GitHub: no token needed.")}
+    </p>
+  );
+}
+
+/**
+ * GitHub is connected, but GitHub says that account cannot push to this repository: the
+ * commonest reason is a repository on another account. Said, so the token field that
+ * follows is not a mystery.
+ */
+function NotReachedNote({ accounts }: { accounts: GitHubConnection[] }) {
+  const names = accounts.map((one) => one.account.login).join(", ");
+  return (
+    <p className="flex items-start gap-1.5 text-2xs text-fg-secondary">
+      <BrandIcon brand="github" size={12} className="mt-0.5 shrink-0 text-fg-muted" />
+      <span>
+        {names
+          ? t(
+              "The team’s GitHub ({accounts}) cannot push to this repository. Paste a token below, or connect the account that owns it in Team settings → Integrations.",
+              { accounts: names },
+            )
+          : t(
+              "The team’s connected account cannot push to this repository. Paste a token below, or connect the account that owns it in Team settings → Integrations.",
+            )}
+      </span>
     </p>
   );
 }

@@ -170,6 +170,31 @@ test("the sign-in app connects GitHub: Zelyq's own state, the code back through 
   assert.doesNotMatch(JSON.stringify(team), /gho_owner/);
 });
 
+// The Git panel said "no token needed" whenever any GitHub was connected, then the push
+// failed asking for a token in a field it had hidden. It now asks this, and GitHub answers.
+test("the Git panel learns from GitHub whether the team's GitHub can push to the app's repository", async () => {
+  const created = await as(owner, "POST", "/api/projects", { name: "Reach", teamId });
+  assert.equal(created.statusCode, 201, created.body);
+  const projectId = created.json().project.id;
+
+  const none = await as(editor, "GET", `/api/projects/${projectId}/git/reach`);
+  assert.deepEqual(none.json(), { reaches: false });
+
+  await as(owner, "PUT", `/api/projects/${projectId}/git/remote`, {
+    gitUrl: "https://github.com/acme/shop.git",
+  });
+  assert.deepEqual((await as(editor, "GET", `/api/projects/${projectId}/git/reach`)).json(), {
+    reaches: true,
+  });
+  // An address typed but not saved yet, on an account this GitHub cannot push to.
+  const other = await as(
+    editor,
+    "GET",
+    `/api/projects/${projectId}/git/reach?url=${encodeURIComponent("https://github.com/someone/private.git")}`,
+  );
+  assert.deepEqual(other.json(), { reaches: false });
+});
+
 test("a push trigger on a connected repository gets its webhook put on GitHub by Zelyq", async () => {
   const created = await as(owner, "POST", `/api/teams/${teamId}/pipelines`, {
     source: `name: Shop CI

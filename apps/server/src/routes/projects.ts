@@ -356,6 +356,25 @@ export function registerProjectRoutes(
   });
 
   /**
+   * Whether the team's connected GitHub, GitLab or Bitbucket can push to this app's
+   * repository, as the host itself answers it. The Git panel shows "no token needed" only on
+   * a yes: with GitHub connected by sign-in the screen alone cannot know, and saying it
+   * wrongly left people with no token field and an error asking for one.
+   */
+  app.get<{ Params: { id: string }; Querystring: { url?: string } }>(
+    "/api/projects/:id/git/reach",
+    { config: { rateLimit: { max: 30, timeWindow: "1 minute" } } },
+    async (request) => {
+      const user = access.requireUser(request);
+      const { project } = await access.requireProject(user, request.params.id, "editor");
+      const remote = request.query.url?.trim() || (await deps.projects.git.remoteUrl(project.id));
+      if (!remote || !deps.github) return { reaches: false };
+      const token = await deps.github.tokenFor(project.teamId, remote).catch(() => null);
+      return { reaches: Boolean(token) };
+    },
+  );
+
+  /**
    * Where the project pushes to. A `PUT` rather than a `POST` because there is
    * only ever one remote and this sets it — see `GitService` for why a second
    * one is not offered at all.

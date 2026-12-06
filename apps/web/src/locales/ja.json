@@ -3706,5 +3706,7 @@
   "No earlier chats yet. Start one with New chat at the top of the chat.": "以前のチャットはまだありません。チャット上部の「新しいチャット」から始められます。",
   "(no messages)": "（メッセージなし）",
   "messages": "件のメッセージ",
-  "That chat is not part of this app.": "そのチャットはこのアプリのものではありません。"
+  "That chat is not part of this app.": "そのチャットはこのアプリのものではありません。",
+  "The team’s GitHub ({accounts}) cannot push to this repository. Paste a token below, or connect the account that owns it in Team settings → Integrations.": "チームの GitHub（{accounts}）はこのリポジトリにプッシュできません。下にトークンを貼り付けるか、チーム設定 → 連携でこのリポジトリを所有するアカウントを接続してください。",
+  "The team’s connected account cannot push to this repository. Paste a token below, or connect the account that owns it in Team settings → Integrations.": "チームの接続済みアカウントはこのリポジトリにプッシュできません。下にトークンを貼り付けるか、チーム設定 → 連携でこのリポジトリを所有するアカウントを接続してください。"
 }
