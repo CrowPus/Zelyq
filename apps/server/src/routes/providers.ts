@@ -1,3 +1,5 @@
+import { ZelyqError } from "@zelyq/core";
+import type { Store } from "@zelyq/db";
 import type { FastifyInstance } from "fastify";
 import type { AccessControl } from "../services/access.js";
 import type { AgentClient } from "../services/agent-client.js";
@@ -11,12 +13,25 @@ import type { SettingsService } from "../services/settings.js";
  */
 export function registerProviderRoutes(
   app: FastifyInstance,
-  deps: { agent: AgentClient; access: AccessControl; settings: SettingsService },
+  deps: {
+    agent: AgentClient;
+    access: AccessControl;
+    settings: SettingsService;
+    teams?: Pick<Store["teams"], "findBySlug">;
+  },
 ): void {
   app.get("/api/providers", async (request) => {
     const user = deps.access.requireUser(request);
     // For a team: whether it has a key, its own or the server's it may use.
-    const teamId = (request.query as { teamId?: string } | undefined)?.teamId ?? null;
+    const query = (request.query ?? {}) as { teamId?: string; teamSlug?: string };
+    // By the team's address too: index.html asks with the slug from the URL while it is still
+    // asking who is signed in, instead of waiting for that answer to learn the team's id.
+    let teamId = query.teamId ?? null;
+    if (!teamId && query.teamSlug && deps.teams) {
+      const team = await deps.teams.findBySlug(query.teamSlug.toLowerCase());
+      if (!team) throw ZelyqError.notFound("Team", query.teamSlug);
+      teamId = team.id;
+    }
     if (teamId) await deps.access.requireTeamRole(user, teamId, "viewer");
     // For a team: its own provider choice, keys and model lists.
     return deps.settings.forTeam(teamId, async () => {
