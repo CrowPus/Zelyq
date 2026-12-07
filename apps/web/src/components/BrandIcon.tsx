@@ -1,6 +1,40 @@
-import { BRANDS, type Brand, type BrandShape } from "./brand-shapes";
+import { useEffect, useState } from "react";
+import type { Brand, BrandShape } from "./brand-shapes";
 
 export type { Brand };
+
+/**
+ * The logos are 21 KB compressed, and the app's frame shows one on every page: imported here,
+ * every page downloaded all of them before it could draw anything (on a phone on 4G that held
+ * the first paint back). They are fetched after the page is up instead, once, and each logo
+ * keeps its exact space until they arrive, so nothing moves.
+ */
+let shapes: Record<Brand, BrandShape> | null = null;
+let loading: Promise<Record<Brand, BrandShape>> | null = null;
+function loadShapes(): Promise<Record<Brand, BrandShape>> {
+  loading ??= import("./brand-shapes").then((module) => {
+    shapes = module.BRANDS;
+    return shapes;
+  });
+  return loading;
+}
+
+function useShapes(): Record<Brand, BrandShape> | null {
+  const [loaded, setLoaded] = useState(shapes);
+  useEffect(() => {
+    if (loaded) return;
+    let live = true;
+    loadShapes()
+      .then((all) => live && setLoaded(all))
+      .catch(() => {
+        loading = null; // A failed download is tried again by the next logo drawn.
+      });
+    return () => {
+      live = false;
+    };
+  }, [loaded]);
+  return loaded;
+}
 
 /**
  * Another product's logo, in the text colour, at the size of a 14 px Lucide icon by default. With
@@ -22,13 +56,13 @@ export function BrandIcon({
   title?: string | true;
   className?: string;
 }) {
-  const shape: BrandShape = BRANDS[brand];
+  const shape = useShapes()?.[brand];
   // In its own colour; a black-by-brand logo takes the text colour.
-  const color = mono ? undefined : shape.color;
-  const label = title === true ? shape.title : title;
+  const color = mono || !shape ? undefined : shape.color;
+  const label = title === true ? shape?.title : title;
   return (
     <svg
-      viewBox={shape.viewBox}
+      viewBox={shape?.viewBox ?? "0 0 24 24"}
       width={size}
       height={size}
       fill="currentColor"
@@ -39,7 +73,7 @@ export function BrandIcon({
       aria-label={label}
     >
       {label && <title>{label}</title>}
-      {shape.paths.map((path) => (
+      {shape?.paths.map((path) => (
         <path
           key={path.d.slice(0, 32)}
           d={path.d}
