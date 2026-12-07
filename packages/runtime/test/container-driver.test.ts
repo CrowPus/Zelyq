@@ -22,7 +22,7 @@ import { LocalRuntimeDriver } from "../src/local.js";
 
 const scratch = path.join(os.tmpdir(), `zelyq-container-test-${Date.now()}`);
 /**
- * Every port this file names (4700–4850) moved together to a block nothing on this machine is
+ * Every port this file names (4700–4860) moved together to a block nothing on this machine is
  * using: the machine that runs these tests may also run a Zelyq whose previews hold ports in the
  * 4700s, and a fixed port taken by it failed a test with "No free port available".
  */
@@ -42,7 +42,7 @@ async function freeShift(low: number, high: number): Promise<number> {
   }
   return 0;
 }
-const SHIFT = await freeShift(4700, 4850);
+const SHIFT = await freeShift(4700, 4860);
 const at = (port: number) => port + SHIFT;
 const HOST_SERVICE_PORT = at(4795);
 
@@ -1242,6 +1242,65 @@ test("a failed start's output is in the error and still readable after its conta
     assert.match(await driver.previewLogs("prj_preview_kept_log"), /missing API_URL/);
   } finally {
     await driver.removeProject("prj_preview_kept_log").catch(() => undefined);
+    await driver.dispose().catch(() => undefined);
+  }
+});
+
+function gvisorAvailable(): boolean {
+  try {
+    return execFileSync("docker", ["info", "--format", "{{json .Runtimes}}"], {
+      stdio: "pipe",
+      timeout: 15_000,
+    })
+      .toString()
+      .includes('"runsc"');
+  } catch {
+    return false;
+  }
+}
+
+// Found on production: under gVisor a dev server is never told of a file written from outside
+// the sandbox, which is where Zelyq writes every edit. Vite and Expo wait for that event, so no
+// edit showed until the preview restarted. This dev server, like theirs, learns of an edit only
+// from the event.
+test("under gVisor, a dev server is told of an edit Zelyq writes", {
+  skip: !hasEngine || !gvisorAvailable(),
+}, async () => {
+  const driver = new ContainerRuntimeDriver(previewConfig([4851, 4854]), {
+    blockMetadataEndpoint: false,
+    sandbox: { strict: false, runtime: "runsc", dns: [] },
+  });
+  try {
+    await driver.ensureProject("prj_preview_gvisor_watch");
+    await driver.scaffold("prj_preview_gvisor_watch", [
+      {
+        path: "package.json",
+        content: JSON.stringify({ name: "x", scripts: { dev: "node server.js" } }),
+      },
+      { path: "src/page.txt", content: "first" },
+      {
+        path: "server.js",
+        content:
+          "const fs=require('fs');let seen='nothing';" +
+          "fs.watch('src',(_,f)=>{seen=fs.readFileSync('src/'+f,'utf8')});" +
+          "require('http').createServer((_,res)=>res.end(seen))" +
+          ".listen(process.env.PORT,'0.0.0.0',()=>console.log('ready on '+process.env.PORT));",
+      },
+    ]);
+    const started = await driver.startPreview("prj_preview_gvisor_watch");
+    assert.equal(started.status, "running", JSON.stringify(started));
+    const page = async () => await (await fetch(`http://127.0.0.1:${started.port}/`)).text();
+    assert.equal(await page(), "nothing");
+
+    await driver.writeFile("prj_preview_gvisor_watch", "src/page.txt", "edited");
+    let shown = "";
+    for (let tries = 0; tries < 30 && shown !== "edited"; tries++) {
+      await new Promise((resolve) => setTimeout(resolve, 200));
+      shown = await page();
+    }
+    assert.equal(shown, "edited", "the dev server saw the edit without a restart");
+  } finally {
+    await driver.removeProject("prj_preview_gvisor_watch").catch(() => undefined);
     await driver.dispose().catch(() => undefined);
   }
 });

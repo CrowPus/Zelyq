@@ -32,6 +32,7 @@ import { looksOutOfMemory, oomKillCount, outOfMemoryMessage } from "./preview-fa
 import {
   ensureSandbox,
   ensureSandboxNetwork,
+  isPlainRuntime,
   NO_SANDBOX,
   SANDBOX_NETWORK,
   type SandboxOptions,
@@ -316,6 +317,8 @@ export class ContainerRuntimeDriver implements RuntimeDriver {
   private readonly previewUrlTemplate: string | undefined;
   /** Projects whose container this process has already started. */
   private readonly started = new Set<string>();
+  /** Files written from the host that the dev server in the sandbox is about to be told of. */
+  private readonly unannounced = new Map<string, Set<string>>();
   /** See `ContainerOptions.keepPreviewsOnShutdown`. */
   private readonly keepPreviewsOnShutdown: boolean;
   /**
@@ -658,16 +661,18 @@ export class ContainerRuntimeDriver implements RuntimeDriver {
   readFile(projectId: string, path: string): Promise<FileContent> {
     return this.local.readFile(projectId, path);
   }
-  writeFile(
+  async writeFile(
     projectId: string,
     path: string,
     content: string,
     encoding?: "utf8" | "base64",
   ): Promise<void> {
-    return this.local.writeFile(projectId, path, content, encoding);
+    await this.local.writeFile(projectId, path, content, encoding);
+    this.announceChange(projectId, path);
   }
-  deleteFile(projectId: string, path: string): Promise<void> {
-    return this.local.deleteFile(projectId, path);
+  async deleteFile(projectId: string, path: string): Promise<void> {
+    await this.local.deleteFile(projectId, path);
+    this.announceChange(projectId, parentOf(path));
   }
   createSnapshot(projectId: string, label: string): Promise<Snapshot> {
     return this.local.createSnapshot(projectId, label);
@@ -683,8 +688,45 @@ export class ContainerRuntimeDriver implements RuntimeDriver {
     return this.local.readSnapshotFile(projectId, snapshotId, path);
   }
 
-  restoreSnapshotFile(projectId: string, snapshotId: string, path: string): Promise<void> {
-    return this.local.restoreSnapshotFile(projectId, snapshotId, path);
+  async restoreSnapshotFile(projectId: string, snapshotId: string, path: string): Promise<void> {
+    await this.local.restoreSnapshotFile(projectId, snapshotId, path);
+    this.announceChange(projectId, path);
+  }
+
+  /**
+   * Files are written from the host, into the folder the container has mounted. Under plain
+   * Docker the dev server inside is told at once and shows the edit. Under gVisor it is never
+   * told: gVisor delivers no file events for changes made outside the sandbox (measured on
+   * production: plain Docker saw the edit, gVisor saw nothing until it read the file again).
+   * Vite, Metro and the rest wait for that event, so no edit showed until the preview restarted.
+   *
+   * Touching the changed file from inside the sandbox makes gVisor raise the event the dev server
+   * is waiting for, and it reads the new content. Only under a runtime of its own (gVisor): plain
+   * Docker already raises it, and a second event would only rebuild twice. Changes that come
+   * close together are announced together, in one command.
+   */
+  private announceChange(projectId: string, file: string): void {
+    // Tried whether or not this process has seen the container yet (previews outlive a
+    // restart of Zelyq); with no container running, the command just fails.
+    if (isPlainRuntime(this.sandbox.runtime)) return;
+    const pending = this.unannounced.get(projectId);
+    if (pending) {
+      pending.add(file);
+      return;
+    }
+    this.unannounced.set(projectId, new Set([file]));
+    setTimeout(() => {
+      const paths = [...(this.unannounced.get(projectId) ?? [])];
+      this.unannounced.delete(projectId);
+      const inside = paths
+        .map((one) => path.posix.join(CONTAINER_WORKSPACE, path.posix.normalize(`/${one}`)))
+        .filter((one) => one === CONTAINER_WORKSPACE || one.startsWith(`${CONTAINER_WORKSPACE}/`));
+      if (inside.length === 0) return;
+      void this.engineRun(
+        ["exec", containerName(projectId), "touch", "-c", "--", ...inside],
+        10_000,
+      ).catch(() => undefined);
+    }, 50).unref();
   }
   archive(projectId: string): Promise<Buffer> {
     return this.local.archive(projectId);
@@ -788,8 +830,8 @@ export class ContainerRuntimeDriver implements RuntimeDriver {
       const command = manifest
         ? "exec node .zelyq/supervisor.mjs"
         : (options.command ?? (await detectDevCommand(root, port, "0.0.0.0")));
-      const env = {
-        ...agentCommandEnv(options.env),
+      const env: Record<string, string> = {
+        ...previewCommandEnv(agentCommandEnv(options.env)),
         PORT: String(port),
         HOST: "0.0.0.0",
         ...(manifest ? { ZELYQ_BACKEND_ENV: JSON.stringify(options.backendEnv ?? {}) } : {}),
@@ -2021,4 +2063,25 @@ const PORT_PROBE =
 function lastLines(log: string, count = 5): string {
   const last = log.trim().split("\n").slice(-count).join("\n");
   return last ? ` Its last lines:\n${last}` : "";
+}
+
+/** Where a project's folder is mounted in its container. */
+const CONTAINER_WORKSPACE = "/workspace";
+
+/** The folder a path is in ("." for one at the top). */
+function parentOf(file: string): string {
+  const parent = path.posix.dirname(file.replace(/\\/g, "/"));
+  return parent === "" ? "." : parent;
+}
+
+/**
+ * The environment a preview's dev server runs in: the agent's commands' own, without `CI`.
+ * Commands want it (no spinners, no prompts); a dev server must not have it: Expo's Metro reads
+ * it as "reloads are disabled" and stops watching files, so an edit showed only after a restart.
+ * A preview has no terminal, so nothing prompts without it. BROWSER=none: a dev server that
+ * opens a browser on start (Expo's --web) has none to open here.
+ */
+export function previewCommandEnv(env: Record<string, string>): Record<string, string> {
+  const { CI: _ci, ...rest } = env;
+  return { ...rest, BROWSER: "none" };
 }

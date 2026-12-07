@@ -33,10 +33,34 @@ test("next is unchanged — port, hostname", async () => {
 
 test("066: expo in dependencies → npm run dev -- --port <n>, no host/strictPort flags", async () => {
   const dir = await withManifest({
-    scripts: { dev: "cross-env CI=1 expo start --web" },
+    scripts: { dev: "cross-env EXPO_NO_TELEMETRY=1 expo start --web" },
     dependencies: { expo: "~52.0.0", "expo-router": "~4.0.0" },
   });
   assert.equal(await detectDevCommand(dir, 4321, "0.0.0.0"), "npm run dev -- --port 4321");
+});
+
+test("an expo script that sets CI=1 runs without it, so edits show without a restart", async () => {
+  // CI=1 is Metro's "reloads are disabled": the Expo starter carried it, and apps made from it
+  // still do.
+  const dir = await withManifest({
+    scripts: { dev: "cross-env CI=1 EXPO_NO_TELEMETRY=1 DOTSLASH_CACHE=x expo start --web" },
+    dependencies: { expo: "~57.0.0" },
+  });
+  assert.equal(
+    await detectDevCommand(dir, 4321, "0.0.0.0"),
+    "npx --no-install cross-env EXPO_NO_TELEMETRY=1 DOTSLASH_CACHE=x expo start --web --port 4321",
+  );
+});
+
+test("the Expo starter's own preview script does not switch watching off", async () => {
+  const template = JSON.parse(
+    await fs.readFile(
+      path.join(import.meta.dirname, "../../../templates/expo-react-native/package.json"),
+      "utf8",
+    ),
+  ) as { scripts: Record<string, string> };
+  assert.doesNotMatch(template.scripts.dev ?? "", /\bCI=/);
+  assert.doesNotMatch(template.scripts.start ?? "", /\bCI=/);
 });
 
 test("066: expo named only in the dev script still detects", async () => {
@@ -55,4 +79,12 @@ test("066: expo does not shadow vite when both somehow appear (vite wins, unchan
 test("an unrecognised dev server: bare npm run dev, PORT/HOST left to the env", async () => {
   const dir = await withManifest({ scripts: { dev: "node server.js" } });
   assert.equal(await detectDevCommand(dir, 5000, "127.0.0.1"), "npm run dev");
+});
+
+test("a preview's dev server runs without CI, and opens no browser", async () => {
+  const { previewCommandEnv } = await import("../src/container.js");
+  const env = previewCommandEnv({ CI: "1", NO_COLOR: "1", PATH: "/bin" });
+  assert.equal(env.CI, undefined);
+  assert.equal(env.BROWSER, "none");
+  assert.equal(env.NO_COLOR, "1");
 });

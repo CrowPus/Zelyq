@@ -94,6 +94,13 @@ export async function registerPreviewProxy(
       rewriteRequestHeaders: (original, headers) => ({
         ...headers,
         host: `127.0.0.1:${target.port}`,
+        // The page's own requests say they come from the preview's address, which the dev
+        // server, told it is at 127.0.0.1, takes for another site: Expo refused them
+        // ("Unauthorized request from https://shop-a1b2c3…"), the app's sign-in among them.
+        // From the preview's own page, the origin is the one the dev server is told it has.
+        ...(sameSite(headers.origin, original.headers.host)
+          ? { origin: `http://127.0.0.1:${target.port}` }
+          : {}),
         "x-forwarded-host": original.headers.host ?? "",
         "x-forwarded-proto": original.protocol,
       }),
@@ -252,7 +259,16 @@ function proxyWebSocket(
   });
 }
 
-/** What a visitor sees when the preview behind an address is not running. */
+/** Whether a request's Origin is the preview's own address (not another site's). */
+function sameSite(origin: string | string[] | undefined, host: string | undefined): boolean {
+  if (typeof origin !== "string" || !host) return false;
+  try {
+    return new URL(origin).host === host;
+  } catch {
+    return false;
+  }
+}
+
 /** A person opening the page, not a script asking for something in it. */
 function isPageVisit(headers: Record<string, string | string[] | undefined>): boolean {
   const mode = headers["sec-fetch-mode"];

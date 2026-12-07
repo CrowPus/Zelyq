@@ -587,6 +587,9 @@ export class LocalRuntimeDriver implements RuntimeDriver {
           ...cleanProcessEnv(),
           PATH: this.commandPath(),
           NODE_ENV: "development",
+          // A dev server that opens a browser on start (Expo's --web) must not open one on
+          // the machine Zelyq runs on.
+          BROWSER: "none",
           ...options.env,
           ...(manifest ? { ZELYQ_BACKEND_ENV: JSON.stringify(options.backendEnv ?? {}) } : {}),
           PORT: String(port),
@@ -1302,9 +1305,20 @@ export async function detectDevCommand(root: string, port: number, host: string)
   // SDK 50 — one port, iframe-able like any other preview. It takes `--port`;
   // it has no equivalent of Vite's `--host <addr>` / `--strictPort` (its
   // `--host` picks lan/tunnel/localhost, not an address), so binding is left
-  // to the PORT/HOST env `startPreview` already sets. The template's own
-  // `dev` script carries `CI=1` so Expo does not prompt.
+  // to the PORT/HOST env `startPreview` already sets. It does not prompt: a
+  // preview has no terminal.
   if (/\bexpo\b/.test(body) || "expo" in deps) {
+    // `CI=1` in the script switches Metro's file watching off ("reloads are
+    // disabled"), so no edit showed until the preview restarted. Apps made from
+    // the Expo starter before it dropped it still carry it: the script is run
+    // without it.
+    const watched = body
+      .replace(/(^|\s)CI=(1|true)(?=\s)/g, "$1")
+      .replace(/\s+/g, " ")
+      .trim();
+    if (watched !== body.trim() && /^cross-env\s/.test(watched)) {
+      return `npx --no-install ${watched} --port ${port}`;
+    }
     return `${runner} -- --port ${port}`;
   }
 
