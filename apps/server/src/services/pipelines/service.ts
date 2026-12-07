@@ -68,7 +68,7 @@ export class PipelineService {
   /** The team's installed plugins, for checking `plugin:` steps. */
   plugins: Pick<PipelinePluginService, "find"> | null = null;
   /** Reads a pipeline file kept in its repository. */
-  repoFiles: Pick<RepoFiles, "read" | "defaultBranch"> = new RepoFiles();
+  repoFiles: Pick<RepoFiles, "read" | "defaultBranch" | "heads"> = new RepoFiles();
 
   constructor(
     private readonly store: Store,
@@ -529,6 +529,24 @@ export class PipelineService {
       { note: `From the repository (${path})` },
     );
     return true;
+  }
+
+  /**
+   * The branches of a pipeline's repository (`source: repo:`) and their latest
+   * commits, read with the same token a run would use; null when the pipeline has
+   * no repository or it cannot be read.
+   */
+  async branchHeads(
+    pipeline: PipelineRow,
+  ): Promise<{ repo: string; heads: Map<string, string> } | null> {
+    const parsed = parsePipelineFile(await this.withTemplates(pipeline.teamId, pipeline.source));
+    const source = parsed.ok ? parsed.file.source : undefined;
+    if (!source?.repo || !/^https:\/\//.test(source.repo)) return null;
+    const token = await this.repoToken(pipeline.teamId, source.token, source.repo).catch(
+      () => null,
+    );
+    const heads = await this.repoFiles.heads(source.repo, token);
+    return heads ? { repo: source.repo, heads } : null;
   }
 
   private async repoToken(

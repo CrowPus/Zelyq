@@ -90,6 +90,26 @@ export class RepoFiles {
     }
   }
 
+  /**
+   * Every branch's latest commit, as a push would leave them; null when the
+   * repository cannot be read (wrong token, gone, host down).
+   */
+  async heads(repo: string, token: string | null): Promise<Map<string, string> | null> {
+    const dir = await mkdtemp(join(tmpdir(), "zelyq-repo-file-"));
+    try {
+      const listed = await this.git(dir, ["ls-remote", "--heads", repo], token, repo);
+      if (listed.code !== 0) return null;
+      const heads = new Map<string, string>();
+      for (const line of listed.stdout.split("\n")) {
+        const match = /^([0-9a-f]{40,64})\trefs\/heads\/(\S+)$/.exec(line);
+        if (match?.[1] && match[2]) heads.set(match[2], match[1]);
+      }
+      return heads;
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  }
+
   private git(
     cwd: string,
     args: string[],

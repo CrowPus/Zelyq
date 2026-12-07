@@ -196,8 +196,8 @@ export interface ZelyqServer {
   vault: Pick<VaultService, "resolve">;
   /** Exposed so tests can ask which credential Zelyq would actually use. */
   settings: SettingsService;
-  /** Exposed so tests can run the schedule at a chosen time, or say an app changed. */
-  pipelineTriggers: Pick<PipelineTriggerService, "tick" | "appChanged">;
+  /** Exposed so tests can run the schedule at a chosen time, read repositories, or say an app changed. */
+  pipelineTriggers: Pick<PipelineTriggerService, "tick" | "poll" | "appChanged">;
   /** Exposed so tests can run the clean-up at a chosen time. */
   pipelineEngine: Pick<PipelineEngine, "cleanUp" | "reporter">;
   /** Exposed so tests can read pipeline files from a local repository. */
@@ -1322,7 +1322,10 @@ export async function buildServer(config: ServerConfig): Promise<ZelyqServer> {
     await deploys.recover();
     await usage.loadRunsAtOnce();
     await pipelineEngine.start();
-    pipelineTriggers.start();
+    // Reading repositories on a timer would race the tests' own webhooks: tests call poll().
+    pipelineTriggers.start({
+      poll: (config.pipelineRepoCheck ?? true) && !process.env.NODE_TEST_CONTEXT,
+    });
     await moveChannelTokens().catch((error) =>
       app.log.error(error, "could not move Ops' chat tokens into Integrations"),
     );

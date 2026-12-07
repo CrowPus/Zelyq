@@ -2017,6 +2017,11 @@ export interface PipelineTriggerSummary {
   lastSkip: PipelineTriggerSkip | null;
   /** Push only: the address to give GitHub or GitLab. */
   webhookUrl: string | null;
+  /**
+   * Push only: whether Zelyq also reads the repository for new pushes (for a server
+   * GitHub cannot reach), when it last did, and when a webhook last arrived.
+   */
+  repoCheck: { on: boolean; readAt: string | null; hookAt: string | null } | null;
   createdAt: string;
 }
 

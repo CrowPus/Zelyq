@@ -24,6 +24,10 @@ import type { PipelineService } from "./service.js";
  * - **push**: GitHub or GitLab calls a webhook when someone pushes. The call
  *   is accepted only with the trigger's secret — GitHub signs the body with
  *   it, GitLab sends it as a token — and only for the branches listed.
+ *   Zelyq also reads the repository's branches itself, every minute, so a push
+ *   starts a run when the webhook cannot reach this server (a private network, a
+ *   changed address) or GitHub drops a delivery. Whichever sees a commit first
+ *   starts the run; the other finds it already seen.
  * - **schedule**: five-field cron, in UTC, checked every half minute. The last
  *   firing is stored, so a restart never fires the same minute twice.
  */
@@ -31,6 +35,10 @@ export class PipelineTriggerService {
   /** What the team's plan allows (set by the app); none: no limits. */
   limits?: Pick<UsageService, "check">;
   private timer: NodeJS.Timeout | null = null;
+  private polling = false;
+  /** Whether start() reads repositories (shown on each push trigger). */
+  private pollOn = false;
+  private lastPoll = 0;
 
   constructor(
     private readonly store: Store,
@@ -48,9 +56,18 @@ export class PipelineTriggerService {
     hook: { url: string; secret: string; pullRequests: boolean },
   ) => Promise<boolean>;
 
-  start(): void {
-    this.timer = setInterval(() => void this.tick(), 30_000);
-    void this.tick();
+  /** `poll`: also read push triggers' repositories every minute (off under tests, which call poll()). */
+  start(options: { poll?: boolean } = {}): void {
+    this.pollOn = options.poll !== false;
+    const beat = () => {
+      void this.tick();
+      if (options.poll !== false && Date.now() - this.lastPoll >= 55_000) {
+        this.lastPoll = Date.now();
+        void this.poll();
+      }
+    };
+    this.timer = setInterval(beat, 30_000);
+    beat();
   }
 
   stop(): void {
@@ -319,6 +336,15 @@ export class PipelineTriggerService {
     if (!branches.some((pattern) => branchMatches(pattern, branch))) {
       return this.skip(row, "branch", branch, `${branch} is not one of this trigger's branches.`);
     }
+    const watched = watchOf(row);
+    watched.hookAt = new Date().toISOString();
+    if (watched.started?.[branch] === commit) {
+      await this.keepWatch(row, watched);
+      return { status: 202, message: "Zelyq already started a run for this commit." };
+    }
+    // Seen even when the paths skip it below: reading the repository must not run it either.
+    watched.seen = { ...watched.seen, [branch]: commit };
+    await this.keepWatch(row, watched);
     // Paths: only when the push changed a matching file. A push too big for
     // the webhook to list every file runs anyway: one run too many is better
     // than a change that never ships.
@@ -423,6 +449,90 @@ export class PipelineTriggerService {
     return started;
   }
 
+  /**
+   * Reads the branches of every push trigger's repository and starts a run for
+   * each matching branch whose latest commit is new. A trigger's first read only
+   * remembers the branches. A trigger whose webhook arrived in the last day is
+   * read every ten minutes instead: its webhook works, the read is a safety net.
+   * Paths are not checked here (the changed files are not known): a push read
+   * this way runs, as one too big for the webhook to list would.
+   */
+  async poll(now = new Date()): Promise<number> {
+    if (this.polling) return 0;
+    this.polling = true;
+    let started = 0;
+    try {
+      const reads = new Map<string, Promise<Map<string, string> | null>>();
+      for (const row of await this.store.pipelines.triggers.listEnabled("push").catch(() => [])) {
+        try {
+          const watched = watchOf(row);
+          const hookRecent =
+            watched.hookAt && now.getTime() - Date.parse(watched.hookAt) < 24 * 3600_000;
+          if (
+            hookRecent &&
+            watched.readAt &&
+            now.getTime() - Date.parse(watched.readAt) < 10 * 60_000
+          )
+            continue;
+          const pipeline = await this.store.pipelines.pipelines.findById(row.pipelineId);
+          if (!pipeline) continue;
+          // One read per repository and team (the token is the team's).
+          const key = `${pipeline.teamId}\n${pipeline.source}`;
+          let read = reads.get(key);
+          if (!read) {
+            read = this.pipelines
+              .branchHeads(pipeline)
+              .then((found) => found?.heads ?? null)
+              .catch(() => null);
+            reads.set(key, read);
+          }
+          const heads = await read;
+          if (!heads) continue;
+          const config = JSON.parse(row.config) as { branches?: string[] };
+          const branches = config.branches ?? [];
+          // Never read before: only remember (a webhook may have noted a branch or two).
+          const first = watched.readAt === undefined;
+          const seen: Record<string, string> = {};
+          const fresh: [string, string][] = [];
+          for (const [branch, commit] of heads) {
+            if (!branches.some((pattern) => branchMatches(pattern, branch))) continue;
+            seen[branch] = commit;
+            if (!first && watched.seen?.[branch] !== commit) fresh.push([branch, commit]);
+          }
+          // Remembered before starting, so a webhook for the same commit finds it seen.
+          const startedFor = { ...watched.started };
+          for (const [branch, commit] of fresh) startedFor[branch] = commit;
+          await this.keepWatch(row, {
+            ...watched,
+            seen,
+            started: startedFor,
+            readAt: now.toISOString(),
+          });
+          for (const [branch, commit] of fresh) {
+            await this.pipelines.startTriggered(row.pipelineId, "push", commit, branch);
+            await this.store.pipelines.triggers.update(row.id, {
+              lastFiredAt: new Date().toISOString(),
+              lastSkip: null,
+            });
+            started += 1;
+          }
+        } catch (error) {
+          this.log.error(error, `push trigger ${row.id}: reading the repository failed`);
+        }
+      }
+    } finally {
+      this.polling = false;
+    }
+    return started;
+  }
+
+  /** What a push trigger last saw, kept in its config beside its branches. */
+  private async keepWatch(row: PipelineTriggerRow, watched: Watch): Promise<void> {
+    const config = { ...(JSON.parse(row.config) as Record<string, unknown>), watch: watched };
+    row.config = JSON.stringify(config);
+    await this.store.pipelines.triggers.update(row.id, { config: row.config });
+  }
+
   /** Fires every schedule whose minute it is, once. */
   async tick(now = new Date()): Promise<void> {
     const minute = new Date(now);
@@ -492,9 +602,34 @@ export class PipelineTriggerService {
       lastFiredAt: row.lastFiredAt,
       lastSkip: row.lastSkip ? (JSON.parse(row.lastSkip) as PipelineTriggerSkip) : null,
       webhookUrl: row.kind === "push" ? `${base}/api/hooks/pipelines/${row.id}` : null,
+      repoCheck:
+        row.kind === "push"
+          ? {
+              on: this.pollOn,
+              readAt: watchOf(row).readAt ?? null,
+              hookAt: watchOf(row).hookAt ?? null,
+            }
+          : null,
       createdAt: row.createdAt,
     };
   }
+}
+
+/** What a push trigger last saw of its repository. */
+interface Watch {
+  /** Each matching branch's latest commit, as last read or delivered. */
+  seen?: Record<string, string>;
+  /** The commits a read started runs for, so their late webhooks start nothing more. */
+  started?: Record<string, string>;
+  /** When Zelyq last read the repository. */
+  readAt?: string;
+  /** When a webhook last arrived for this trigger. */
+  hookAt?: string;
+}
+
+function watchOf(row: PipelineTriggerRow): Watch {
+  const config = JSON.parse(row.config) as { watch?: Watch };
+  return config.watch && typeof config.watch === "object" ? { ...config.watch } : {};
 }
 
 function header(

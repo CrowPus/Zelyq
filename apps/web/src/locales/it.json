@@ -3708,5 +3708,7 @@
   "messages": "messaggi",
   "That chat is not part of this app.": "Quella chat non fa parte di questa app.",
   "The team’s GitHub ({accounts}) cannot push to this repository. Paste a token below, or connect the account that owns it in Team settings → Integrations.": "Il GitHub del team ({accounts}) non può inviare a questo repository. Incolla un token qui sotto, oppure collega l’account che lo possiede in Impostazioni del team → Integrazioni.",
-  "The team’s connected account cannot push to this repository. Paste a token below, or connect the account that owns it in Team settings → Integrations.": "L’account collegato del team non può inviare a questo repository. Incolla un token qui sotto, oppure collega l’account che lo possiede in Impostazioni del team → Integrazioni."
+  "The team’s connected account cannot push to this repository. Paste a token below, or connect the account that owns it in Team settings → Integrations.": "L’account collegato del team non può inviare a questo repository. Incolla un token qui sotto, oppure collega l’account che lo possiede in Impostazioni del team → Integrazioni.",
+  "Zelyq also checks the repository for new pushes, so this works when GitHub cannot reach this server.": "Zelyq controlla anche da solo il repository per nuovi push, quindi funziona anche quando GitHub non riesce a raggiungere questo server.",
+  "Zelyq also checks the repository for new pushes, so this works when GitHub cannot reach this server. Last checked {when}.": "Zelyq controlla anche da solo il repository per nuovi push, quindi funziona anche quando GitHub non riesce a raggiungere questo server. Ultimo controllo {when}."
 }
