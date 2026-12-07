@@ -33,6 +33,8 @@ let devServer: http.Server;
 let devPort: number;
 /** What the fake dev server was told the Host was, for the header assertion. */
 let lastHost: string | undefined;
+/** And what it was told the request's Origin was. */
+let lastOrigin: string | undefined;
 
 before(async () => {
   await fs.mkdir(tmp, { recursive: true });
@@ -41,6 +43,7 @@ before(async () => {
   // live-reload socket.
   devServer = http.createServer((request, response) => {
     lastHost = request.headers.host;
+    lastOrigin = request.headers.origin;
     if (request.url === "/slow-bundle") {
       // Like Expo's first bundle: headers at once, then the body takes a long while.
       response.writeHead(200, { "content-type": "application/javascript" });
@@ -171,6 +174,25 @@ test("a request on that address reaches the project's dev server, quickly", asyn
   // A page is dozens of requests; each one has to be cheap, not a container
   // probe. Generous bound — the point is "milliseconds, not seconds".
   assert.ok(Date.now() - started < 1_000, "resolving a preview must not take seconds");
+});
+
+test("the page's own requests reach the dev server as its own, other sites' do not", async () => {
+  // Expo refuses a request whose Origin is not the address it is told it has (127.0.0.1): every
+  // request the app's page made to its own server (signing in among them) was refused.
+  const host = `${previewHostLabel(project)}.${DOMAIN}`;
+  await server.app.inject({
+    method: "POST",
+    url: "/api/auth/login",
+    headers: { host, origin: `https://${host}` },
+  });
+  assert.equal(lastOrigin, `http://127.0.0.1:${devPort}`);
+
+  await server.app.inject({
+    method: "POST",
+    url: "/api/auth/login",
+    headers: { host, origin: "https://elsewhere.example" },
+  });
+  assert.equal(lastOrigin, "https://elsewhere.example", "another site stays another site");
 });
 
 test("a renamed project keeps answering on the address people already have", async () => {
