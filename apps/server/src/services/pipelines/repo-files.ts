@@ -95,9 +95,11 @@ export class RepoFiles {
    * repository cannot be read (wrong token, gone, host down).
    */
   async heads(repo: string, token: string | null): Promise<Map<string, string> | null> {
+    // An address git could take for an option (--upload-pack=…) is never passed to it.
+    if (!/^[a-z][a-z0-9+.-]*:\/\//i.test(repo)) return null;
     const dir = await mkdtemp(join(tmpdir(), "zelyq-repo-file-"));
     try {
-      const listed = await this.git(dir, ["ls-remote", "--heads", repo], token, repo);
+      const listed = await this.git(dir, ["ls-remote", "--heads", "--", repo], token, repo);
       if (listed.code !== 0) return null;
       const heads = new Map<string, string>();
       for (const line of listed.stdout.split("\n")) {
