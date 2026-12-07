@@ -125,6 +125,12 @@ export interface ServerConfig {
   /** The address people open Zelyq at, for links sent outside it. */
   publicUrl?: string;
   /**
+   * Push triggers also read their repository every minute, for a server GitHub
+   * cannot reach (`ZELYQ_PIPELINE_REPO_CHECK`). On by default; off by default on a
+   * managed server, which is public and has many teams: its webhooks arrive.
+   */
+  pipelineRepoCheck?: boolean;
+  /**
    * Where Claude Code's own CLI stores its session. Always the server
    * process's own `$HOME` in a real
    * deployment, which is why nothing here reads an environment variable
@@ -342,6 +348,10 @@ export function loadServerConfig(): ServerConfig {
         path.join(dataDirFrom(process.env.DATABASE_URL), "pipelines"),
     ),
     publicUrl: process.env.ZELYQ_PUBLIC_URL || undefined,
+    pipelineRepoCheck: repoCheckFromEnv(
+      process.env.ZELYQ_PIPELINE_REPO_CHECK,
+      Boolean(process.env.ZELYQ_ACCOUNTS_URL?.trim()),
+    ),
     webDir: process.env.ZELYQ_WEB_DIR
       ? resolveFromRepoRoot(process.env.ZELYQ_WEB_DIR)
       : process.env.NODE_ENV === "production"
@@ -422,4 +432,13 @@ export function eventsFromEnv(env: NodeJS.ProcessEnv): { url: string; secret: st
     );
   }
   return { url: url.toString(), secret };
+}
+
+/** on/off, or empty for the default: on, except on a managed server. */
+export function repoCheckFromEnv(raw: string | undefined, managed: boolean): boolean {
+  const value = raw?.trim().toLowerCase();
+  if (!value) return !managed;
+  if (["on", "1", "true", "yes"].includes(value)) return true;
+  if (["off", "0", "false", "no"].includes(value)) return false;
+  throw new Error(`ZELYQ_PIPELINE_REPO_CHECK must be on or off, not ${raw}`);
 }

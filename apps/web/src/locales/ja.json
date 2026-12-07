@@ -3708,5 +3708,7 @@
   "messages": "件のメッセージ",
   "That chat is not part of this app.": "そのチャットはこのアプリのものではありません。",
   "The team’s GitHub ({accounts}) cannot push to this repository. Paste a token below, or connect the account that owns it in Team settings → Integrations.": "チームの GitHub（{accounts}）はこのリポジトリにプッシュできません。下にトークンを貼り付けるか、チーム設定 → 連携でこのリポジトリを所有するアカウントを接続してください。",
-  "The team’s connected account cannot push to this repository. Paste a token below, or connect the account that owns it in Team settings → Integrations.": "チームの接続済みアカウントはこのリポジトリにプッシュできません。下にトークンを貼り付けるか、チーム設定 → 連携でこのリポジトリを所有するアカウントを接続してください。"
+  "The team’s connected account cannot push to this repository. Paste a token below, or connect the account that owns it in Team settings → Integrations.": "チームの接続済みアカウントはこのリポジトリにプッシュできません。下にトークンを貼り付けるか、チーム設定 → 連携でこのリポジトリを所有するアカウントを接続してください。",
+  "Zelyq also checks the repository for new pushes, so this works when GitHub cannot reach this server.": "Zelyq はリポジトリの新しいプッシュも自分で確認するため、GitHub がこのサーバーに届かない場合でも動作します。",
+  "Zelyq also checks the repository for new pushes, so this works when GitHub cannot reach this server. Last checked {when}.": "Zelyq はリポジトリの新しいプッシュも自分で確認するため、GitHub がこのサーバーに届かない場合でも動作します。 最終確認：{when}。"
 }

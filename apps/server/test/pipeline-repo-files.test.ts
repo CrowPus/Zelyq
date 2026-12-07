@@ -147,6 +147,7 @@ before(async () => {
   server.pipelines.repoFiles = {
     read: (input) => local.read({ ...input, repo: input.repo === REPO ? url : input.repo }),
     defaultBranch: (repo, token) => local.defaultBranch(repo === REPO ? url : repo, token),
+    heads: (repo, token) => local.heads(repo === REPO ? url : repo, token),
   };
 });
 
@@ -285,3 +286,78 @@ test("a push cannot reach what the saved copy does not allow", async () => {
   assert.equal(again.statusCode, 400, again.body);
   assert.match(again.json().error.message, /There is no \.zelyq\/pipelines\/guard\.yml/);
 });
+
+test("a push starts its run when no webhook can reach Zelyq, and never twice", async () => {
+  const id = await create(PIPELINE("watched").replace("Shop", "Watched"));
+  const added = await call("POST", team(`/pipelines/${id}/triggers`), {
+    kind: "push",
+    branches: ["main", "release/*"],
+  });
+  assert.equal(added.statusCode, 201, added.body);
+  const runs = async () =>
+    (await call("GET", team(`/pipelines/${id}/runs`))).json().runs as {
+      id: string;
+      branch: string | null;
+      trigger: string;
+    }[];
+
+  // The first read only remembers where the branches are. (Other tests' pipelines read the
+  // same repository, so the count of this pipeline's runs is what is checked.)
+  await server.pipelineTriggers.poll();
+  assert.equal((await runs()).length, 0);
+
+  // A push nobody told Zelyq about: the next read starts one run, for that commit.
+  const pushed = await commitFile("main", "notes.txt", "one");
+  await server.pipelineTriggers.poll();
+  assert.equal((await runs()).length, 1);
+  const [first] = await runs();
+  assert.equal(first?.branch, "main");
+  assert.equal(first?.trigger, "push");
+  const ran = await finished(first?.id ?? "");
+  assert.equal(ran.run.commit, pushed);
+  await server.pipelineTriggers.poll();
+  assert.equal((await runs()).length, 1, "the same commit does not run again");
+
+  // A webhook that arrives late for that commit starts nothing more.
+  const hook = await signedHook(added.json());
+  const late = await hook("main", pushed);
+  assert.equal(late.statusCode, 202, late.body);
+  assert.equal((await runs()).length, 1);
+
+  // The other way round: the webhook first, then the read finds it already seen.
+  const second = await commitFile("main", "notes.txt", "two");
+  assert.equal((await hook("main", second)).statusCode, 201);
+  await server.pipelineTriggers.poll();
+  assert.equal((await runs()).length, 2);
+  await finished((await runs())[0]?.id ?? "");
+
+  // A branch the trigger does not list never runs; a new matching branch does.
+  await commitFile("feature/x", "notes.txt", "x");
+  const release = await commitFile("release/1", "notes.txt", "r");
+  // The webhook arrived above, so the read now waits ten minutes between checks.
+  const later = new Date(Date.now() + 11 * 60_000);
+  await server.pipelineTriggers.poll();
+  assert.equal((await runs()).length, 2, "not read again within ten minutes of a webhook");
+  await server.pipelineTriggers.poll(later);
+  assert.equal((await runs()).length, 3);
+  const [newest] = await runs();
+  assert.equal(newest?.branch, "release/1");
+  assert.equal((await finished(newest?.id ?? "")).run.commit, release);
+});
+
+/** Delivers a signed GitHub push for an added trigger. */
+async function signedHook(added: { trigger: { id: string }; secret: string }) {
+  return (branch: string, commit: string) => {
+    const payload = JSON.stringify({ ref: `refs/heads/${branch}`, after: commit });
+    return server.app.inject({
+      method: "POST",
+      url: `/api/hooks/pipelines/${added.trigger.id}`,
+      headers: {
+        "content-type": "application/json",
+        "x-github-event": "push",
+        "x-hub-signature-256": `sha256=${createHmac("sha256", added.secret).update(payload).digest("hex")}`,
+      },
+      payload,
+    });
+  };
+}

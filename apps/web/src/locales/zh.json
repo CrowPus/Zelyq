@@ -3708,5 +3708,7 @@
   "messages": "条消息",
   "That chat is not part of this app.": "该对话不属于此应用。",
   "The team’s GitHub ({accounts}) cannot push to this repository. Paste a token below, or connect the account that owns it in Team settings → Integrations.": "团队的 GitHub（{accounts}）无法推送到此仓库。请在下方粘贴令牌，或在“团队设置 → 集成”中连接拥有该仓库的账户。",
-  "The team’s connected account cannot push to this repository. Paste a token below, or connect the account that owns it in Team settings → Integrations.": "团队已连接的账户无法推送到此仓库。请在下方粘贴令牌，或在“团队设置 → 集成”中连接拥有该仓库的账户。"
+  "The team’s connected account cannot push to this repository. Paste a token below, or connect the account that owns it in Team settings → Integrations.": "团队已连接的账户无法推送到此仓库。请在下方粘贴令牌，或在“团队设置 → 集成”中连接拥有该仓库的账户。",
+  "Zelyq also checks the repository for new pushes, so this works when GitHub cannot reach this server.": "Zelyq 也会自行检查仓库是否有新的推送，因此即使 GitHub 无法访问此服务器也能正常工作。",
+  "Zelyq also checks the repository for new pushes, so this works when GitHub cannot reach this server. Last checked {when}.": "Zelyq 也会自行检查仓库是否有新的推送，因此即使 GitHub 无法访问此服务器也能正常工作。 上次检查：{when}。"
 }

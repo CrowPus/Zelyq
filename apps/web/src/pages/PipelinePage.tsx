@@ -1003,6 +1003,18 @@ function Triggers({
                     <span className="block truncate font-mono text-2xs text-fg-muted">
                       {absolute(trigger.webhookUrl)}
                     </span>
+                    {trigger.repoCheck?.on ? (
+                      <span className="block text-xs text-fg-muted">
+                        {trigger.repoCheck.readAt
+                          ? t(
+                              "Zelyq also checks the repository for new pushes, so this works when GitHub cannot reach this server. Last checked {when}.",
+                              { when: formatRelative(trigger.repoCheck.readAt) },
+                            )
+                          : t(
+                              "Zelyq also checks the repository for new pushes, so this works when GitHub cannot reach this server.",
+                            )}
+                      </span>
+                    ) : null}
                   </>
                 ) : trigger.kind === "app" ? (
                   t("When the agent changes the app")
