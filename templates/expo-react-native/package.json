@@ -4,8 +4,8 @@
   "version": "0.1.0",
   "main": "expo-router/entry",
   "scripts": {
-    "dev": "cross-env CI=1 EXPO_NO_TELEMETRY=1 expo start --web",
-    "start": "cross-env CI=1 EXPO_NO_TELEMETRY=1 expo start --web",
+    "dev": "cross-env EXPO_NO_TELEMETRY=1 expo start --web",
+    "start": "cross-env EXPO_NO_TELEMETRY=1 expo start --web",
     "build": "cross-env CI=1 EXPO_NO_TELEMETRY=1 expo export --platform web",
     "typecheck": "tsc --noEmit"
   },
