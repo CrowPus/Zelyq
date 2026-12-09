@@ -73,7 +73,7 @@ export function serviceAccountAssertion(account: PlayServiceAccount, now = Date.
   const unsigned = `${enc({ alg: "RS256", typ: "JWT" })}.${enc({
     iss: account.client_email,
     scope: SCOPE,
-    aud: account.token_uri ?? TOKEN_URI,
+    aud: TOKEN_URI,
     iat,
     exp: iat + 3600,
   })}`;
@@ -108,14 +108,15 @@ export class GooglePlay {
 
   private async bearer(): Promise<string> {
     if (this.token && this.token.until > this.now() + 60_000) return this.token.value;
-    const tokenUri = this.account.token_uri ?? TOKEN_URI;
-    if (new URL(tokenUri).hostname !== "oauth2.googleapis.com") {
+    // A person pastes this JSON, so the address in it is never the one called:
+    // the signed request only ever goes to Google's own.
+    if ((this.account.token_uri ?? TOKEN_URI) !== TOKEN_URI) {
       throw new PlayCallError(
         "The service account names a token address that is not Google's.",
         400,
       );
     }
-    const response = await this.fetch(tokenUri, {
+    const response = await this.fetch(TOKEN_URI, {
       method: "POST",
       headers: { "content-type": "application/x-www-form-urlencoded" },
       body: new URLSearchParams({

@@ -302,13 +302,18 @@ test("Google Play: the token request is RS256 for the Android Publisher scope; a
   );
 
   const { fetch, calls } = fakeFetch({});
-  const play = new GooglePlay(
-    { ...account, token_uri: "https://attacker.example/token" },
-    "com.acme.shop",
-    fetch,
-  );
-  await assert.rejects(play.verify(), /not Google's/);
-  assert.equal(calls.length, 0, "the signed request never leaves for another host");
+  for (const token_uri of [
+    "https://attacker.example/token",
+    "http://oauth2.googleapis.com/token",
+    "https://oauth2.googleapis.com:8443/token",
+    "https://oauth2.googleapis.com/elsewhere",
+    "http://169.254.169.254/latest/meta-data",
+    "not a url",
+  ]) {
+    const play = new GooglePlay({ ...account, token_uri }, "com.acme.shop", fetch);
+    await assert.rejects(play.verify(), /not Google's/, token_uri);
+  }
+  assert.equal(calls.length, 0, "the signed request never leaves for another address");
 });
 
 test("Google Play: work happens inside an edit, committed when it succeeds and thrown away when it fails", async () => {
