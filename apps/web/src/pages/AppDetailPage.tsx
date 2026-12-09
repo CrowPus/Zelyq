@@ -16,6 +16,7 @@ import { AppCardThumb } from "../components/AppCardThumb";
 import { AppShell } from "../components/AppShell";
 import { AppSkillsCard } from "../components/AppSkillsCard";
 import { AppToolsCard } from "../components/AppToolsCard";
+import { StorePanel } from "../components/store/StorePanel";
 import {
   Avatar,
   Button,
@@ -46,7 +47,7 @@ import { t } from "../lib/i18n";
 import { useTeamPaths } from "../lib/routes";
 
 /** An app's front door (Overview) and its settings, under the app's own sidebar. */
-export function AppDetailPage({ tab }: { tab: "overview" | "settings" }) {
+export function AppDetailPage({ tab }: { tab: "overview" | "settings" | "store" }) {
   const { id = "" } = useParams();
   const { team } = useActiveTeam();
   const p = useTeamPaths();
@@ -59,12 +60,18 @@ export function AppDetailPage({ tab }: { tab: "overview" | "settings" }) {
         name: current.name,
         status: statusOf(current.status),
         statusLabel: current.status === "ready" ? t("Ready") : undefined,
+        mobile: current.template === "expo-react-native",
       }
     : { id, name: "…" };
 
   return (
     <AppShell
-      crumbs={[{ label: tab === "overview" ? t("Overview") : t("Settings") }]}
+      crumbs={[
+        {
+          label:
+            tab === "overview" ? t("Overview") : tab === "store" ? t("App stores") : t("Settings"),
+        },
+      ]}
       app={shellApp}
     >
       <PageBody width={tab === "settings" ? "narrow" : "standard"}>
@@ -91,6 +98,8 @@ export function AppDetailPage({ tab }: { tab: "overview" | "settings" }) {
           />
         ) : tab === "overview" ? (
           <Overview projectId={id} teamId={team?.id ?? current.teamId} />
+        ) : tab === "store" ? (
+          <StorePanel projectId={id} teamId={team?.id ?? current.teamId} />
         ) : (
           <SettingsTab projectId={id} />
         )}

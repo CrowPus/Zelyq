@@ -1,0 +1,492 @@
+import assert from "node:assert/strict";
+import { generateKeyPairSync, verify } from "node:crypto";
+import fs from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import { test } from "node:test";
+import {
+  applyStoreKitPatch,
+  emptyStoreKit,
+  parsePipelineFile,
+  pipelineVaultNames,
+  type StoreKit,
+} from "@zelyq/core";
+import forge from "node-forge";
+import { checkBlocks } from "../src/services/ops/blocks.js";
+import { routeOf, STORE_ACTIONS } from "../src/services/ops/catalogue/stores.js";
+import {
+  AppleCallError,
+  AppStoreConnect,
+  appleToken,
+  normalisePem,
+} from "../src/services/stores/apple.js";
+import { makeUploadKeystore } from "../src/services/stores/keystore.js";
+import { StoreKitFiles } from "../src/services/stores/kit-files.js";
+import { storePipelineName, storePipelineSource } from "../src/services/stores/pipelines.js";
+import {
+  GooglePlay,
+  isDraftAppRefusal,
+  readServiceAccount,
+  serviceAccountAssertion,
+} from "../src/services/stores/play.js";
+
+/**
+ * The App Store and Google Play: the clients against fake stores, the keys
+ * Zelyq makes, the pipelines Ops writes, and the kit on disk. The real stores
+ * are not called here.
+ */
+
+const ec = generateKeyPairSync("ec", { namedCurve: "prime256v1" });
+const applePem = ec.privateKey.export({ type: "pkcs8", format: "pem" }).toString();
+const appleKey = {
+  keyId: "ABC123DEF4",
+  issuerId: "57246542-96fe-1a63-e053-0824d011072a",
+  privateKey: applePem,
+};
+
+const rsa = generateKeyPairSync("rsa", { modulusLength: 2048 });
+const account = {
+  client_email: "zelyq@project.iam.gserviceaccount.com",
+  private_key: rsa.privateKey.export({ type: "pkcs8", format: "pem" }).toString(),
+};
+
+type Call = { method: string; url: string; body: unknown; headers: Record<string, string> };
+
+/** A fake store: answers by "METHOD url-prefix", records every call. */
+function fakeFetch(routes: Record<string, (call: Call) => { status?: number; json?: unknown }>) {
+  const calls: Call[] = [];
+  const fetch = async (url: string, init?: RequestInit) => {
+    const method = init?.method ?? "GET";
+    let body: unknown = init?.body;
+    if (typeof body === "string") {
+      try {
+        body = JSON.parse(body);
+      } catch {
+        // a form body stays as text
+      }
+    }
+    const call = { method, url, body, headers: (init?.headers ?? {}) as Record<string, string> };
+    calls.push(call);
+    const key = Object.keys(routes)
+      .filter((prefix) => `${method} ${url}`.startsWith(prefix))
+      .sort((a, b) => b.length - a.length)[0];
+    const answer = key
+      ? routes[key]?.(call)
+      : { status: 404, json: { errors: [{ title: "Not found" }] } };
+    const status = answer?.status ?? 200;
+    return new Response(answer?.json === undefined ? null : JSON.stringify(answer.json), {
+      status,
+      headers: { "content-type": "application/json" },
+    });
+  };
+  return { fetch, calls };
+}
+
+test("Apple: the token is ES256, signed with the key, for App Store Connect, and lasts under 20 minutes", () => {
+  const now = Date.UTC(2026, 0, 1);
+  const token = appleToken(appleKey, now);
+  const [header, payload, signature] = token.split(".");
+  const head = JSON.parse(Buffer.from(header ?? "", "base64url").toString());
+  const body = JSON.parse(Buffer.from(payload ?? "", "base64url").toString());
+  assert.deepEqual(head, { alg: "ES256", kid: "ABC123DEF4", typ: "JWT" });
+  assert.equal(body.iss, appleKey.issuerId);
+  assert.equal(body.aud, "appstoreconnect-v1");
+  assert.ok(body.exp - body.iat <= 20 * 60);
+  const ok = verify(
+    "sha256",
+    Buffer.from(`${header}.${payload}`),
+    { key: ec.publicKey, dsaEncoding: "ieee-p1363" },
+    Buffer.from(signature ?? "", "base64url"),
+  );
+  assert.ok(ok, "Apple can check the signature with the public key");
+});
+
+test("a .p8 pasted on one line, or with \\n written out, still reads", () => {
+  const flat = applePem.replace(/\n/g, " ");
+  assert.equal(normalisePem(flat).trim().split("\n")[0], "-----BEGIN PRIVATE KEY-----");
+  assert.ok(appleToken({ ...appleKey, privateKey: flat }));
+  assert.ok(appleToken({ ...appleKey, privateKey: applePem.replace(/\n/g, "\\n") }));
+});
+
+test("Apple: an answer it refuses says Apple's own words; only App Store Connect paths are called", async () => {
+  const { fetch } = fakeFetch({
+    "GET https://api.appstoreconnect.apple.com/v1/apps": () => ({
+      status: 403,
+      json: {
+        errors: [{ title: "Forbidden", detail: "The API key in use does not allow this request" }],
+      },
+    }),
+  });
+  const apple = new AppStoreConnect(appleKey, fetch);
+  await assert.rejects(apple.findApp("com.acme.shop"), (error: unknown) => {
+    assert.ok(error instanceof AppleCallError);
+    assert.equal(error.status, 403);
+    assert.match(error.message, /does not allow this request/);
+    return true;
+  });
+  await assert.rejects(
+    apple.request("GET", "https://elsewhere.example/v1/apps"),
+    /Not an App Store Connect path/,
+  );
+});
+
+test("Apple: the bundle id is registered only when Apple does not have it", async () => {
+  let registered = false;
+  const { fetch, calls } = fakeFetch({
+    "GET https://api.appstoreconnect.apple.com/v1/bundleIds": () => ({
+      json: {
+        data: registered
+          ? [{ id: "B1", type: "bundleIds", attributes: { identifier: "com.acme.shop" } }]
+          : [],
+      },
+    }),
+    "POST https://api.appstoreconnect.apple.com/v1/bundleIds": () => {
+      registered = true;
+      return { status: 201, json: { data: { id: "B1", type: "bundleIds", attributes: {} } } };
+    },
+  });
+  const apple = new AppStoreConnect(appleKey, fetch);
+  assert.equal(await apple.hasBundleId("com.acme.shop"), false);
+  assert.deepEqual(await apple.ensureBundleId("com.acme.shop", "Acme Shop!"), {
+    id: "B1",
+    created: true,
+  });
+  const post = calls.find((call) => call.method === "POST");
+  assert.equal(
+    (post?.body as { data: { attributes: { name: string } } } | undefined)?.data.attributes.name,
+    "Acme Shop",
+  );
+  assert.deepEqual(await apple.ensureBundleId("com.acme.shop", "Acme Shop"), {
+    id: "B1",
+    created: false,
+  });
+  assert.equal(calls.filter((call) => call.method === "POST").length, 1);
+});
+
+test("Apple: screenshots are reserved, sent to Apple's host in parts, committed with their checksum, in order", async () => {
+  let next = 0;
+  const { fetch, calls } = fakeFetch({
+    "GET https://api.appstoreconnect.apple.com/v1/appStoreVersionLocalizations/L1/appScreenshotSets":
+      () => ({
+        json: {
+          data: [
+            {
+              id: "S1",
+              type: "appScreenshotSets",
+              attributes: { screenshotDisplayType: "APP_IPHONE_67" },
+            },
+          ],
+        },
+      }),
+    "GET https://api.appstoreconnect.apple.com/v1/appScreenshotSets/S1/appScreenshots": () => ({
+      json: { data: [{ id: "OLD", type: "appScreenshots", attributes: {} }] },
+    }),
+    "DELETE https://api.appstoreconnect.apple.com/v1/appScreenshots/OLD": () => ({ status: 204 }),
+    "POST https://api.appstoreconnect.apple.com/v1/appScreenshots": () => {
+      next += 1;
+      return {
+        status: 201,
+        json: {
+          data: {
+            id: `N${next}`,
+            type: "appScreenshots",
+            attributes: {
+              uploadOperations: [
+                {
+                  method: "PUT",
+                  url: `https://store-upload.apple.com/part/${next}`,
+                  offset: 0,
+                  length: 3,
+                  requestHeaders: [],
+                },
+              ],
+            },
+          },
+        },
+      };
+    },
+    "PUT https://store-upload.apple.com/": () => ({ status: 200 }),
+    "PATCH https://api.appstoreconnect.apple.com/v1/appScreenshots/": () => ({
+      json: { data: {} },
+    }),
+    "PATCH https://api.appstoreconnect.apple.com/v1/appScreenshotSets/S1/relationships/appScreenshots":
+      () => ({ status: 204 }),
+  });
+  const apple = new AppStoreConnect(appleKey, fetch);
+  const count = await apple.replaceScreenshots("L1", "APP_IPHONE_67", [
+    { name: "1.png", bytes: Buffer.from("abc") },
+    { name: "2.png", bytes: Buffer.from("def") },
+  ]);
+  assert.equal(count, 2);
+  assert.ok(
+    calls.some((call) => call.method === "DELETE"),
+    "the old screenshot is removed",
+  );
+  const commit = calls.find(
+    (call) => call.method === "PATCH" && call.url.endsWith("/v1/appScreenshots/N1"),
+  );
+  assert.equal(
+    (commit?.body as { data: { attributes: { sourceFileChecksum: string } } } | undefined)?.data
+      .attributes.sourceFileChecksum,
+    "900150983cd24fb0d6963f7d28e17f72",
+  );
+  const order = calls.find((call) => call.url.endsWith("/relationships/appScreenshots"));
+  assert.deepEqual(
+    (order?.body as { data: { id: string }[] } | undefined)?.data.map((row) => row.id),
+    ["N1", "N2"],
+  );
+});
+
+test("Apple: an upload to a host that is not Apple's is refused, and nothing is sent there", async () => {
+  const { fetch, calls } = fakeFetch({
+    "GET https://api.appstoreconnect.apple.com/v1/appStoreVersionLocalizations/L1/appScreenshotSets":
+      () => ({
+        json: {
+          data: [
+            {
+              id: "S1",
+              type: "appScreenshotSets",
+              attributes: { screenshotDisplayType: "APP_IPHONE_67" },
+            },
+          ],
+        },
+      }),
+    "GET https://api.appstoreconnect.apple.com/v1/appScreenshotSets/S1/appScreenshots": () => ({
+      json: { data: [] },
+    }),
+    "POST https://api.appstoreconnect.apple.com/v1/appScreenshots": () => ({
+      status: 201,
+      json: {
+        data: {
+          id: "N1",
+          type: "appScreenshots",
+          attributes: {
+            uploadOperations: [
+              { method: "PUT", url: "https://apple.com.evil.example/x", offset: 0, length: 3 },
+            ],
+          },
+        },
+      },
+    }),
+  });
+  const apple = new AppStoreConnect(appleKey, fetch);
+  await assert.rejects(
+    apple.replaceScreenshots("L1", "APP_IPHONE_67", [{ name: "1.png", bytes: Buffer.from("abc") }]),
+    /not Apple's/,
+  );
+  assert.ok(!calls.some((call) => call.url.includes("evil")));
+});
+
+test("Google Play: the service account JSON is read, and a file that is not one is refused plainly", () => {
+  assert.equal(readServiceAccount(JSON.stringify(account)).client_email, account.client_email);
+  assert.throws(() => readServiceAccount("not json"), /not the service account's JSON/);
+  assert.throws(() => readServiceAccount("{}"), /no client_email or private_key/);
+});
+
+test("Google Play: the token request is RS256 for the Android Publisher scope; a foreign token address is refused", async () => {
+  const assertion = serviceAccountAssertion(
+    { ...account, token_uri: "https://oauth2.googleapis.com/token" },
+    Date.UTC(2026, 0, 1),
+  );
+  const [header, payload, signature] = assertion.split(".");
+  const body = JSON.parse(Buffer.from(payload ?? "", "base64url").toString());
+  assert.equal(JSON.parse(Buffer.from(header ?? "", "base64url").toString()).alg, "RS256");
+  assert.equal(body.scope, "https://www.googleapis.com/auth/androidpublisher");
+  assert.ok(
+    verify(
+      "sha256",
+      Buffer.from(`${header}.${payload}`),
+      rsa.publicKey,
+      Buffer.from(signature ?? "", "base64url"),
+    ),
+  );
+
+  const { fetch, calls } = fakeFetch({});
+  const play = new GooglePlay(
+    { ...account, token_uri: "https://attacker.example/token" },
+    "com.acme.shop",
+    fetch,
+  );
+  await assert.rejects(play.verify(), /not Google's/);
+  assert.equal(calls.length, 0, "the signed request never leaves for another host");
+});
+
+test("Google Play: work happens inside an edit, committed when it succeeds and thrown away when it fails", async () => {
+  const base =
+    "https://androidpublisher.googleapis.com/androidpublisher/v3/applications/com.acme.shop";
+  const { fetch, calls } = fakeFetch({
+    "POST https://oauth2.googleapis.com/token": () => ({
+      json: { access_token: "T", expires_in: 3600 },
+    }),
+    [`POST ${base}/edits`]: (call) =>
+      call.url.endsWith(":commit") ? { json: {} } : { json: { id: "E1" } },
+    [`PUT ${base}/edits/E1/listings/en-US`]: () => ({ json: {} }),
+    [`DELETE ${base}/edits/E1`]: () => ({ status: 204 }),
+    [`GET ${base}/edits/E1/tracks`]: () => ({
+      status: 500,
+      json: { error: { message: "Backend error" } },
+    }),
+  });
+  const play = new GooglePlay(account, "com.acme.shop", fetch);
+  await play.inEdit((edit) =>
+    play.setListing(edit, "en-US", { title: "Shop", shortDescription: "s", fullDescription: "f" }),
+  );
+  assert.ok(
+    calls.some((call) => call.url.endsWith("/edits/E1:commit")),
+    "the listing is committed",
+  );
+  assert.equal(
+    calls.filter((call) => call.url === "https://oauth2.googleapis.com/token").length,
+    1,
+    "one token for the hour",
+  );
+  assert.equal(
+    calls.find((call) => call.url.includes("/listings/"))?.headers.authorization,
+    "Bearer T",
+  );
+
+  await assert.rejects(
+    play.inEdit((edit) => play.tracks(edit)),
+    /Backend error/,
+  );
+  assert.ok(
+    calls.some((call) => call.method === "DELETE" && call.url.endsWith("/edits/E1")),
+    "a failed edit is thrown away",
+  );
+  assert.ok(
+    isDraftAppRefusal(new Error("Only releases with status draft may be created on draft app.")),
+  );
+});
+
+test("the Android upload key: a PKCS#12 that opens with its password, holding the key and its certificate", () => {
+  const made = makeUploadKeystore(
+    { commonName: "com.acme.shop", organization: "Acme" },
+    new Date(Date.UTC(2026, 0, 1)),
+  );
+  assert.equal(made.alias, "upload");
+  assert.ok(made.password.length >= 24);
+  assert.match(made.sha256, /^([0-9A-F]{2}:){31}[0-9A-F]{2}$/);
+  assert.ok(new Date(made.validUntil).getUTCFullYear() >= 2051, "Google asks for 25 years or more");
+  const der = forge.util.decode64(made.keystore);
+  const p12 = forge.pkcs12.pkcs12FromAsn1(forge.asn1.fromDer(der), made.password);
+  const certs = p12.getBags({ bagType: forge.pki.oids.certBag })[forge.pki.oids.certBag] ?? [];
+  const keys =
+    p12.getBags({ bagType: forge.pki.oids.pkcs8ShroudedKeyBag })[
+      forge.pki.oids.pkcs8ShroudedKeyBag
+    ] ?? [];
+  assert.equal(certs.length, 1);
+  assert.equal(keys.length, 1);
+  assert.equal(keys[0]?.attributes.friendlyName?.[0], "upload");
+  assert.throws(() => forge.pkcs12.pkcs12FromAsn1(forge.asn1.fromDer(der), "wrong password"));
+});
+
+function readyKit(): StoreKit {
+  return applyStoreKitPatch(emptyStoreKit(), {
+    app: {
+      bundleId: "com.acme.shop",
+      package: "com.acme.shop",
+      appleTeamId: "ABCDE12345",
+      appleKeyId: "ABC123DEF4",
+      appleIssuerId: "57246542-96fe-1a63-e053-0824d011072a",
+      version: "1.2.0",
+    },
+  });
+}
+
+test("the store pipelines Ops writes are building blocks only: no command a person must read", () => {
+  for (const store of ["appstore", "googleplay"] as const) {
+    const made = storePipelineSource({
+      app: "Shop",
+      store,
+      kit: readyKit(),
+      machine: store === "appstore" ? ["macos"] : "local",
+      lockfile: true,
+    });
+    assert.ok(made.ok, store);
+    if (!made.ok) continue;
+    const blocks = checkBlocks(made.source);
+    assert.ok(blocks.ok, `${store}: ${"error" in blocks ? blocks.error : ""}`);
+    assert.deepEqual(blocks.free, [], `${store}: ${blocks.free.join(", ")}`);
+    assert.deepEqual(blocks.deploysTo, [], "a store build deploys nowhere");
+    const parsed = parsePipelineFile(made.source, { version: "1.2.0", build: "7" });
+    assert.ok(parsed.ok && parsed.file);
+    if (!parsed.ok || !parsed.file) continue;
+    const names = pipelineVaultNames(parsed.file);
+    if (store === "appstore") assert.deepEqual(names, ["APPSTORE_CONNECT_API_KEY"]);
+    else
+      assert.deepEqual(names, [
+        "ANDROID_UPLOAD_KEYSTORE",
+        "ANDROID_UPLOAD_KEYSTORE_PASSWORD",
+        "ANDROID_UPLOAD_KEY_PASSWORD",
+      ]);
+    assert.doesNotMatch(
+      made.source,
+      /BEGIN PRIVATE KEY|password: [^v]/,
+      "no secret value is written into the file",
+    );
+  }
+  assert.equal(storePipelineName("Shop", "appstore"), "Shop App Store build");
+});
+
+test("a store pipeline says what is missing instead of writing a broken one", () => {
+  const made = storePipelineSource({
+    app: "Shop",
+    store: "appstore",
+    kit: emptyStoreKit(),
+    machine: ["macos"],
+    lockfile: false,
+  });
+  assert.equal(made.ok, false);
+  if (!made.ok) assert.ok(made.missing.length > 0);
+});
+
+test("Expo Router files become the paths Ops can photograph", () => {
+  assert.equal(routeOf("app/index.tsx"), "/");
+  assert.equal(routeOf("app/(tabs)/settings.tsx"), "/settings");
+  assert.equal(
+    routeOf("app/products/[id].tsx"),
+    "/products/[id]",
+    "shown as it is: Ops fills in a real id",
+  );
+  assert.equal(routeOf("app/_layout.tsx"), null);
+  assert.equal(routeOf("app/styles.css"), null);
+});
+
+test("the kit on disk: written whole, read back, one change at a time, and ids that are not ids are refused", async () => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), "zelyq-store-kits-"));
+  try {
+    const files = new StoreKitFiles(root);
+    assert.equal(await files.exists("prj_one"), false);
+    assert.deepEqual((await files.read("prj_one")).screens, []);
+    await Promise.all(
+      Array.from({ length: 8 }, (_, index) =>
+        files.update("prj_one", (kit) => ({
+          ...kit,
+          ageRating: { ...kit.ageRating, [`q${index}`]: true },
+        })),
+      ),
+    );
+    const kit = await files.read("prj_one");
+    assert.equal(Object.keys(kit.ageRating).length, 8, "no change was lost to another");
+    await assert.rejects(files.read("../../etc"));
+    await assert.rejects(files.readShot("prj_one", "iphone-6.9", "en-US", "../kit.json"));
+  } finally {
+    await fs.rm(root, { recursive: true, force: true });
+  }
+});
+
+test("set_store_details: `app` names the app, and the kit's ids and version go under `details`", () => {
+  const action = STORE_ACTIONS.find((row) => row.name === "set_store_details");
+  assert.ok(action);
+  const parsed = action.input.safeParse({
+    app: "Shop",
+    details: { bundleId: "com.acme.shop", version: "1.3.0", marketingUrl: "" },
+    listings: { "en-US": { name: "Shop" } },
+  });
+  assert.ok(parsed.success, parsed.success ? "" : JSON.stringify(parsed.error.issues));
+  assert.equal((parsed.data as { app: string }).app, "Shop");
+  assert.equal(
+    (parsed.data as { details: { bundleId: string } }).details.bundleId,
+    "com.acme.shop",
+  );
+});

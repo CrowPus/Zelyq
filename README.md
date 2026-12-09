@@ -191,6 +191,10 @@ version, set up a domain, or explain why something is slow.
 - **It never stops watching.** Websites and apps are checked every minute, machines every five
   minutes, certificates and domains every day, without using a model. Alerts reach you by email,
   Telegram, Slack or Discord.
+- **It ships mobile apps to the stores.** For an Expo app, Ops writes the App Store and Google Play
+  listing, draws designed screenshots from the app's own screens, builds and signs it (iOS on your
+  team's Mac), puts it in testing and submits it for review once you approve. See
+  [App Store and Google Play](./docs/stores.md).
 - **It reaches only what you assign.** An admin gives it environments, machines, pipelines and code,
   one by one, with a trust level for each. It sees secret names, never their values.
 - **It remembers.** Rules you give it and lessons from what went wrong are kept and read before

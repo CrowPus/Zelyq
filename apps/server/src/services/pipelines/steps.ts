@@ -125,6 +125,8 @@ export async function runStepKind(context: StepContext): Promise<StepResult> {
       return cache(context);
     case "docker":
       return docker(context);
+    case "store-build":
+      return storeBuild(context);
     case "deploy":
       return deploy(context);
     case "download":
@@ -542,6 +544,187 @@ async function docker(context: StepContext): Promise<StepResult> {
     "}",
   ].filter(Boolean);
   return context.script(lines.join("\r\n"), env);
+}
+
+// -------------------------------------------------------------------- store-build
+
+/**
+ * Puts the store's ids and numbers into the run's own copy of app.json (never
+ * the app's files). Read from ZELYQ_STORE_FIELDS, so nothing is pasted into code.
+ */
+const PATCH_APP_JSON = [
+  "const fs = require('fs');",
+  "const p = JSON.parse(process.env.ZELYQ_STORE_FIELDS);",
+  "if (fs.existsSync('app.config.js') || fs.existsSync('app.config.ts')) console.log('Note: app.config is used; it must read app.json for the store ids to apply.');",
+  "const j = JSON.parse(fs.readFileSync('app.json', 'utf8'));",
+  "const e = j.expo || (j.expo = {});",
+  "e.version = p.version;",
+  "if (p.platform === 'ios') e.ios = Object.assign({}, e.ios, { bundleIdentifier: p.bundleId, buildNumber: String(p.build) });",
+  "else e.android = Object.assign({}, e.android, { package: p.package, versionCode: Number(p.build) });",
+  "fs.writeFileSync('app.json', JSON.stringify(j, null, 2));",
+  "console.log('Building ' + (p.bundleId || p.package) + ' ' + p.version + ' (' + p.build + ')');",
+].join(" ");
+
+const INSTALL_DEPENDENCIES =
+  "[ -d node_modules ] || { if [ -f package-lock.json ]; then npm ci; elif [ -f pnpm-lock.yaml ]; then npx --yes pnpm install --frozen-lockfile; elif [ -f yarn.lock ]; then npx --yes yarn install --frozen-lockfile; else npm install; fi; }";
+
+/** The Android build, as a script: SDK (installed once per machine when missing), prebuild, signed bundle. */
+export function androidStoreScript(): string {
+  return [
+    "set -e",
+    '[ -f app.json ] || { echo "There is no app.json here: store-build builds Expo apps." >&2; exit 1; }',
+    'command -v node >/dev/null 2>&1 || { echo "Node is not installed: put setup: node@22 before this step." >&2; exit 1; }',
+    'command -v java >/dev/null 2>&1 || { echo "Java is not installed: put setup: java@17 before this step." >&2; exit 1; }',
+    'node -e "$ZELYQ_PATCH_APP_JSON"',
+    INSTALL_DEPENDENCIES,
+    // biome-ignore lint/suspicious/noTemplateCurlyInString: shell syntax, run as written.
+    'SDK="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"',
+    'if [ -z "$SDK" ] || [ ! -d "$SDK" ]; then',
+    '  SDK="$HOME/.zelyq-android-sdk"',
+    '  if [ ! -x "$SDK/cmdline-tools/latest/bin/sdkmanager" ]; then',
+    '    echo "Installing the Android SDK command-line tools in $SDK (once per machine)."',
+    '    command -v unzip >/dev/null 2>&1 || { echo "unzip is missing on this machine." >&2; exit 1; }',
+    '    case "$(uname -s)" in Darwin) OSN=mac;; *) OSN=linux;; esac',
+    '    mkdir -p "$SDK/cmdline-tools"',
+    '    ZIP="$(mktemp)"',
+    // biome-ignore lint/suspicious/noTemplateCurlyInString: shell syntax, run as written.
+    '    curl -fsSL -o "$ZIP" "https://dl.google.com/android/repository/commandlinetools-${OSN}-13114758_latest.zip"',
+    '    (cd "$SDK/cmdline-tools" && rm -rf latest cmdline-tools && unzip -q "$ZIP" && mv cmdline-tools latest)',
+    '    rm -f "$ZIP"',
+    "  fi",
+    "fi",
+    'export ANDROID_HOME="$SDK" ANDROID_SDK_ROOT="$SDK"',
+    'if [ -x "$SDK/cmdline-tools/latest/bin/sdkmanager" ]; then',
+    '  yes | "$SDK/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null 2>&1 || true',
+    "fi",
+    "[ -d android ] || CI=1 EXPO_NO_TELEMETRY=1 npx expo prebuild --platform android --no-install",
+    'KS="$(mktemp -d)"',
+    'trap \'rm -rf "$KS"; [ -f android/gradle.properties ] && sed -i.zelyq "/^android\\.injected\\.signing/d" android/gradle.properties && rm -f android/gradle.properties.zelyq\' EXIT',
+    "printf '%s' \"$ZELYQ_KEYSTORE_B64\" | tr -d '\\r\\n ' | base64 -d > \"$KS/upload.keystore\" 2>/dev/null || printf '%s' \"$ZELYQ_KEYSTORE_B64\" | tr -d '\\r\\n ' | base64 -D > \"$KS/upload.keystore\"",
+    "{",
+    "  printf '\\nandroid.injected.signing.store.file=%s\\n' \"$KS/upload.keystore\"",
+    "  printf 'android.injected.signing.store.password=%s\\n' \"$ZELYQ_KEYSTORE_PASSWORD\"",
+    "  printf 'android.injected.signing.key.alias=%s\\n' \"$ZELYQ_KEY_ALIAS\"",
+    "  printf 'android.injected.signing.key.password=%s\\n' \"$ZELYQ_KEY_PASSWORD\"",
+    "} >> android/gradle.properties",
+    "(cd android && chmod +x gradlew && ./gradlew --no-daemon :app:bundleRelease)",
+    "mkdir -p store-build/android",
+    "cp android/app/build/outputs/bundle/release/app-release.aab store-build/android/app-release.aab",
+    'echo "Signed bundle: store-build/android/app-release.aab ($(du -h store-build/android/app-release.aab | cut -f1))"',
+  ].join("\n");
+}
+
+/**
+ * The iOS build, on the team's Mac: prebuild, archive, then export straight
+ * to App Store Connect. Signing is Xcode's own, with the team's API key: the
+ * certificates live in a keychain of Zelyq's own on that Mac, made once and
+ * kept, so Apple's certificates are not made again for every build.
+ */
+export function iosStoreScript(upload: boolean): string {
+  return [
+    "set -e",
+    '[ "$(uname -s)" = Darwin ] || { echo "iOS builds need a Mac: run this stage on the team\'s Mac (runs-on: [macos])." >&2; exit 1; }',
+    'command -v xcodebuild >/dev/null 2>&1 || { echo "Xcode is not installed on this Mac. Install it, open it once, then run: sudo xcodebuild -license accept" >&2; exit 1; }',
+    'command -v pod >/dev/null 2>&1 || { echo "CocoaPods is not installed on this Mac: brew install cocoapods" >&2; exit 1; }',
+    'command -v node >/dev/null 2>&1 || { echo "Node is not installed: put setup: node@22 before this step." >&2; exit 1; }',
+    '[ -f app.json ] || { echo "There is no app.json here: store-build builds Expo apps." >&2; exit 1; }',
+    'node -e "$ZELYQ_PATCH_APP_JSON"',
+    INSTALL_DEPENDENCIES,
+    'KEYDIR="$(mktemp -d)"',
+    'printf \'%s\\n\' "$ZELYQ_ASC_KEY" > "$KEYDIR/AuthKey_$ZELYQ_KEY_ID.p8"',
+    'KC="$HOME/Library/Keychains/zelyq-signing.keychain-db"',
+    'KCPW_FILE="$HOME/.zelyq-signing-keychain"',
+    '[ -f "$KCPW_FILE" ] || (umask 077; openssl rand -hex 24 > "$KCPW_FILE")',
+    'KCPW="$(cat "$KCPW_FILE")"',
+    '[ -f "$KC" ] || security create-keychain -p "$KCPW" "$KC"',
+    'security unlock-keychain -p "$KCPW" "$KC"',
+    'security set-keychain-settings -lut 21600 "$KC"',
+    'OLD_LIST="$(security list-keychains -d user | tr -d \'"\' | xargs)"',
+    'OLD_DEFAULT="$(security default-keychain -d user | tr -d \'"\' | xargs)"',
+    'security list-keychains -d user -s "$KC" $OLD_LIST',
+    'security default-keychain -d user -s "$KC"',
+    'trap \'security list-keychains -d user -s $OLD_LIST; [ -n "$OLD_DEFAULT" ] && security default-keychain -d user -s "$OLD_DEFAULT"; rm -rf "$KEYDIR"\' EXIT',
+    "[ -d ios ] || CI=1 EXPO_NO_TELEMETRY=1 npx expo prebuild --platform ios --no-install",
+    "(cd ios && pod install)",
+    'WS="$(ls -d ios/*.xcworkspace | head -n 1)"',
+    '[ -n "$WS" ] || { echo "No Xcode workspace was made in ios/." >&2; exit 1; }',
+    'SCHEME="$(basename "$WS" .xcworkspace)"',
+    'AUTH="-allowProvisioningUpdates -authenticationKeyPath $KEYDIR/AuthKey_$ZELYQ_KEY_ID.p8 -authenticationKeyID $ZELYQ_KEY_ID -authenticationKeyIssuerID $ZELYQ_ISSUER_ID"',
+    "mkdir -p store-build/ios",
+    'xcodebuild -quiet -workspace "$WS" -scheme "$SCHEME" -configuration Release -destination generic/platform=iOS -archivePath store-build/ios/App.xcarchive DEVELOPMENT_TEAM="$ZELYQ_TEAM_ID" CODE_SIGN_STYLE=Automatic $AUTH archive',
+    'cat > "$KEYDIR/ExportOptions.plist" <<PLIST',
+    '<?xml version="1.0" encoding="UTF-8"?>',
+    '<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">',
+    '<plist version="1.0"><dict>',
+    "<key>method</key><string>app-store-connect</string>",
+    `<key>destination</key><string>${upload ? "upload" : "export"}</string>`,
+    "<key>teamID</key><string>$ZELYQ_TEAM_ID</string>",
+    "<key>signingStyle</key><string>automatic</string>",
+    "<key>uploadSymbols</key><true/>",
+    "<key>manageAppVersionAndBuildNumber</key><false/>",
+    "</dict></plist>",
+    "PLIST",
+    'xcodebuild -quiet -exportArchive -archivePath store-build/ios/App.xcarchive -exportPath store-build/ios/export -exportOptionsPlist "$KEYDIR/ExportOptions.plist" $AUTH',
+    upload
+      ? 'echo "Uploaded to App Store Connect. Apple now processes the build (usually 5 to 30 minutes)."'
+      : 'echo "Exported: store-build/ios/export"',
+  ].join("\n");
+}
+
+async function storeBuild(context: StepContext): Promise<StepResult> {
+  const spec = context.step["store-build"];
+  if (!spec) return FAILED;
+  if (!isPosix(context.shell) || context.machine.os === "windows") {
+    context.system(
+      "store-build runs on Linux or macOS machines (iOS only on a Mac). Run this stage on one of those.",
+    );
+    return FAILED;
+  }
+  const secret = (value: string | undefined) =>
+    value ? (context.secrets.get(vaultReferenceName(value) ?? "") ?? "") : "";
+  const fields = {
+    platform: spec.platform,
+    version: spec.version,
+    build: spec.build,
+    bundleId: spec["bundle-id"] ?? null,
+    package: spec.package ?? null,
+  };
+  if (spec.platform === "ios") {
+    if (context.machine.kind === "container") {
+      context.system("iOS builds need the team's Mac: run this stage there (runs-on: [macos]).");
+      return FAILED;
+    }
+    const key = secret(spec["api-key"]);
+    if (!key) {
+      context.system(
+        `${spec["api-key"]} is empty or missing in Vault: add the App Store Connect key (.p8) there.`,
+      );
+      return FAILED;
+    }
+    return context.script(iosStoreScript(spec.upload), {
+      ZELYQ_PATCH_APP_JSON: PATCH_APP_JSON,
+      ZELYQ_STORE_FIELDS: JSON.stringify(fields),
+      ZELYQ_ASC_KEY: key,
+      ZELYQ_KEY_ID: spec["key-id"] ?? "",
+      ZELYQ_ISSUER_ID: spec["issuer-id"] ?? "",
+      ZELYQ_TEAM_ID: spec["team-id"] ?? "",
+    });
+  }
+  const keystore = secret(spec.keystore);
+  if (!keystore) {
+    context.system(
+      `${spec.keystore} is empty or missing in Vault: add the upload keystore (base64) there.`,
+    );
+    return FAILED;
+  }
+  return context.script(androidStoreScript(), {
+    ZELYQ_PATCH_APP_JSON: PATCH_APP_JSON,
+    ZELYQ_STORE_FIELDS: JSON.stringify(fields),
+    ZELYQ_KEYSTORE_B64: keystore,
+    ZELYQ_KEYSTORE_PASSWORD: secret(spec["keystore-password"]),
+    ZELYQ_KEY_ALIAS: spec["key-alias"] ?? "upload",
+    ZELYQ_KEY_PASSWORD: secret(spec["key-password"]),
+  });
 }
 
 /** A cache folder as the shell writes it: `$HOME/…`/`$env:USERPROFILE\…` stay unquoted for the shell to fill in. */

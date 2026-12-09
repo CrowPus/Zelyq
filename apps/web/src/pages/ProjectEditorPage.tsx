@@ -229,6 +229,7 @@ export function ProjectEditorPage() {
     name: current.name,
     status: statusOf(current.status),
     statusLabel: current.status === "ready" ? t("Ready") : undefined,
+    mobile: current.template === "expo-react-native",
   };
 
   return (

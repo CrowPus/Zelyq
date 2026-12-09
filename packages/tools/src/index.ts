@@ -51,6 +51,23 @@ export { PLAN_FILE } from "./plan.js";
 export { PIPELINE_REFERENCE, PLATFORM_TOOL_NAMES } from "./platform.js";
 export { capturePage } from "./preview.js";
 export { type Screencast, type ScreencastSink, startScreencast } from "./screencast.js";
+export {
+  type ArtDesign,
+  type ArtDevice,
+  DEVICE_CHROME,
+  featureArtHtml,
+  fitDeviceWidth,
+  screenArtHtml,
+  titleHtml,
+} from "./store-art.js";
+export {
+  type CapturedScreen,
+  captureStoreScreen,
+  captureViewport,
+  isDark,
+  renderStoreArt,
+  type ScreenStep,
+} from "./store-shots.js";
 export * from "./types.js";
 export { VIDEO_TOOL_NAMES } from "./videos.js";
 /**

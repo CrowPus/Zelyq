@@ -37,7 +37,11 @@ const KIND_WORDS: Record<OpsAccessKind, string> = {
   project: "app",
   vault: "secret names",
   service: "connected service",
+  store: "app's store listings",
 };
+
+/** An app that can go to the App Store and Google Play. */
+const isMobileProject = (row: { template: string }) => row.template === "expo-react-native";
 
 /** What Ops may reach, as loaded for one piece of work. */
 export class OpsScope {
@@ -207,7 +211,8 @@ async function idByName(
       return (await store.pipelines.runners.findByName(teamId, name))?.id ?? null;
     case "pipeline":
       return (await store.pipelines.pipelines.findByName(teamId, name))?.id ?? null;
-    case "project": {
+    case "project":
+    case "store": {
       const projects = await store.projects.listForTeams([teamId], 500);
       return (
         projects.find((project) => project.name.toLowerCase() === name.trim().toLowerCase())?.id ??
@@ -239,7 +244,8 @@ export function scopedStore(store: Store, scope: OpsScope): Store {
   const seeEnv = (id: string) => scope.can("environment", id);
   const seeMachine = (id: string) => scope.can("machine", id);
   const seePipeline = (id: string) => scope.can("pipeline", id);
-  const seeProject = (id: string) => scope.can("project", id);
+  // An app's store listings name the app: given those, Ops sees the app (not its code).
+  const seeProject = (id: string) => scope.can("project", id) || scope.can("store", id);
   const environments = store.deploy.environments;
   const deployments = store.deploy.deployments;
   const apps = store.deploy.apps;
@@ -385,7 +391,13 @@ export async function accessSummary(
     ),
     line(
       "Apps' code (look only)",
-      projects.map((row) => row.name),
+      projects.filter((row) => scope.can("project", row.id)).map((row) => row.name),
+    ),
+    line(
+      "Mobile apps' App Store and Google Play listings",
+      projects
+        .filter((row) => scope.can("store", row.id))
+        .map((row) => `${row.name} (${words(scope.level("store", row.id))})`),
     ),
     `- The team's secret names: ${scope.can("vault", VAULT_RESOURCE) ? "given (names only, never values)" : "not given"}`,
     line(
@@ -526,6 +538,19 @@ export class OpsAccess {
         frozen: false,
       });
     }
+    for (const row of await this.store.projects.listForTeams([teamId], 500)) {
+      if (!isMobileProject(row)) continue;
+      items.push({
+        kind: "store",
+        id: row.id,
+        name: row.name,
+        detail: "App Store and Google Play listings, builds and releases",
+        level: scope.level("store", row.id),
+        trust: null,
+        protected: true,
+        frozen: false,
+      });
+    }
     for (const service of await connectedServices(this.store, teamId)) {
       items.push({
         kind: "service",
@@ -641,6 +666,10 @@ export class OpsAccess {
       case "project": {
         const row = await this.store.projects.findById(id);
         return row?.teamId === teamId ? row.name : null;
+      }
+      case "store": {
+        const row = await this.store.projects.findById(id);
+        return row?.teamId === teamId && isMobileProject(row) ? row.name : null;
       }
       case "vault":
         return id === VAULT_RESOURCE ? "secret names" : null;

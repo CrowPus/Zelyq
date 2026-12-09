@@ -24,7 +24,7 @@ export function teamKey(team: Pick<TeamMembership, "id" | "slug">): string {
   return team.slug && !RESERVED.has(team.slug) ? team.slug : team.id;
 }
 
-export type AppSection = "overview" | "build" | "settings";
+export type AppSection = "overview" | "build" | "settings" | "store";
 export type AppPanel = "git" | "variables" | "snapshots" | "backend";
 
 export function teamPaths(key: string) {

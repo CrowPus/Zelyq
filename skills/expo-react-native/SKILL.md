@@ -113,6 +113,34 @@ the web preview — say so rather than adding it.
   genuinely can't be used without analysis you cannot do quickly, say so and
   ask — don't grind.
 
+## Store readiness — when asked to make the app store-ready
+
+Zelyq's Ops engineer puts the app on the App Store and Google Play: it writes
+the listing, draws the screenshots from the app's own screens and builds it.
+It never changes code. What only the app itself can give is yours:
+
+- **Icon**: `assets/icon.png`, exactly 1024×1024, PNG, **no transparency**
+  (Apple refuses an alpha channel), no rounded corners (the stores round it).
+  Set `expo.icon` to it in `app.json`. Also `expo.android.adaptiveIcon`
+  with a `foregroundImage` (1024×1024, the mark inside the middle 66%) and a
+  `backgroundColor`. Draw a real mark from the app's identity, never a
+  placeholder: App Review rejects placeholder icons.
+- **Privacy policy page**: a screen at `/privacy` written for this app (what
+  it collects, why, how to ask for deletion, a contact). Both stores require
+  a public address for it. If the app has sign-in, also a way to **delete the
+  account** inside the app; Apple requires it.
+- **Screenshot-ready content**: screenshots are taken from the web preview at
+  phone size. Every screen people would want to see must show real-looking
+  content without a sign-in: when the URL has `?store-demo=1`, fill the
+  screens with believable sample data (names, prices, photos via the Studio)
+  and skip onboarding. Never lorem ipsum, never "Test 1".
+- **App Review access**: if signing in is required, a demo account that works
+  (tell the person to keep its password in Vault as
+  `STORE_REVIEW_DEMO_PASSWORD`).
+- Leave `ios.bundleIdentifier`, `android.package`, `version` and build
+  numbers alone: Zelyq sets them for each store build from the store kit.
+- Nothing that only works on web: the store builds run the native app.
+
 ## Definition of done
 
 - `npm run typecheck` is clean (`tsc --noEmit`).

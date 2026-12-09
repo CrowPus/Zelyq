@@ -270,6 +270,74 @@ export class AgentClient {
     return Buffer.from(await response.arrayBuffer());
   }
 
+  /** One screen of the app as a phone shows it, for App Store and Google Play screenshots. */
+  async storeScreen(
+    projectId: string,
+    input: {
+      path: string;
+      steps: unknown[];
+      device: string;
+      viewport: { width: number; height: number; scale: number };
+      settleMs?: number;
+    },
+  ): Promise<{ png: Buffer; topColor: string; topDark: boolean; problems: string[] }> {
+    const response = await fetch(
+      `${this.baseUrl}/projects/${encodeURIComponent(projectId)}/store-screen`,
+      {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(input),
+        signal: AbortSignal.timeout(180_000),
+      },
+    );
+    const answer = (await response.json().catch(() => null)) as {
+      png?: string;
+      topColor?: string;
+      topDark?: boolean;
+      problems?: string[];
+      message?: string;
+    } | null;
+    if (!response.ok || !answer?.png) {
+      throw new ZelyqError(
+        "runtime_unavailable",
+        `Could not capture the screen (${answer?.message ?? response.status})`,
+      );
+    }
+    return {
+      png: Buffer.from(answer.png, "base64"),
+      topColor: answer.topColor ?? "#ffffff",
+      topDark: answer.topDark === true,
+      problems: answer.problems ?? [],
+    };
+  }
+
+  /** A designed store image, drawn by the agent's browser from what is sent (never a page). */
+  async storeArt(projectId: string, input: Record<string, unknown>): Promise<Buffer> {
+    const body = Object.fromEntries(
+      Object.entries(input).map(([key, value]) => [
+        key,
+        Buffer.isBuffer(value) ? value.toString("base64") : value,
+      ]),
+    );
+    const response = await fetch(
+      `${this.baseUrl}/projects/${encodeURIComponent(projectId)}/store-art`,
+      {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(body),
+        signal: AbortSignal.timeout(180_000),
+      },
+    );
+    if (!response.ok) {
+      const answer = (await response.json().catch(() => null)) as { message?: string } | null;
+      throw new ZelyqError(
+        "runtime_unavailable",
+        `Could not draw the screenshot (${answer?.message ?? response.status})`,
+      );
+    }
+    return Buffer.from(await response.arrayBuffer());
+  }
+
   async destroySession(sessionId: string): Promise<void> {
     await fetch(`${this.baseUrl}/sessions/${sessionId}`, { method: "DELETE" }).catch(
       () => undefined,

@@ -28,6 +28,7 @@ import {
   Plus,
   Rocket,
   Settings2,
+  Smartphone,
   TerminalSquare,
   Trash2,
   Wrench,
@@ -79,6 +80,7 @@ const KIND_LABEL: Record<StepKind, string> = {
   deploy: t("Deploy"),
   pipeline: t("Run another pipeline"),
   download: t("Download an artifact"),
+  "store-build": t("Build for a store"),
   plugin: t("Plugin"),
 };
 
@@ -95,6 +97,9 @@ const KIND_HELP: Record<StepKind, string> = {
   ),
   pipeline: t("Starts another pipeline of this team, and can wait for it."),
   download: t("Takes a file another run kept, instead of building it again."),
+  "store-build": t(
+    "Builds a mobile app signed for the App Store (on a Mac) or Google Play, and can upload it.",
+  ),
   plugin: t("A ready-made step your team installed in Pipelines → Plugins."),
 };
 
@@ -108,6 +113,7 @@ const KIND_ICON: Record<StepKind, typeof Box> = {
   deploy: Rocket,
   pipeline: Link2,
   download: Download,
+  "store-build": Smartphone,
   plugin: Package,
 };
 
@@ -134,6 +140,8 @@ function newStep(kind: StepKind, plugin: string | null): Raw {
       return { download: { artifact: "dist" } };
     case "plugin":
       return { plugin: plugin ?? "publisher/name@1.0.0" };
+    case "store-build":
+      return { "store-build": { platform: "android", version: "1.0.0", build: "1" } };
   }
 }
 
@@ -170,6 +178,10 @@ function stepLabel(step: Raw): string {
       return `Run ${text((value as Raw)?.run)}`;
     case "download":
       return t("Download {artifact}", { artifact: text((value as Raw)?.artifact) });
+    case "store-build":
+      return (value as Raw)?.platform === "ios"
+        ? t("Build for the App Store")
+        : t("Build for Google Play");
     case "approval":
       return typeof value === "string" ? value : text((value as Raw)?.message) || t("Approval");
     default:
@@ -2242,6 +2254,60 @@ function StepForm({
               />
             </Field>
           ))}
+        </>
+      );
+      break;
+    }
+    case "store-build": {
+      const ios = object.platform === "ios";
+      const line = (key: string, label: string, hint?: string) => (
+        <Field key={key} label={label} hint={hint}>
+          <TextInput
+            mono
+            value={text(object[key])}
+            disabled={off}
+            onChange={(v) => set(["store-build", key], v || undefined)}
+          />
+        </Field>
+      );
+      fields = (
+        <>
+          <Field label={t("Store")}>
+            <Select
+              value={ios ? "ios" : "android"}
+              disabled={off}
+              options={[
+                ["ios", t("App Store (iOS, on a Mac)")],
+                ["android", t("Google Play (Android)")],
+              ]}
+              onChange={(v) => set(["store-build", "platform"], v)}
+            />
+          </Field>
+          {line("version", t("Version"), t("What people see, such as 1.2.0"))}
+          {line("build", t("Build number"), t("Higher than every build the store has"))}
+          {ios ? (
+            <>
+              {line("bundle-id", t("Bundle id"))}
+              {line("team-id", t("Apple team id"))}
+              {line("key-id", t("API key id"))}
+              {line("issuer-id", t("Issuer id"))}
+              {line("api-key", t("API key"), t("From Vault: vault://APPSTORE_CONNECT_API_KEY"))}
+              <Check
+                checked={object.upload !== false}
+                disabled={off}
+                label={t("Upload it to App Store Connect")}
+                onChange={(on) => set(["store-build", "upload"], on ? undefined : false)}
+              />
+            </>
+          ) : (
+            <>
+              {line("package", t("Package name"))}
+              {line("keystore", t("Upload key"), t("From Vault: vault://ANDROID_UPLOAD_KEYSTORE"))}
+              {line("keystore-password", t("Upload key password"))}
+              {line("key-alias", t("Key alias"))}
+              {line("key-password", t("Key password"))}
+            </>
+          )}
         </>
       );
       break;

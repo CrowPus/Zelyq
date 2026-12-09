@@ -73,6 +73,8 @@ and test, build and deploy them on your own machines. These pages follow the sid
   in your team and use them with `plugin:`
 - [Deploy](./deploy.md): environments, deploying from a pipeline, protected environments and freeze,
   automatic and one-click roll back, ports, and [your own address with HTTPS and no downtime](./deploy.md#your-own-address-https-and-no-downtime), [no Dockerfile needed](./deploy.md#no-dockerfile-needed)
+- [App Store and Google Play](./stores.md): Ops puts a mobile app in both stores: listing,
+  designed screenshots, signed builds on your own Mac and machines, testing, review and release
 
 ## How it is built
 

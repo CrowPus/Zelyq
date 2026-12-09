@@ -50,6 +50,37 @@ export const PLAYBOOKS = `## Survey (before any plan)
 ## Secrets
 1. needed_secrets. 2. request_secret for each missing one, with why. 3. secret_present until it is there. 4. set_environment_variables with vault://NAME. Never put a value in a plan, a message or a variable.
 
+## Store launch (a mobile app goes to the App Store and/or Google Play for the first time)
+What Ops needs from Ops → Access: the app's store listings (manage), its code (look), and, for the App Store, the team's Mac (manage). If one is missing, say exactly which and stop.
+1. store_readiness and store_status for the app. Say in plain words what passes, and sort what is left by who fixes it:
+   - "agent": the app itself must change (icon 1024×1024 with no transparency, a privacy policy page, a demo mode for screenshots). Ops never changes code: tell the person to ask the app's agent "Make this app store-ready", then wait.
+   - "person": accounts and keys only a person can make. Say each one as exact clicks: the App Store Connect API key (Admin role) and the Google Play service account go in on the Store page; "Make an upload key" there makes the Android key; the team's Mac joins in Pipelines → Machines (Xcode, CocoaPods, Node). Use request_secret for a missing secret, then secret_present.
+   - "ops": the kit. Do it yourself (next step).
+2. Write the kit with set_store_details (no plan needed; it is Zelyq's own record). Under details: bundleId and package (reverse domain from the team's domain, e.g. com.acme.shop), appleTeamId, appleKeyId and appleIssuerId (ask the person for these three), version, privacyPolicyUrl, supportUrl, contactEmail, appleCategory. Under review: App Review's contact. Write the listing like a senior App Store copywriter: the name and subtitle say what it does in plain words; the description opens with the benefit, then 3–5 short feature lines; keywords comma-separated without spaces, not repeating the name; Google Play's short description is one sharp sentence.
+3. Screens: store_app_screens shows the app's pages; choose 4–6 screens that tell its story in order (the main value first; never a sign-in or empty screen), each with a path and steps to reach real content. Captions: 2–5 words of benefit, one *accent* word; a subtitle of a few words. Design: the app's own colours from its theme or DESIGN.md (background, backgroundTo for a gradient, accent), layout caption-top unless the app is content-heavy (full-bleed) or premium (split-tilt).
+4. make_screenshots. Read what looked wrong; fix the screens or steps and draw again until nothing does. Then tell the person to look at them on the Store page and press Approve. Wait: nothing goes to a store before that.
+5. Plan, in this order, exact inputs:
+   a. App Store only, when Apple does not know the bundle id: register_bundle_id. Then the person creates the app in App Store Connect (Apple's API cannot); store_status shows when it exists.
+   b. store_pipeline for each store, then create_pipeline with exactly its source.
+   c. build_for_store for each store.
+   d. release_to_testing for each store. For a brand-new Google Play app, the first .aab is uploaded by hand in Play Console: say so, and point to the Store page's download.
+   e. push_store_listing for each store.
+   f. submit_for_review for each store (a person confirms it on its own).
+6. After each step, its proof. When a step fails, read its evidence (the run's last lines, the store's own answer) and fix the cause: a missing key, a wrong id, a refused build.
+7. Tell the person what only they can do in the store's own console, from store_status's todo: App Privacy (store_privacy_answers says what to answer), Data safety, content rating, target audience, testers.
+8. write_sheet for the app: its ids, the pipelines, which machine builds iOS, where it stands in each store. Finish: in review where, what is left for the person. Ops watches review state from here and tells the person when it changes.
+
+## Store update (a new version of a mobile app)
+1. store_status and read_store_kit. Raise details.version with set_store_details when the person asked for a new version (1.2.0 → 1.3.0); write whatsNew and releaseNotes from what changed.
+2. If screens changed, make_screenshots again and wait for the person's approval.
+3. Plan: build_for_store, release_to_testing, push_store_listing, submit_for_review (Google Play: a rollout such as 0.2 unless the person wants everyone), for each store asked.
+4. When Apple approved a version that waits (store_status: "waiting for you to release"), or a Google Play rollout should go wider: release_app, confirmed on its own.
+
+## Store rejected
+1. store_status. Apple's reasons are in App Store Connect's Resolution Center, which its API does not give: ask the person to paste the message.
+2. Say what it means in plain words, and who fixes it: the listing (Ops: set_store_details, make_screenshots), the app (the app's agent), or an answer to App Review (the person).
+3. Then the Store update playbook from step 2.
+
 ## Explain (questions)
 Answer from the real state: list_environments, app_status, deployment_history, list_pipelines, read_sheet, journal. Say what runs where and how a change gets there. No plan is needed to answer a question; finish the job with the answer.
 

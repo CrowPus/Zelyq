@@ -48,6 +48,7 @@ import { registerProviderRoutes } from "./routes/providers.js";
 import { registerSettingsRoutes } from "./routes/settings.js";
 import { registerSkillRoutes } from "./routes/skills.js";
 import { registerSnapshotRoutes } from "./routes/snapshots.js";
+import { registerStoreRoutes } from "./routes/stores.js";
 import { registerSupabaseBridgeRoutes } from "./routes/supabase-bridge.js";
 import { registerSupabaseConnectionRoutes } from "./routes/supabase-connections.js";
 import { registerSupportRoutes } from "./routes/support.js";
@@ -126,6 +127,8 @@ import { SpeechService } from "./services/speech.js";
 import { AppSleep, wakingRuntime } from "./services/storage/app-sleep.js";
 import { storageConfig } from "./services/storage/config.js";
 import { MediaSleep } from "./services/storage/media-sleep.js";
+import { StoreKitFiles } from "./services/stores/kit-files.js";
+import { StoreService } from "./services/stores/service.js";
 import { SupabaseBridge } from "./services/supabase-bridge.js";
 import { SupabaseConnectionService } from "./services/supabase-connections.js";
 import { SupportService } from "./services/support.js";
@@ -570,8 +573,21 @@ export async function buildServer(config: ServerConfig): Promise<ZelyqServer> {
   // the agents: the build agent's bridge and Ops's catalogue. Supabase and
   // Figma are attached below, where they are made.
   const connected = new ConnectedServices({ access, projects, github, connectors, gitHosts });
+  // The App Store and Google Play: each mobile app's store kit (beside the
+  // database, never in the app's files) and every store step Ops takes.
+  const storeKits = new StoreKitFiles(path.join(path.dirname(config.attachmentsDir), "store-kits"));
+  const stores = new StoreService({
+    store,
+    files: storeKits,
+    runtime,
+    agent,
+    resolveSecrets: (teamId, names) => vault.resolve(teamId, names),
+    // Assigned further down; called only once the server is running.
+    startPreview: (projectId) => startPreviewOnVisit(projectId),
+  });
   // Ops, the team's DevOps engineer: one list of actions, one gate in front of it.
   const ops = new OpsService(store, access, new ActionList(OPS_ACTIONS), {
+    stores,
     connected,
     deploys,
     pipelines,
@@ -586,6 +602,10 @@ export async function buildServer(config: ServerConfig): Promise<ZelyqServer> {
   const opsMailer = new OpsMailer(store, mail, config.publicUrl);
   ops.events = (event) => opsMailer.handle(event);
   const watch = new CheckService(store, runners);
+  watch.storeWatch = {
+    apps: (teamId) => stores.watchedApps(teamId),
+    look: (projectId, which) => stores.watchLook(projectId, which),
+  };
   // A pipeline Ops wrote runs by itself only while Ops still has it, and where it deploys.
   pipelines.mayStartTriggered = async (pipeline) => {
     if (!pipeline.createdBy || !(await store.users.isService(pipeline.createdBy))) return null;
@@ -1120,6 +1140,7 @@ export async function buildServer(config: ServerConfig): Promise<ZelyqServer> {
     store,
   });
   registerSnapshotRoutes(app, { projects, runtime, store, access });
+  registerStoreRoutes(app, { access, store, stores, vault });
   registerVaultRoutes(app, { vault, access });
 
   // Outside agents (Claude Code, Codex, any MCP client) working on the team's

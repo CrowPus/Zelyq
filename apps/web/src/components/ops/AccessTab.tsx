@@ -44,6 +44,14 @@ const SECTIONS: { kind: OpsAccessKind; title: string; hint: string; empty: strin
     empty: t("No apps in this team yet."),
   },
   {
+    kind: "store",
+    title: t("App Store and Google Play"),
+    hint: t(
+      "A mobile app’s store listings. Looking: where each store has it. Managing: Ops writes the listing, makes screenshots, builds and uploads, as steps in a plan. Nothing goes to a store before a person approves it, and sending for review is always asked on its own.",
+    ),
+    empty: t("No mobile apps in this team yet."),
+  },
+  {
     kind: "service",
     title: t("Connected services"),
     hint: t(
