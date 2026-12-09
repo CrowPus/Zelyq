@@ -22,11 +22,11 @@
   },
   "dependencies": {
     "@fontsource-variable/fraunces": "^5.2.8",
-    "@fontsource-variable/inter": "^5.2.8",
+    "@fontsource-variable/inter": "^5.3.1",
     "@fontsource-variable/nunito": "^5.2.7",
     "@zelyq/core": "workspace:*",
     "@zelyq/runtime": "workspace:*",
-    "playwright": "^1.62.1",
+    "playwright": "^1.65.2",
     "zod": "^4.5.4"
   },
   "devDependencies": {
