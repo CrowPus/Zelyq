@@ -96,6 +96,9 @@ import type {
   Snapshot,
   SshRunnerInput,
   SshRunnerUpdate,
+  StoreId,
+  StoreKitPatch,
+  StorePageView,
   TeamMember,
   TeamMembership,
   TeamSkillSummary,
@@ -1711,6 +1714,42 @@ export const api = {
   getChat: (id: string, chatId: string) =>
     request<{ messages: Message[] }>(`/projects/${id}/chats/${chatId}`),
   listSnapshots: (id: string) => request<{ snapshots: Snapshot[] }>(`/projects/${id}/snapshots`),
+
+  /** A mobile app in the App Store and Google Play (the Store page). */
+  store: {
+    get: (id: string, withStatus = false) =>
+      request<StorePageView>(`/projects/${id}/store${withStatus ? "?status=1" : ""}`),
+    patch: (id: string, patch: StoreKitPatch) =>
+      request<StorePageView>(`/projects/${id}/store`, {
+        method: "PATCH",
+        body: JSON.stringify(patch),
+      }),
+    approve: (id: string, stores: StoreId[]) =>
+      request<StorePageView>(`/projects/${id}/store/approve`, {
+        method: "POST",
+        body: JSON.stringify({ stores }),
+      }),
+    unapprove: (id: string) =>
+      request<StorePageView>(`/projects/${id}/store/unapprove`, { method: "POST", body: "{}" }),
+    appleKey: (id: string, input: { keyId: string; issuerId: string; privateKey: string }) =>
+      request<StorePageView>(`/projects/${id}/store/apple-key`, {
+        method: "POST",
+        body: JSON.stringify(input),
+      }),
+    playAccount: (id: string, json: string) =>
+      request<StorePageView>(`/projects/${id}/store/play-account`, {
+        method: "POST",
+        body: JSON.stringify({ json }),
+      }),
+    uploadKey: (id: string) =>
+      request<{ sha1: string; sha256: string; validUntil: string; alias: string }>(
+        `/projects/${id}/store/upload-key`,
+        { method: "POST", body: "{}" },
+      ),
+    shotUrl: (id: string, set: string, locale: string, file: string) =>
+      `/api/projects/${id}/store/shots/${encodeURIComponent(set)}/${encodeURIComponent(locale)}/${encodeURIComponent(file)}`,
+    androidBundleUrl: (id: string) => `/api/projects/${id}/store/android-bundle`,
+  },
 
   /** One file as it stood at a snapshot. 404 means the turn created it. */
   readSnapshotFile: (id: string, snapshotId: string, path: string) =>

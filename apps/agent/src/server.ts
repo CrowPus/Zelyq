@@ -26,6 +26,7 @@ import {
 } from "./providers/index.js";
 import { AgentSession } from "./session.js";
 import { teamSkillOptions } from "./skills.js";
+import { registerStoreArtRoutes } from "./store-art.js";
 
 export interface AgentServer {
   app: FastifyInstance;
@@ -450,6 +451,9 @@ export function buildAgentServer(config: AgentConfig, deps: AgentServerDeps = {}
     reply.type("image/jpeg");
     return image;
   });
+
+  // App Store and Google Play screenshots (Ops's make_screenshots).
+  registerStoreArtRoutes(app, runtime);
 
   app.get<{ Params: { id: string } }>("/sessions/:id/state", async (request) => {
     return requireSession(sessions, request.params.id).state;

@@ -1,5 +1,6 @@
 import { isMap, parseDocument, stringify } from "yaml";
 import { z } from "zod";
+import { APPLE_ISSUER_ID } from "./stores.js";
 
 /**
  * Pipelines — the work after the code is written, run the same way every time.
@@ -218,6 +219,89 @@ const dockerSchema = z
       .optional(),
   })
   .strict();
+
+const fromVault = (what: string) =>
+  envValueSchema.refine((value) => vaultReferenceName(value) !== null, {
+    message: `${what} must come from Vault: vault://NAME.`,
+  });
+
+/**
+ * `store-build: {platform: ios, …}` — an Expo app built and signed for the App
+ * Store or Google Play. iOS runs on the team's Mac (runs-on: [macos]) and is
+ * uploaded to App Store Connect from there; Android makes a signed .aab in
+ * store-build/android, kept as an artifact for Google Play. The app's own
+ * files are never changed: the bundle id, version and build number are put
+ * into the run's copy only.
+ */
+const storeBuildSchema = z
+  .object({
+    platform: z.enum(["ios", "android"], { message: "Use ios or android." }),
+    /** The version people see: 1.2.0. */
+    version: z
+      .string()
+      .trim()
+      .regex(/^\d+(\.\d+){0,2}$/, "Use a version like 1.0 or 1.2.3."),
+    /** Goes up with every upload: CFBundleVersion / versionCode. */
+    build: z
+      .union([z.number(), z.string()])
+      .transform(String)
+      .refine((value) => /^\d{1,9}$/.test(value.trim()) && Number(value) >= 1, {
+        message: "The build number is a whole number from 1.",
+      }),
+    /** iOS: com.acme.shop. */
+    "bundle-id": z
+      .string()
+      .trim()
+      .regex(/^[a-zA-Z][a-zA-Z0-9_]*(\.[a-zA-Z][a-zA-Z0-9_-]*)+$/, "Use com.acme.shop.")
+      .optional(),
+    /** Android: com.acme.shop. */
+    package: z
+      .string()
+      .trim()
+      .regex(/^[a-zA-Z][a-zA-Z0-9_]*(\.[a-zA-Z][a-zA-Z0-9_]*)+$/, "Use com.acme.shop.")
+      .optional(),
+    /** iOS: Apple's 10-character team id. */
+    "team-id": z
+      .string()
+      .trim()
+      .regex(/^[A-Z0-9]{10}$/, "Apple's team id is 10 letters and digits.")
+      .optional(),
+    /** iOS: the App Store Connect API key's id and issuer; the key itself from Vault. */
+    "key-id": z
+      .string()
+      .trim()
+      .regex(/^[A-Z0-9]{10}$/, "The key id is 10 letters and digits.")
+      .optional(),
+    "issuer-id": z
+      .string()
+      .trim()
+      .regex(APPLE_ISSUER_ID, "The issuer id looks like a UUID.")
+      .optional(),
+    "api-key": fromVault("The App Store Connect key").optional(),
+    /** iOS: upload to App Store Connect after the build (default). */
+    upload: z.boolean().default(true),
+    /** Android: the upload keystore (base64 of the file) and its passwords, from Vault. */
+    keystore: fromVault("The keystore").optional(),
+    "keystore-password": fromVault("The keystore password").optional(),
+    "key-alias": z.string().trim().min(1).max(100).optional(),
+    "key-password": fromVault("The key password").optional(),
+  })
+  .strict()
+  .superRefine((spec, ctx) => {
+    const need = (keys: (keyof typeof spec)[]) => {
+      for (const key of keys) {
+        if (spec[key] === undefined)
+          ctx.addIssue({
+            code: "custom",
+            path: [key],
+            message: `${spec.platform} builds need ${String(key)}.`,
+          });
+      }
+    };
+    if (spec.platform === "ios") need(["bundle-id", "team-id", "key-id", "issuer-id", "api-key"]);
+    else need(["package", "keystore", "keystore-password", "key-alias", "key-password"]);
+  });
+export type StoreBuildSpec = z.output<typeof storeBuildSchema>;
 
 export const APPROVERS = ["admins", "editors"] as const;
 export type Approvers = (typeof APPROVERS)[number];
@@ -667,6 +751,7 @@ export const STEP_KINDS = [
   "pipeline",
   "download",
   "plugin",
+  "store-build",
 ] as const;
 export type StepKind = (typeof STEP_KINDS)[number];
 
@@ -697,6 +782,7 @@ const stepSchema = z
     deploy: deploySchema.optional(),
     pipeline: pipelineStepSchema.optional(),
     download: downloadSchema.optional(),
+    "store-build": storeBuildSchema.optional(),
     /** An installed plugin, at an exact version: acme/slack-notify@1.2.0. */
     plugin: z
       .string()
@@ -726,7 +812,12 @@ const stepSchema = z
   .superRefine((step, ctx) => {
     if (
       step.retry !== undefined &&
-      (step.deploy || step.approval || step.pipeline || step.download || step.plugin)
+      (step.deploy ||
+        step.approval ||
+        step.pipeline ||
+        step.download ||
+        step.plugin ||
+        step["store-build"])
     ) {
       ctx.addIssue({
         code: "custom",
@@ -776,6 +867,10 @@ export function stepLabel(step: PipelineStep): string {
       return `Download ${step.download?.artifact ?? ""}`;
     case "plugin":
       return `Plugin ${parsePluginRef(step.plugin ?? "")?.pluginId ?? step.plugin ?? ""}`;
+    case "store-build":
+      return step["store-build"]?.platform === "ios"
+        ? `Build for the App Store (${step["store-build"].version} (${step["store-build"].build}))`
+        : `Build for Google Play (${step["store-build"]?.version ?? ""} (${step["store-build"]?.build ?? ""}))`;
     default: {
       const first = (step.run ?? "").trim().split("\n")[0] ?? "";
       return first.length > 60 ? `${first.slice(0, 57)}…` : first || "Run";
@@ -1335,6 +1430,11 @@ export function pipelineVaultNames(file: PipelineFile): string[] {
       for (const value of Object.values(step.env ?? {})) add(value);
       for (const value of Object.values(step.with ?? {})) add(value);
       add(step.docker?.login?.password);
+      const store = step["store-build"];
+      add(store?.["api-key"]);
+      add(store?.keystore);
+      add(store?.["keystore-password"]);
+      add(store?.["key-password"]);
     }
   }
   for (const service of Object.values(file.services ?? {})) {

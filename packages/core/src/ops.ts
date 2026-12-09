@@ -22,6 +22,8 @@ export const OPS_ACCESS_KINDS = [
   "vault",
   /** A service the team connected (Linear, Sentry, Cloudflare…), by its id. */
   "service",
+  /** A mobile app's listings on the App Store and Google Play, by the app's id. */
+  "store",
 ] as const;
 export type OpsAccessKind = (typeof OPS_ACCESS_KINDS)[number];
 /** "see": look, report, advise. "manage": change it too, within its trust level and the gate. */
@@ -100,6 +102,8 @@ export const OPS_JOB_KINDS = [
   "domain",
   "secrets",
   "incident",
+  /** A mobile app goes to the App Store or Google Play, or an update does. */
+  "store",
   "other",
 ] as const;
 export type OpsJobKind = (typeof OPS_JOB_KINDS)[number];
@@ -270,6 +274,8 @@ export const OPS_CHECK_KINDS = [
   "certificate",
   "domain",
   "pipeline",
+  /** A mobile app's state at the App Store and Google Play: review, rejection, release. */
+  "store",
 ] as const;
 export type OpsCheckKind = (typeof OPS_CHECK_KINDS)[number];
 export type OpsCheckState = "ok" | "failing" | "unknown";

@@ -32,6 +32,7 @@ import {
   Settings,
   Shield,
   SlidersHorizontal,
+  Smartphone,
   Sparkles,
   Sun,
   UserRound,
@@ -86,6 +87,8 @@ export interface Crumb {
 export interface ShellApp {
   id: string;
   name: string;
+  /** An Expo app: it gets a Store page (App Store and Google Play). */
+  mobile?: boolean;
   status?: Status;
   statusLabel?: string;
 }
@@ -364,6 +367,13 @@ function appSections(
           match: (_, search) => search.includes("panel=snapshots"),
         },
         {
+          to: p.app(app.id, "store"),
+          label: t("App stores"),
+          icon: Smartphone,
+          match: (path) => path === p.app(app.id, "store"),
+          hidden: !app.mobile,
+        },
+        {
           to: p.app(app.id, "settings"),
           label: t("Settings"),
           icon: Settings,
@@ -574,6 +584,7 @@ const NAV_MOTION = new Map<unknown, string>([
   [Variable, "wiggle"],
   [GitBranch, "slide"],
   [Camera, "pop"],
+  [Smartphone, "wiggle"],
   [Settings, "spin"],
   [ArrowLeft, "back"],
 ]);

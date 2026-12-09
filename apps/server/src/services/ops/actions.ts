@@ -9,6 +9,7 @@ import type { MailService } from "../mail.js";
 import type { RunnerService } from "../pipelines/runners.js";
 import type { PipelineService } from "../pipelines/service.js";
 import type { PipelineTriggerService } from "../pipelines/triggers.js";
+import type { StoreService } from "../stores/service.js";
 import type { VaultService } from "../vault.js";
 import type { OpsScope, OpsTouch } from "./access.js";
 import type { ChannelService } from "./channels.js";
@@ -52,6 +53,8 @@ export interface OpsServices {
   mail: MailService;
   /** The GitHub and Supabase the team connected with a click (never a token). */
   connected: ConnectedServices;
+  /** The App Store and Google Play: each app's store kit and every store step. */
+  stores: StoreService;
 }
 
 export interface ActionContext {

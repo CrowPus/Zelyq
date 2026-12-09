@@ -6,6 +6,8 @@ import {
   type OpsStatusApp,
   type OpsStatusView,
   roleAtLeast,
+  STORE_NAMES,
+  type StoreId,
 } from "@zelyq/core";
 import type { OpsAlertRow, OpsCheckRow, RunnerRow, Store } from "@zelyq/db";
 import { type RunnerService, runnerAddress } from "../../pipelines/runners.js";
@@ -40,6 +42,8 @@ const EVERY: Record<OpsCheckKind, number> = {
   certificate: 24 * 60 * MINUTE,
   domain: 24 * 60 * MINUTE,
   pipeline: 0,
+  // A store answers slowly and review takes hours: every quarter of an hour is plenty.
+  store: 15 * MINUTE,
 };
 /** How often each team's records are read again for what to watch. */
 const SYNC_EVERY_MS = 5 * 60_000;
@@ -53,6 +57,13 @@ export type WatchEvent =
   | { kind: "alert_opened"; teamId: string; alert: OpsAlertRow; to: string[] }
   | { kind: "alert_closed"; teamId: string; alert: OpsAlertRow; to: string[] }
   | { kind: "alert_escalated"; teamId: string; alert: OpsAlertRow; to: string[] };
+
+/** What the watch needs from the stores: which apps they know, and how each stands. */
+export interface StoreWatch {
+  apps(teamId: string): Promise<{ projectId: string; name: string; store: StoreId }[]>;
+  /** ok: false only for something a person must act on (rejected, removed). */
+  look(projectId: string, store: StoreId): Promise<ProbeResult | null>;
+}
 
 interface Wanted {
   kind: OpsCheckKind;
@@ -75,6 +86,11 @@ export class CheckService {
    * taken away stops being watched at the next read of the records.
    */
   scopeFor?: (teamId: string) => Promise<OpsScope>;
+  /**
+   * Mobile apps in the App Store and Google Play (set by the server). Each app
+   * a store knows is watched: a rejection opens an alert, the next approval closes it.
+   */
+  storeWatch?: StoreWatch;
 
   constructor(
     private readonly store: Store,
@@ -204,6 +220,18 @@ export class CheckService {
         title: `${domain} is found in public DNS`,
         params: { domain, machine: where.machine, runnerId: where.runnerId },
       });
+    }
+    if (this.storeWatch) {
+      const scope = this.scopeFor ? await this.scopeFor(teamId) : null;
+      for (const app of await this.storeWatch.apps(teamId).catch(() => [])) {
+        if (scope && !scope.can("store", app.projectId)) continue;
+        wanted.push({
+          kind: "store",
+          target: `store:${app.projectId}:${app.store}`,
+          title: `${app.name} in ${STORE_NAMES[app.store]}`,
+          params: { projectId: app.projectId, store: app.store, app: app.name },
+        });
+      }
     }
     for (const pipeline of await store.pipelines.pipelines.listForTeam(teamId)) {
       let deploys = false;
@@ -439,6 +467,12 @@ export class CheckService {
         result = await this.probes.probeCertificate(String(params.domain));
       } else if (row.kind === "domain") {
         result = await this.probes.probeDomain(String(params.domain), String(params.machine));
+      } else if (row.kind === "store") {
+        result = this.storeWatch
+          ? await this.storeWatch
+              .look(String(params.projectId), params.store as StoreId)
+              .catch(() => null)
+          : null;
       }
       const behind = row.kind !== "machine" && unreachable.has(String(params.runnerId ?? ""));
       await this.record(row, result, now, { quiet: behind });
@@ -545,7 +579,7 @@ export class CheckService {
   // ------------------------------------------------------------ alerts
 
   private severityOf(row: OpsCheckRow, detail: string): "urgent" | "warning" {
-    if (row.kind === "speed" || row.kind === "domain") return "warning";
+    if (row.kind === "speed" || row.kind === "domain" || row.kind === "store") return "warning";
     if (row.kind === "certificate") {
       // Expired, or about to: urgent. Could not be reached or read: a warning to look at.
       if (/expired/i.test(detail)) return "urgent";
@@ -795,6 +829,8 @@ function alertTitle(row: OpsCheckRow, detail = ""): string {
       return `${params.domain} no longer leads to its machine`;
     case "pipeline":
       return row.title.replace(" ships without failing", " failed");
+    case "store":
+      return `${row.title}: ${detail.split(":")[0] || "needs attention"}`;
     default:
       return row.title;
   }

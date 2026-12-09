@@ -43,7 +43,7 @@ const page = <P = object>(load: () => Promise<any>, name: string) =>
 const HomePage = page(() => import("./pages/HomePage"), "HomePage");
 const ProjectListPage = page(() => import("./pages/ProjectListPage"), "ProjectListPage");
 const ProjectEditorPage = page(() => import("./pages/ProjectEditorPage"), "ProjectEditorPage");
-const AppDetailPage = page<{ tab: "overview" | "settings" }>(
+const AppDetailPage = page<{ tab: "overview" | "settings" | "store" }>(
   () => import("./pages/AppDetailPage"),
   "AppDetailPage",
 );
@@ -169,6 +169,7 @@ function Gate() {
           <Route path="apps/:id" element={<ProjectEditorPage />} />
           <Route path="apps/:id/overview" element={<AppDetailPage tab="overview" />} />
           <Route path="apps/:id/settings" element={<AppDetailPage tab="settings" />} />
+          <Route path="apps/:id/store" element={<AppDetailPage tab="store" />} />
           <Route path="members" element={<TeamPage />} />
           <Route path="settings" element={<TeamSettingsPage />} />
           <Route path="studio" element={<Navigate to="image" replace />} />
