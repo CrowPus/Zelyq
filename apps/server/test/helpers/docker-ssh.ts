@@ -39,7 +39,45 @@ function freePort(): Promise<number> {
   });
 }
 
+/** Whether an SSH server says hello on this port. */
+function sshAnswers(port: number): Promise<boolean> {
+  return new Promise((resolve) => {
+    const socket = net.connect(port, "127.0.0.1");
+    const done = (answer: boolean) => {
+      socket.destroy();
+      resolve(answer);
+    };
+    socket.setTimeout(5000, () => done(false));
+    socket.once("data", (chunk) => done(chunk.toString().startsWith("SSH-")));
+    socket.once("error", () => done(false));
+    socket.once("close", () => done(false));
+  });
+}
+
+function running(container: string): boolean {
+  try {
+    execFileSync("docker", ["inspect", container], { stdio: "ignore" });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Its SSH server takes a port of this host, which another test may have taken
+ * while the machine was being set up: then it stops, and is started again on
+ * another port.
+ */
 export async function startDockerSsh(publicKey: string): Promise<DockerSsh | null> {
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const machine = await startOnce(publicKey);
+    if (machine) return machine;
+  }
+  return null;
+}
+
+/** Null when it could not be set up (no network), or its SSH server never answered. */
+async function startOnce(publicKey: string): Promise<DockerSsh | null> {
   const port = await freePort();
   const socketGroup = fs.statSync("/var/run/docker.sock").gid;
   const mounts = [
@@ -84,20 +122,29 @@ export async function startDockerSsh(publicKey: string): Promise<DockerSsh | nul
       }
     },
   };
-  const deadline = Date.now() + 240_000;
+  let deadline = Date.now() + 240_000;
   for (;;) {
     try {
       execFileSync("docker", ["exec", container, "test", "-e", "/ready"], { stdio: "ignore" });
       break;
     } catch {
-      if (Date.now() > deadline) {
+      if (Date.now() > deadline || !running(container)) {
         machine.stop();
         return null;
       }
       await new Promise((resolve) => setTimeout(resolve, 1000));
     }
   }
-  await new Promise((resolve) => setTimeout(resolve, 1500));
+  deadline = Date.now() + 60_000;
+  while (!(await sshAnswers(port))) {
+    if (Date.now() > deadline || !running(container)) {
+      machine.stop();
+      return null;
+    }
+    await new Promise((resolve) => setTimeout(resolve, 500));
+  }
+  // The answer may be another test's server on the same port, ours having stopped.
+  if (!running(container)) return null;
   const script = runnerSetupScript({ os: "linux", user: "zelyq", publicKey, admin: false });
   execFileSync("docker", ["exec", "-i", container, "sh", "-s"], {
     input: script.split("\n").slice(1, -2).join("\n"),

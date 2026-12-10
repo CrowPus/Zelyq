@@ -306,9 +306,10 @@ test("a stage on its own runner: SSH for one stage, the local runner for the res
   });
   const runnerId = added.json().runner.id;
   const tested = (await call("POST", team(`/runners/${runnerId}/test`))).json();
-  await call("POST", team(`/runners/${runnerId}/confirm`), {
+  const confirmed = await call("POST", team(`/runners/${runnerId}/confirm`), {
     fingerprint: tested.hostKeyFingerprint,
   });
+  assert.equal(confirmed.statusCode, 200, `${confirmed.body} ${JSON.stringify(tested)}`);
   const id = await create(`name: Two machines
 runs-on: local
 stages:
