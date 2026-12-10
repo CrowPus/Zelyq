@@ -204,9 +204,10 @@ before(async () => {
   });
   const runnerId = added.json().runner.id;
   const tested = (await call("POST", team(`/runners/${runnerId}/test`))).json();
-  await call("POST", team(`/runners/${runnerId}/confirm`), {
+  const confirmed = await call("POST", team(`/runners/${runnerId}/confirm`), {
     fingerprint: tested.hostKeyFingerprint,
   });
+  assert.equal(confirmed.statusCode, 200, `${confirmed.body} ${JSON.stringify(tested)}`);
   const environment = await call("POST", team("/environments"), {
     name: "staging",
     runnerId,
