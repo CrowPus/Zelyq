@@ -250,6 +250,25 @@ class RunError extends Error {}
 /** Leaves a waiting run as it is: Zelyq is shutting down, and the next start resumes it. */
 class Suspended extends Error {}
 
+/**
+ * Waits until every service takes a connection and keeps it. An open port is
+ * not enough: Docker opens the published port itself, before the program in the
+ * container listens, and drops whoever connects. So a service is ready when it
+ * says something or the connection is still there two seconds later. (The clock
+ * is checked too: macOS's bash 3.2 answers a timed-out read like a closed one.)
+ */
+export function servicesReadyScript(hosts: { host: string; port: number }[]): string {
+  return [
+    "if command -v bash >/dev/null 2>&1; then",
+    ...hosts.map(
+      ({ host, port }) =>
+        `  bash -c 'for i in $(seq 60); do (exec 3<>/dev/tcp/${host}/${port} || exit 1; s=$SECONDS; read -r -t 2 -n 1 -u 3 _; r=$?; [ $r -eq 0 ] || [ $r -gt 128 ] || [ $((SECONDS-s)) -ge 2 ]) 2>/dev/null && exit 0; sleep 1; done; exit 1' || exit 4`,
+    ),
+    "else sleep 10; fi",
+    "",
+  ].join("\n");
+}
+
 export class PipelineEngine {
   private readonly active = new Map<string, ActiveRun>();
   /** Running runs per runner ("local" or a runner id). */
@@ -2085,16 +2104,8 @@ export class PipelineEngine {
       stop = () => started.stop();
     }
 
-    // Each port must answer before the first step: up to 60 seconds.
-    const waitScript = [
-      "if command -v bash >/dev/null 2>&1; then",
-      ...Object.values(hosts).map(
-        ({ host, port }) =>
-          `  bash -c 'for i in $(seq 60); do (exec 3<>/dev/tcp/${host}/${port}) 2>/dev/null && exit 0; sleep 1; done; exit 1' || exit 4`,
-      ),
-      "else sleep 10; fi",
-      "",
-    ].join("\n");
+    // Each service must answer before the first step: up to 60 tries, a second apart.
+    const waitScript = servicesReadyScript(Object.values(hosts));
     const waited = await machine.exec(shellCommand("sh"), { stdin: waitScript });
     if (waited.code !== 0) {
       await stop(machine);
