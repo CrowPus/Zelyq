@@ -137,6 +137,67 @@ export function registerStoreRoutes(
     },
   );
 
+  // A screenshot a person adds themselves (their own design, or a screen Zelyq puts in the kit's).
+  app.post<{ Params: { id: string; set: string; locale: string } }>(
+    "/api/projects/:id/store/shots/:set/:locale",
+    // A phone screenshot, as base64: up to about 15 MB.
+    { bodyLimit: 21 * 1024 * 1024 },
+    async (request) => {
+      const user = access.requireUser(request);
+      const project = await open(request, user, "editor");
+      const input = z
+        .object({
+          image: z
+            .string()
+            .min(100)
+            .max(21 * 1024 * 1024),
+          mode: z.enum(["exact", "design"]),
+          title: z.string().trim().max(60).optional(),
+          subtitle: z.string().trim().max(120).optional(),
+        })
+        .strict()
+        .parse(request.body);
+      const { set, locale } = request.params;
+      if (!/^[A-Za-z]{2,3}(-[A-Za-z0-9]{2,8})*$/.test(locale)) {
+        throw ZelyqError.badRequest("That is not a language code.");
+      }
+      await stores
+        .addOwnShot(project, {
+          set,
+          locale,
+          bytes: Buffer.from(input.image.replace(/^data:[^,]*,/, ""), "base64"),
+          mode: input.mode,
+          ...(input.title ? { title: input.title } : {}),
+          ...(input.subtitle ? { subtitle: input.subtitle } : {}),
+        })
+        .catch(plain);
+      await access.recordChange(user, {
+        teamId: project.teamId,
+        projectId: project.id,
+        action: "store.kit_changed",
+        detail: { parts: ["shots"], added: set, locale },
+      });
+      return view(project, false);
+    },
+  );
+
+  app.delete<{ Params: { id: string; set: string; locale: string; file: string } }>(
+    "/api/projects/:id/store/shots/:set/:locale/:file",
+    async (request) => {
+      const user = access.requireUser(request);
+      const project = await open(request, user, "editor");
+      const { set, locale, file } = request.params;
+      await stores.removeShot(project, set, locale, file).catch(plain);
+      await access.recordChange(user, {
+        teamId: project.teamId,
+        projectId: project.id,
+        action: "store.kit_changed",
+        detail: { parts: ["shots"], removed: file, set, locale },
+      });
+      return view(project, false);
+    },
+  );
+
   // ----------------------------------------------------------------- keys only a person gives
 
   const putSecret = async (

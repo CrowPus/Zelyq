@@ -646,3 +646,148 @@ test("make_screenshots: signs in with the password from Vault, says when screens
     await fs.rm(root, { recursive: true, force: true });
   }
 });
+
+test("a person's own screenshots: their image at the store's size, or a screen put in the design; kept first through a redraw", async () => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), "zelyq-store-own-"));
+  const drawnScreen = await screen("#ffffff", { top: 20, color: "#aa2222" });
+  const framed: Record<string, unknown>[] = [];
+  try {
+    const files = new StoreKitFiles(root);
+    const stores = new StoreService({
+      store: {} as never,
+      files,
+      runtime: {
+        previewStatus: async () => ({ status: "running", url: "http://127.0.0.1:1" }),
+        readFile: async () => {
+          throw new Error("no file");
+        },
+        listFiles: async () => [],
+      } as never,
+      agent: {
+        storeScreen: async () => {
+          throw new Error("not used");
+        },
+        storeScreens: async (_id, input) => ({
+          signIn: null,
+          screens: input.screens.map(() => ({
+            png: drawnScreen,
+            topColor: "#ffffff",
+            topDark: false,
+            problems: [],
+            text: "Your tests",
+          })),
+        }),
+        storeArt: async (_id, input) => {
+          framed.push(input);
+          return sharp({
+            create: {
+              width: input.width as number,
+              height: input.height as number,
+              channels: 3,
+              background: "#123456",
+            },
+          })
+            .png()
+            .toBuffer();
+        },
+      },
+      resolveSecrets: async () => new Map(),
+      startPreview: async () => {
+        throw new Error("not used");
+      },
+    });
+    const project = {
+      id: "prj_own",
+      name: "Proddy",
+      teamId: "team_1",
+      template: "expo-react-native",
+    };
+    const image = (width: number, height: number) =>
+      sharp({ create: { width, height, channels: 4, background: "#33aa5580" } })
+        .png()
+        .toBuffer();
+
+    // Their finished image at the exact size, and one of the same shape at half the size.
+    let kit = await stores.addOwnShot(project, {
+      set: "iphone-6.9",
+      locale: "en-US",
+      bytes: await image(1290, 2796),
+      mode: "exact",
+    });
+    kit = await stores.addOwnShot(project, {
+      set: "iphone-6.9",
+      locale: "en-US",
+      bytes: await image(645, 1398),
+      mode: "exact",
+    });
+    const own = kit.shots["iphone-6.9"]?.["en-US"] ?? [];
+    assert.equal(own.length, 2);
+    assert.ok(own.every((shot) => shot.own && shot.width === 1290 && shot.height === 2796));
+    const stored = await sharp(
+      await files.readShot(project.id, "iphone-6.9", "en-US", own[0]?.file ?? ""),
+    ).metadata();
+    assert.equal(stored.hasAlpha, false, "no transparency: the stores refuse it");
+
+    // Another shape is refused, and says what to do.
+    await assert.rejects(
+      stores.addOwnShot(project, {
+        set: "iphone-6.9",
+        locale: "en-US",
+        bytes: await image(1080, 1920),
+        mode: "exact",
+      }),
+      /must be 1290×2796.*Put it in the design/,
+    );
+    await assert.rejects(
+      stores.addOwnShot(project, {
+        set: "iphone-6.9",
+        locale: "en-US",
+        bytes: Buffer.from("nope"),
+        mode: "exact",
+      }),
+      /not a PNG, JPEG or WebP/,
+    );
+
+    // A plain screen of any size, put in the design with a caption.
+    kit = await stores.addOwnShot(project, {
+      set: "android-phone",
+      locale: "en-US",
+      bytes: await image(720, 1600),
+      mode: "design",
+      title: "Your *tests*",
+    });
+    assert.equal(framed.at(-1)?.title, "Your *tests*");
+    assert.equal(framed.at(-1)?.device, "android-phone");
+    assert.equal(kit.shots["android-phone"]?.["en-US"]?.[0]?.own, true);
+    await assert.rejects(
+      stores.addOwnShot(project, {
+        set: "android-phone",
+        locale: "en-US",
+        bytes: await image(720, 1600),
+        mode: "design",
+      }),
+      /caption/,
+    );
+
+    // Ops redraws: theirs stay, first; the drawn ones follow.
+    await stores.patch(project, {
+      screens: [{ id: "home", path: "/", steps: [], caption: { "en-US": { title: "Home" } } }],
+    });
+    await stores.makeScreenshots(project, { stores: ["appstore"] });
+    kit = await stores.kit(project.id);
+    const set = kit.shots["iphone-6.9"]?.["en-US"] ?? [];
+    assert.deepEqual(
+      set.map((shot) => (shot.own ? "own" : shot.screenId)),
+      ["own", "own", "home"],
+    );
+    for (const shot of set)
+      assert.ok(await files.readShot(project.id, "iphone-6.9", "en-US", shot.file));
+
+    // A person takes one out.
+    kit = await stores.removeShot(project, "iphone-6.9", "en-US", set[0]?.file ?? "");
+    assert.equal(kit.shots["iphone-6.9"]?.["en-US"]?.length, 2);
+    await assert.rejects(files.readShot(project.id, "iphone-6.9", "en-US", set[0]?.file ?? ""));
+  } finally {
+    await fs.rm(root, { recursive: true, force: true });
+  }
+});

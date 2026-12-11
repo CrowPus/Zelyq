@@ -1,3 +1,4 @@
+import { randomBytes } from "node:crypto";
 import { createReadStream } from "node:fs";
 import {
   applyStoreKitPatch,
@@ -943,8 +944,16 @@ export class StoreService {
 
     await this.deps.files.update(project.id, (current) => {
       const merged = { ...current.shots };
-      for (const [set, byLocale] of Object.entries(shots))
-        merged[set] = { ...merged[set], ...byLocale };
+      // What a person added stays, first; the drawn ones follow, within the store's count.
+      for (const [set, byLocale] of Object.entries(shots)) {
+        const max = shotSpec(set)?.max ?? 10;
+        const next: Record<string, StoreShot[]> = { ...merged[set] };
+        for (const [locale, drawnSet] of Object.entries(byLocale)) {
+          const own = (current.shots[set]?.[locale] ?? []).filter((shot) => shot.own);
+          next[locale] = [...own, ...drawnSet].slice(0, max);
+        }
+        merged[set] = next;
+      }
       const next = {
         ...current,
         shots: merged,
@@ -957,6 +966,143 @@ export class StoreService {
       return next;
     });
     return { drawn, problems, seen };
+  }
+
+  /**
+   * A screenshot a person adds themselves, to one set in one language. `exact`: their image is the
+   * store's size, or the same shape (then resized). `design`: a plain screen of the app, put in the
+   * kit's design (device, background, caption) like the drawn ones. Kept first, never redrawn.
+   */
+  async addOwnShot(
+    project: StoreProject,
+    input: {
+      set: string;
+      locale: string;
+      bytes: Buffer;
+      mode: "exact" | "design";
+      title?: string;
+      subtitle?: string;
+    },
+  ): Promise<StoreKit> {
+    const spec = shotSpec(input.set);
+    if (!spec) throw new StoreStepError(`There is no screenshot set ${input.set}.`);
+    const meta = await sharp(input.bytes)
+      .metadata()
+      .catch(() => null);
+    if (!meta?.width || !meta.height || !["png", "jpeg", "webp"].includes(meta.format ?? "")) {
+      throw new StoreStepError("That is not a PNG, JPEG or WebP image.");
+    }
+    const kit = await this.kit(project.id);
+    const existing = kit.shots[spec.id]?.[input.locale] ?? [];
+    if (existing.filter((shot) => shot.own).length >= spec.max) {
+      throw new StoreStepError(`${spec.label} takes at most ${spec.max} images: remove one first.`);
+    }
+    let image: Awaited<ReturnType<typeof finish>>;
+    if (input.mode === "exact") {
+      const ratio = meta.width / meta.height;
+      const wanted = spec.width / spec.height;
+      if (Math.abs(ratio - wanted) / wanted > 0.01) {
+        throw new StoreStepError(
+          `This image is ${meta.width}×${meta.height}; ${spec.label} must be ${spec.width}×${spec.height} (or the same shape, which is resized). Choose "Put it in the design" to frame a screen of any size.`,
+        );
+      }
+      if (meta.width < spec.width * 0.5) {
+        throw new StoreStepError(
+          `This image is ${meta.width}×${meta.height}: too small to make ${spec.width}×${spec.height} sharp.`,
+        );
+      }
+      image = await finish(input.bytes, spec.width, spec.height, "#ffffff");
+    } else {
+      if (spec.kind !== "screens" || !spec.device) {
+        throw new StoreStepError(`${spec.label} is not a phone screen: add it at its exact size.`);
+      }
+      const title = input.title?.trim();
+      if (!title) throw new StoreStepError("Give the caption the screenshot shows.");
+      await this.ensurePreview(project.id);
+      // The screen at the device's size, and the colour of its top for the status bar.
+      const screen = await sharp(input.bytes)
+        .resize(
+          Math.round(spec.viewport.width * spec.viewport.scale),
+          Math.round(spec.viewport.height * spec.viewport.scale),
+          { fit: "cover", position: "top" },
+        )
+        .png()
+        .toBuffer();
+      const top = await sharp(screen)
+        .extract({ left: 0, top: 0, width: 1, height: 1 })
+        .removeAlpha()
+        .raw()
+        .toBuffer();
+      const statusColor = `#${[...top.subarray(0, 3)].map((v) => v.toString(16).padStart(2, "0")).join("")}`;
+      const light =
+        (0.2126 * (top[0] ?? 255) + 0.7152 * (top[1] ?? 255) + 0.0722 * (top[2] ?? 255)) / 255;
+      const art = await this.deps.agent.storeArt(project.id, {
+        kind: "screens",
+        width: spec.width,
+        height: spec.height,
+        device: spec.device,
+        design: kit.design,
+        title: title.slice(0, 60),
+        ...(input.subtitle?.trim() ? { subtitle: input.subtitle.trim().slice(0, 120) } : {}),
+        screen,
+        screenPoints: { width: spec.viewport.width, height: spec.viewport.height },
+        statusColor,
+        statusLight: light < 0.5,
+      });
+      image = await finish(art, spec.width, spec.height, kit.design.background);
+    }
+    const id = `own-${randomBytes(4).toString("hex")}`;
+    const saved = await this.deps.files.saveShot(
+      project.id,
+      spec.id,
+      input.locale,
+      existing.length,
+      id,
+      image,
+    );
+    return this.deps.files.update(project.id, (current) => {
+      const set = current.shots[spec.id]?.[input.locale] ?? [];
+      const own = set.filter((shot) => shot.own);
+      const drawn = set.filter((shot) => !shot.own);
+      const next = {
+        ...current,
+        shots: {
+          ...current.shots,
+          [spec.id]: {
+            ...current.shots[spec.id],
+            [input.locale]: [...own, { ...saved, own: true }, ...drawn].slice(0, spec.max),
+          },
+        },
+      };
+      if (storeKitApprovalBasis(next) !== storeKitApprovalBasis(current)) next.approved = null;
+      return next;
+    });
+  }
+
+  /** Takes one screenshot out of a set, drawn or a person's own. */
+  async removeShot(
+    project: StoreProject,
+    set: string,
+    locale: string,
+    file: string,
+  ): Promise<StoreKit> {
+    const kit = await this.deps.files.update(project.id, (current) => {
+      const list = current.shots[set]?.[locale];
+      if (!list?.some((shot) => shot.file === file)) {
+        throw new StoreStepError("That screenshot is not in the kit.");
+      }
+      const next = {
+        ...current,
+        shots: {
+          ...current.shots,
+          [set]: { ...current.shots[set], [locale]: list.filter((shot) => shot.file !== file) },
+        },
+      };
+      if (storeKitApprovalBasis(next) !== storeKitApprovalBasis(current)) next.approved = null;
+      return next;
+    });
+    await this.deps.files.removeShot(project.id, set, locale, file).catch(() => undefined);
+    return kit;
   }
 
   // -------------------------------------------------------------- the listing
