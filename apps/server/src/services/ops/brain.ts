@@ -594,13 +594,11 @@ You are talking aloud now, live:
         }
         note(parsed.failed ? "Finished: could not complete it" : "Finished", "finish");
         const { noLessonBecause, ...finish } = parsed;
-        const view = await this.ops.finish(
-          grant.jobId,
-          noLessonBecause
-            ? { ...finish, outcome: `${finish.outcome}\n\n(No lesson: ${noLessonBecause})` }
-            : finish,
-          { announce: false },
-        );
+        // Why no lesson was learned is for the team's audit log, never part of what the person reads.
+        const view = await this.ops.finish(grant.jobId, finish, {
+          announce: false,
+          ...(noLessonBecause ? { noLessonBecause } : {}),
+        });
         return out({ stage: view.stage });
       }
       const action = this.ops.actionList.get(tool);
@@ -659,8 +657,13 @@ You are talking aloud now, live:
 export function replyOf(text: string, outcome: string, failed = false): string {
   const said = text.trim();
   const recorded = outcome.trim();
+  if (!said || !recorded) return said || recorded;
+  // The same words, or one holding the other: said once (both written by Ops, often alike).
+  const flat = (value: string) => value.replace(/\s+/g, " ");
+  if (flat(said).includes(flat(recorded)) || flat(recorded).includes(flat(said))) {
+    return said.length >= recorded.length ? said : recorded;
+  }
   // A job that failed always shows why, whatever else was said.
-  if (failed && said && !said.includes(recorded)) return `${said}\n\n${recorded}`;
-  if (failed) return recorded || said;
+  if (failed) return `${said}\n\n${recorded}`;
   return said.length > recorded.length ? said : recorded;
 }

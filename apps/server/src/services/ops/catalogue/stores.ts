@@ -748,6 +748,21 @@ const releaseApp: OpsAction<z.infer<typeof releaseInput>> = {
     ),
 };
 
+// Store work that changes something: once a person fixed what it failed on (a key or password in
+// Vault, the kit), it may be tried again.
+for (const action of [
+  makeScreenshots,
+  registerBundleId,
+  buildForStore,
+  releaseToTesting,
+  pushStoreListing,
+  submitForReview,
+  releaseApp,
+] as unknown as OpsAction<{ app: string }>[]) {
+  action.dependsOn = async (ctx, inputs) =>
+    ctx.services.stores.storeState(await mobileApp(ctx, inputs.app));
+}
+
 export const STORE_ACTIONS = [
   storeReadiness,
   storeStatus,

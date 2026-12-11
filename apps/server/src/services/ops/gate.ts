@@ -84,7 +84,7 @@ export function decide(facts: GateFacts): Verdict {
       verdict: "refuse",
       rule: 6,
       reason:
-        "Exactly this was already tried in this job, and nothing has succeeded since that would make it go differently. Find out why it did not work and change something first, or stop and say what you found.",
+        "Exactly this was already tried in this job, and nothing it depends on has changed since. Find out why it did not work and change something first. If only the person can fix it (a password or key in Vault, an account), say exactly what to do and wait: once they have, it can be tried again.",
     };
   }
   if (facts.actor === "agent") {

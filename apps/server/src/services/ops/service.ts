@@ -608,8 +608,12 @@ export class OpsService {
     const environment = action.environment ? await action.environment(ctx, inputs) : null;
     // The same attempt again is refused, unless it failed and something else in this job has
     // succeeded since: then the world it failed in has changed, and trying again is reasonable.
+    // An attempt is these inputs in this state of what the action depends on: once a person fixed
+    // what it failed on (a password in Vault, the store kit), trying again is a new attempt.
+    const state = action.dependsOn ? await action.dependsOn(ctx, inputs).catch(() => "") : "";
+    const attemptHash = state ? inputsHash(action.name, { inputs, dependsOn: state }) : hash;
     const previous =
-      risk === "read" ? null : await this.store.ops.attempts.find(job.id, action.name, hash);
+      risk === "read" ? null : await this.store.ops.attempts.find(job.id, action.name, attemptHash);
     let alreadyTried = false;
     if (previous) {
       // Ops's own notes (sheets, wishes, lessons) change nothing out there: they do not count.
@@ -700,7 +704,7 @@ export class OpsService {
         id: attemptId,
         jobId: job.id,
         action: action.name,
-        inputsHash: hash,
+        inputsHash: attemptHash,
         ok: null,
         failures: 0,
         detail: null,
@@ -800,7 +804,7 @@ export class OpsService {
     jobId: string,
     input: { outcome: string; failed?: boolean },
     /** Post the outcome as Ops's message; the brain says it in its own reply instead. */
-    options: { announce?: boolean } = {},
+    options: { announce?: boolean; noLessonBecause?: string } = {},
   ): Promise<OpsJobDetail> {
     const job = await this.liveJob(jobId);
     const steps = await this.store.ops.steps.listForJob(job.id);
@@ -824,7 +828,13 @@ export class OpsService {
     await this.access.recordChange(await this.engineers.account(engineer), {
       teamId: job.teamId,
       action: "ops.job_finished",
-      detail: { jobId: job.id, failed: input.failed === true },
+      detail: {
+        jobId: job.id,
+        failed: input.failed === true,
+        ...(options.noLessonBecause
+          ? { noLessonBecause: options.noLessonBecause.slice(0, 500) }
+          : {}),
+      },
     });
     this.events?.({ kind: "finished", jobId: job.id });
     return this.detail(null, (await this.store.ops.jobs.findById(job.id)) as OpsJobRow);

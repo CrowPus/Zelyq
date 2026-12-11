@@ -190,6 +190,20 @@ export class StoreService {
     };
   }
 
+  /**
+   * What store work depends on beyond its inputs: the kit and the keys a person keeps in Vault.
+   * When either changed since a step failed, trying it again is a new attempt.
+   */
+  async storeState(project: StoreProject): Promise<string> {
+    const kit = await this.kit(project.id);
+    const secrets = await Promise.all(
+      Object.values(STORE_SECRETS).map((name) =>
+        this.deps.store.vault.findByName(project.teamId, name).catch(() => null),
+      ),
+    );
+    return [kit.updatedAt, ...secrets.map((row) => row?.updatedAt ?? "-")].join("|");
+  }
+
   /** A person says the kit may go out as it is now. */
   async approve(projectId: string, userId: string, stores: StoreId[]): Promise<StoreKit> {
     return this.deps.files.update(projectId, (kit) => {
@@ -705,6 +719,20 @@ export class StoreService {
 
   // -------------------------------------------------------------- screenshots
 
+  /**
+   * Asks the app for its first page once, before any screenshot, and waits for it: a dev server
+   * builds its first bundle on that request (minutes, for a cold Expo app), longer than the
+   * screenshot browser waits for one page.
+   */
+  private async warmPreview(projectId: string): Promise<void> {
+    const status = await this.deps.runtime.previewStatus(projectId).catch(() => null);
+    if (!status?.url) return;
+    await globalThis
+      .fetch(status.url, { signal: AbortSignal.timeout(PREVIEW_WAIT_MS) })
+      .then((response) => response.arrayBuffer())
+      .catch(() => undefined);
+  }
+
   private async ensurePreview(projectId: string): Promise<void> {
     const status = await this.deps.runtime.previewStatus(projectId);
     if (status.status === "running" && status.url) return;
@@ -750,6 +778,7 @@ export class StoreService {
     );
     const signIn = await this.signInFor(project, kit);
     await this.ensurePreview(project.id);
+    await this.warmPreview(project.id);
     const problems: string[] = [];
     const said = (problem: string) => {
       if (!problems.includes(problem)) problems.push(problem);

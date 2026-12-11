@@ -118,6 +118,12 @@ export interface OpsAction<I extends Record<string, unknown> = Record<string, un
    * An outside agent may do it without a request waiting for approval.
    */
   onlyTellsTheAsker?: boolean;
+  /**
+   * What it depends on beyond its inputs (a store kit, a key a person keeps in Vault), as a short
+   * fingerprint. A failed attempt may be tried again with the same inputs once this changed: the
+   * thing it failed on is different now (a person fixed a password, the kit was corrected).
+   */
+  dependsOn?: (ctx: ActionContext, inputs: I) => Promise<string>;
   /** What a person reads in a plan, from the exact inputs. */
   words: (inputs: I) => string;
   /** How to undo it, in plain words; null when there is nothing to undo. */

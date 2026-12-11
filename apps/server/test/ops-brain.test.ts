@@ -674,6 +674,14 @@ test("a step waiting for a person is not counted as a failure in the trail", asy
     replyOf("Done!", "The domain is live and checked."),
     "The domain is live and checked.",
   );
+  const answer = "The screenshots failed: the password was wrong. Set it on the Store page.";
+  assert.equal(replyOf(answer, answer, true), answer, "a failed job's same words are said once");
+  assert.equal(replyOf(answer, `${answer}\n`, true), answer);
+  assert.equal(
+    replyOf("I could not finish.", "The build failed: no Mac.", true),
+    "I could not finish.\n\nThe build failed: no Mac.",
+    "different words: both, so the reason shows",
+  );
   script.push(async (request) => {
     // A change outside any approved plan waits for a person.
     const early = await tool(request, "create_environment", { name: "wait-env", machine: "box" });

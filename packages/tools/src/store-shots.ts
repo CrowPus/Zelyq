@@ -147,7 +147,7 @@ async function captureOne(
       if (problems.length < 5)
         problems.push(`The page threw: ${error.message.split("\n")[0]?.slice(0, 200)}`);
     });
-    await page.goto(storeDemo(target), { waitUntil: "load", timeout: 45_000 });
+    await openPage(page, storeDemo(target));
     await page.waitForLoadState("networkidle", { timeout: 10_000 }).catch(() => undefined);
     // No scrollbars, no blinking caret, no hover leftovers: what a phone shows.
     await page.addStyleTag({
@@ -208,6 +208,23 @@ async function captureOne(
   }
 }
 
+/**
+ * Opens a page of the app, again if the first try fails. A dev server still building its first
+ * bundle can take longer than the browser waits for one request (Expo builds the whole app on
+ * its first page), and then the page fails to load once and opens fine a moment later.
+ */
+async function openPage(page: Page, url: string): Promise<void> {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      await page.goto(url, { waitUntil: "load", timeout: 60_000 });
+      return;
+    } catch (error) {
+      if (attempt >= 3) throw error;
+      await page.waitForTimeout(3000 * attempt);
+    }
+  }
+}
+
 /** The box a person would type into: by its label, else by its placeholder. */
 function box(page: Page, words: string) {
   return page.getByLabel(words).or(page.getByPlaceholder(words)).first();
@@ -221,7 +238,7 @@ async function signInOnce(
 ): Promise<string | null> {
   const target = previewTarget(previewUrl, spec.path);
   if (!target) return `${spec.path} is not a page inside the app.`;
-  await page.goto(storeDemo(target), { waitUntil: "load", timeout: 45_000 });
+  await openPage(page, storeDemo(target));
   await page.waitForLoadState("networkidle", { timeout: 10_000 }).catch(() => undefined);
   const password = spec.passwordField
     ? box(page, spec.passwordField)
