@@ -141,6 +141,9 @@ function fake(
   };
 }
 
+/** What `depends` depends on outside its inputs, as a person would change it (a password in Vault). */
+let outside = "password v1";
+
 let ops: OpsService;
 
 before(async () => {
@@ -175,6 +178,7 @@ before(async () => {
       fake("structural", "change", { env: false }),
       fake("delete_data", "always-ask"),
       fake("raise_trust", "own-limits"),
+      { ...fake("depends", "change", { prove: false }), dependsOn: async () => outside },
     ]),
     {} as never,
   );
@@ -581,6 +585,27 @@ test("a failed attempt may go again once something has changed; a failure planne
   assert.deepEqual(
     finished.steps.map((step) => step.status),
     ["replaced", "done", "done"],
+  );
+});
+
+test("a failed attempt may go again once a person changed what it depends on (a password in Vault)", async () => {
+  const job = await ops.startJob(editor, teamId, { request: "Draw the screenshots" });
+  await ops.proposePlan(job.id, {
+    steps: [{ action: "depends", inputs: { environment: "staging", tag: "shots" } }],
+  });
+  const inputs = { environment: "staging", tag: "shots" };
+  assert.equal((await ops.perform(job.id, "depends", inputs)).step?.status, "failed");
+  assert.equal((await ops.perform(job.id, "depends", inputs)).verdict.rule, 6, "nothing changed");
+  outside = "password v2";
+  assert.equal(
+    (await ops.perform(job.id, "depends", inputs)).verdict.verdict,
+    "run",
+    "the password was fixed: it may go again",
+  );
+  assert.equal(
+    (await ops.perform(job.id, "depends", inputs)).verdict.rule,
+    6,
+    "and not again after that",
   );
 });
 

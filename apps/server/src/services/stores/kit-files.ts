@@ -4,6 +4,9 @@ import path from "node:path";
 import { readStoreKit, type StoreKit, type StoreShot } from "@zelyq/core";
 import { within } from "../storage/within.js";
 
+/** An image a person added: `03-own-k2x9f1.png`. */
+const OWN_FILE = /^\d{2}-own-[a-z0-9-]+\.(png|jpg)$/;
+
 /**
  * Where each app's store kit is kept: application data beside the database,
  * like Studio's images, never inside the app's own files (Ops never changes
@@ -87,9 +90,21 @@ export class StoreKitFiles {
     return fs.readFile(this.shotPath(projectId, set, locale, file));
   }
 
-  /** Removes a set's images in one locale before it is drawn again. */
+  /**
+   * Removes a set's drawn images in one locale before it is drawn again. The ones a person added
+   * (`NN-own-…`) stay.
+   */
   async clearShots(projectId: string, set: string, locale: string): Promise<void> {
-    await fs.rm(this.shotDir(projectId, set, locale), { recursive: true, force: true });
+    const dir = this.shotDir(projectId, set, locale);
+    const files = await fs.readdir(dir).catch(() => [] as string[]);
+    for (const file of files) {
+      if (!OWN_FILE.test(file)) await fs.rm(path.join(dir, file), { force: true });
+    }
+  }
+
+  /** Removes one image. */
+  async removeShot(projectId: string, set: string, locale: string, file: string): Promise<void> {
+    await fs.rm(this.shotPath(projectId, set, locale, file), { force: true });
   }
 
   async remove(projectId: string): Promise<void> {

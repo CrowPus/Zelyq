@@ -411,7 +411,7 @@ const shotsInput = z
 const makeScreenshots: OpsAction<z.infer<typeof shotsInput>> = {
   name: "make_screenshots",
   description:
-    "Draw the App Store and Google Play screenshots: each screen of the kit is opened in the app's preview at each phone's size (signed in first when the kit has signIn), then drawn into the kit's design with its caption, in every language, at the stores' exact sizes (plus Google Play's feature graphic). Takes a few minutes. It says what words each screen showed (you cannot see the pictures: read these to know what is on them) and what looked wrong. They are not done while anything looked wrong: fix the screens, steps or sign-in and draw again.",
+    "Draw the App Store and Google Play screenshots: each screen of the kit is opened in the app's preview at each phone's size (signed in first when the kit has signIn), then drawn into the kit's design with its caption, in every language, at the stores' exact sizes (plus Google Play's feature graphic). Takes a few minutes. It says what words each screen showed (you cannot see the pictures: read these to know what is on them) and what looked wrong. They are not done while anything looked wrong: fix the screens, steps or sign-in and draw again. Screenshots a person added themselves (own: true in the kit) are kept first and never redrawn: draw only as many screens as the set still has room for, and never remove theirs.",
   input: shotsInput,
   risk: "change",
   freeUse: true,
@@ -747,6 +747,21 @@ const releaseApp: OpsAction<z.infer<typeof releaseInput>> = {
       "released",
     ),
 };
+
+// Store work that changes something: once a person fixed what it failed on (a key or password in
+// Vault, the kit), it may be tried again.
+for (const action of [
+  makeScreenshots,
+  registerBundleId,
+  buildForStore,
+  releaseToTesting,
+  pushStoreListing,
+  submitForReview,
+  releaseApp,
+] as unknown as OpsAction<{ app: string }>[]) {
+  action.dependsOn = async (ctx, inputs) =>
+    ctx.services.stores.storeState(await mobileApp(ctx, inputs.app));
+}
 
 export const STORE_ACTIONS = [
   storeReadiness,

@@ -1751,6 +1751,21 @@ export const api = {
         method: "POST",
         body: JSON.stringify({ password }),
       }),
+    addShot: (
+      id: string,
+      set: string,
+      locale: string,
+      input: { image: string; mode: "exact" | "design"; title?: string; subtitle?: string },
+    ) =>
+      request<StorePageView>(
+        `/projects/${id}/store/shots/${encodeURIComponent(set)}/${encodeURIComponent(locale)}`,
+        { method: "POST", body: JSON.stringify(input) },
+      ),
+    removeShot: (id: string, set: string, locale: string, file: string) =>
+      request<StorePageView>(
+        `/projects/${id}/store/shots/${encodeURIComponent(set)}/${encodeURIComponent(locale)}/${encodeURIComponent(file)}`,
+        { method: "DELETE" },
+      ),
     shotUrl: (id: string, set: string, locale: string, file: string) =>
       `/api/projects/${id}/store/shots/${encodeURIComponent(set)}/${encodeURIComponent(locale)}/${encodeURIComponent(file)}`,
     androidBundleUrl: (id: string) => `/api/projects/${id}/store/android-bundle`,

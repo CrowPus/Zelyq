@@ -118,6 +118,8 @@ export async function runOpsTurn(
   let unread: string[] = [];
   /** Asked once to answer, when it stopped after its steps without a word to the person. */
   let nudged = false;
+  /** It called finish_job: the outcome it wrote is what the person reads. */
+  let finished = false;
   if (input.turnId) steering.set(input.turnId, []);
   /** What the person said meanwhile, into the conversation; whether there was any. */
   const takeSteering = (): boolean => {
@@ -159,7 +161,8 @@ export async function runOpsTurn(
         if (takeSteering()) continue;
         // It stopped with nothing to say after working: the person would be left waiting for an
         // answer that never comes. Asked once to say it now.
-        if (!text.trim() && rounds > 1 && !nudged) {
+        // Not after finish_job: its outcome is the reply the person reads.
+        if (!text.trim() && rounds > 1 && !nudged && !finished) {
           nudged = true;
           conversation.addUserMessage(
             "(Zelyq) You stopped without a word to the person. Answer them now, in plain words: what you found, what you did, and what happens next or what you need from them.",
@@ -170,6 +173,7 @@ export async function runOpsTurn(
       }
 
       const results: ToolResult[] = [];
+      if (result.toolCalls.some((call) => call.name === "finish_job")) finished = true;
       for (const call of result.toolCalls) {
         const response = await fetchImpl(`${input.bridge.url}/call`, {
           method: "POST",

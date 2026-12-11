@@ -3,7 +3,7 @@ import {
   APPLE_CATEGORIES,
   LISTING_LIMITS,
   roleAtLeast,
-  SHOT_SPECS,
+  type ShotSpec,
   STORE_IDS,
   STORE_NAMES,
   type StoreId,
@@ -12,6 +12,7 @@ import {
   type StoreListing,
   type StorePageView,
   type StoreReadiness,
+  shotSpecsFor,
 } from "@zelyq/core";
 import {
   Bot,
@@ -21,7 +22,8 @@ import {
   KeyRound,
   RefreshCw,
   ShieldCheck,
-  Smartphone,
+  Trash2,
+  Upload,
   User,
   Wrench,
 } from "lucide-react";
@@ -36,9 +38,10 @@ import {
   Button,
   buttonClass,
   Card,
-  EmptyState,
+  Dialog,
   ErrorState,
   Field,
+  IconButton,
   InlineAlert,
   Input,
   RelativeTime,
@@ -121,7 +124,7 @@ export function StorePanel({ projectId, teamId }: { projectId: string; teamId: s
         isAdmin={isAdmin}
         onSaved={keep}
       />
-      <Screenshots projectId={projectId} kit={view.kit} />
+      <Screenshots projectId={projectId} kit={view.kit} canEdit={canEdit} onSaved={keep} />
       <Details projectId={projectId} kit={view.kit} canEdit={canEdit} onSaved={keep} />
       <Listing projectId={projectId} kit={view.kit} canEdit={canEdit} onSaved={keep} />
     </div>
@@ -559,18 +562,37 @@ function Approval({
 
 // ------------------------------------------------------------------ screenshots
 
-function Screenshots({ projectId, kit }: { projectId: string; kit: StoreKit }) {
+function Screenshots({
+  projectId,
+  kit,
+  canEdit,
+  onSaved,
+}: {
+  projectId: string;
+  kit: StoreKit;
+  canEdit: boolean;
+  onSaved: (view: StorePageView) => void;
+}) {
   const locales = localesOf(kit);
   const [locale, setLocale] = useState(locales[0] ?? "en-US");
-  const sets = SHOT_SPECS.filter((spec) => (kit.shots[spec.id]?.[locale] ?? []).length > 0);
+  const [adding, setAdding] = useState<ShotSpec | null>(null);
+  // Every set the stores need for this app, drawn or not: each takes the person's own too.
+  const sets = STORE_IDS.flatMap((store) => shotSpecsFor(store, kit.app.tablet));
+  const remove = useMutation({
+    mutationFn: (shot: { set: string; file: string }) =>
+      api.store.removeShot(projectId, shot.set, locale, shot.file),
+    onSuccess: (next) => {
+      onSaved(next);
+      toast.success(t("Removed"));
+    },
+    onError: (error) => toast.error((error as Error).message),
+  });
   return (
     <Card
       title={t("Screenshots")}
-      description={
-        kit.shotsAt
-          ? t("Drawn by Ops from the app’s own screens, at each store’s exact sizes.")
-          : t("Ops draws them from the app’s own screens, at each store’s exact sizes.")
-      }
+      description={t(
+        "Ops draws them from the app’s own screens, at each store’s exact sizes. You can add your own too: they come first and Ops never redraws them.",
+      )}
       actions={
         locales.length > 1 ? (
           <SegmentedControl
@@ -599,47 +621,207 @@ function Screenshots({ projectId, kit }: { projectId: string; kit: StoreKit }) {
           </InlineAlert>
         </div>
       )}
-      {sets.length === 0 ? (
-        <EmptyState
-          icon={<Smartphone size={20} />}
-          title={t("No screenshots yet")}
-          description={t(
-            "Ask Ops: it chooses the screens that tell the app’s story, writes the captions and draws them.",
-          )}
-        />
-      ) : (
-        <div className="grid gap-5">
-          {sets.map((spec) => (
+      <div className="grid gap-6">
+        {sets.map((spec) => {
+          const shots = kit.shots[spec.id]?.[locale] ?? [];
+          return (
             <div key={spec.id} className="grid gap-2">
-              <div className="text-sm font-medium">
-                {spec.label}{" "}
-                <span className="text-xs font-normal text-fg-muted">
-                  {spec.width}×{spec.height}
-                </span>
-              </div>
-              <div className="flex gap-3 overflow-x-auto pb-2">
-                {(kit.shots[spec.id]?.[locale] ?? []).map((shot) => (
-                  <a
-                    key={shot.file}
-                    href={api.store.shotUrl(projectId, spec.id, locale, shot.file)}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="shrink-0"
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="text-sm font-medium">
+                  {spec.label}{" "}
+                  <span className="text-xs font-normal text-fg-muted">
+                    {spec.width}×{spec.height} ·{" "}
+                    {t("{count} of {max}", { count: shots.length, max: spec.max })}
+                  </span>
+                </div>
+                {canEdit && (
+                  <Button
+                    size="sm"
+                    icon={<Upload size={14} />}
+                    disabled={shots.filter((shot) => shot.own).length >= spec.max}
+                    onClick={() => setAdding(spec)}
                   >
-                    <img
-                      src={`${api.store.shotUrl(projectId, spec.id, locale, shot.file)}?v=${shot.sha256.slice(0, 8)}`}
-                      alt={shot.screenId}
-                      loading="lazy"
-                      className={`rounded-md border border-border-default ${spec.kind === "feature" ? "h-32" : "h-72"}`}
-                    />
-                  </a>
-                ))}
+                    {t("Add your own")}
+                  </Button>
+                )}
               </div>
+              {shots.length === 0 ? (
+                <p className="text-xs text-fg-muted">
+                  {t("None yet. Ask Ops to draw them, or add your own.")}
+                </p>
+              ) : (
+                <div className="flex gap-3 overflow-x-auto pb-2">
+                  {shots.map((shot) => (
+                    <div key={shot.file} className="relative shrink-0">
+                      <a
+                        href={api.store.shotUrl(projectId, spec.id, locale, shot.file)}
+                        target="_blank"
+                        rel="noreferrer"
+                      >
+                        <img
+                          src={`${api.store.shotUrl(projectId, spec.id, locale, shot.file)}?v=${shot.sha256.slice(0, 8)}`}
+                          alt={shot.own ? t("Your screenshot") : shot.screenId}
+                          loading="lazy"
+                          className={`rounded-md border border-border-default ${spec.kind === "feature" ? "h-32" : "h-72"}`}
+                        />
+                      </a>
+                      {shot.own && (
+                        <span className="absolute top-1.5 left-1.5">
+                          <Badge tone="info">{t("Yours")}</Badge>
+                        </span>
+                      )}
+                      {canEdit && (
+                        <span className="absolute top-1 right-1">
+                          <IconButton
+                            size="sm"
+                            variant="secondary"
+                            label={t("Remove this screenshot")}
+                            onClick={() => remove.mutate({ set: spec.id, file: shot.file })}
+                          >
+                            <Trash2 size={14} />
+                          </IconButton>
+                        </span>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              )}
             </div>
-          ))}
-        </div>
+          );
+        })}
+      </div>
+      {adding && (
+        <AddScreenshot
+          projectId={projectId}
+          spec={adding}
+          locale={locale}
+          onClose={() => setAdding(null)}
+          onSaved={onSaved}
+        />
       )}
     </Card>
+  );
+}
+
+/**
+ * A screenshot a person adds: their own finished image at the store's size, or a plain screen of
+ * the app that Zelyq puts in the same design as the drawn ones.
+ */
+function AddScreenshot({
+  projectId,
+  spec,
+  locale,
+  onClose,
+  onSaved,
+}: {
+  projectId: string;
+  spec: ShotSpec;
+  locale: string;
+  onClose: () => void;
+  onSaved: (view: StorePageView) => void;
+}) {
+  const framable = spec.kind === "screens";
+  const [mode, setMode] = useState<"exact" | "design">(framable ? "design" : "exact");
+  const [image, setImage] = useState<string | null>(null);
+  const [fileName, setFileName] = useState("");
+  const [title, setTitle] = useState("");
+  const [subtitle, setSubtitle] = useState("");
+  const add = useMutation({
+    mutationFn: () =>
+      api.store.addShot(projectId, spec.id, locale, {
+        image: image ?? "",
+        mode,
+        ...(mode === "design" ? { title, ...(subtitle ? { subtitle } : {}) } : {}),
+      }),
+    onSuccess: (next) => {
+      onSaved(next);
+      toast.success(t("Added to {set}", { set: spec.label }));
+      onClose();
+    },
+    onError: (error) => toast.error((error as Error).message),
+  });
+  const read = (file: File | undefined) => {
+    if (!file) return;
+    if (file.size > 15 * 1024 * 1024) {
+      toast.error(t("{name} is larger than 15 MB.", { name: file.name }));
+      return;
+    }
+    setFileName(file.name);
+    const reader = new FileReader();
+    reader.onload = () => setImage(String(reader.result));
+    reader.readAsDataURL(file);
+  };
+  return (
+    <Dialog
+      open
+      onOpenChange={(open) => !open && onClose()}
+      title={t("Add a screenshot to {set}", { set: spec.label })}
+      description={t("For {locale}. It comes first in the set; Ops never redraws it.", { locale })}
+      footer={
+        <Button
+          variant="primary"
+          disabled={!image || (mode === "design" && !title.trim())}
+          loading={add.isPending}
+          onClick={() => add.mutate()}
+        >
+          {t("Add")}
+        </Button>
+      }
+    >
+      <div className="grid gap-4">
+        {framable && (
+          <SegmentedControl
+            label={t("What it is")}
+            value={mode}
+            onValueChange={(value) => setMode(value as "exact" | "design")}
+            options={[
+              { value: "design", label: t("Put it in the design") },
+              { value: "exact", label: t("My finished image") },
+            ]}
+          />
+        )}
+        <p className="text-xs text-fg-secondary">
+          {mode === "design"
+            ? t(
+                "A plain screenshot of the app, from a phone or the preview. Zelyq puts it in the device frame with your caption, in the same style as the others.",
+              )
+            : t("Exactly {width}×{height}, or the same shape (it is resized). PNG or JPEG.", {
+                width: spec.width,
+                height: spec.height,
+              })}
+        </p>
+        <Field label={t("Image")} help={fileName || undefined}>
+          <Input
+            type="file"
+            accept="image/png,image/jpeg,image/webp"
+            onChange={(e) => read(e.target.files?.[0])}
+          />
+        </Field>
+        {mode === "design" && (
+          <>
+            <Field
+              label={t("Caption")}
+              help={t("2 to 5 words. Put *stars* around the word to highlight.")}
+            >
+              <Input
+                value={title}
+                maxLength={60}
+                placeholder={t("Track every *workout*")}
+                onChange={(e) => setTitle(e.target.value)}
+              />
+            </Field>
+            <Field label={t("Second line (optional)")}>
+              <Input
+                value={subtitle}
+                maxLength={120}
+                placeholder={t("Sets, reps and rest, at a glance")}
+                onChange={(e) => setSubtitle(e.target.value)}
+              />
+            </Field>
+          </>
+        )}
+      </div>
+    </Dialog>
   );
 }
 

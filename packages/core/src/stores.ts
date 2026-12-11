@@ -461,6 +461,8 @@ export interface StoreShot {
   height: number;
   bytes: number;
   sha256: string;
+  /** A person added it themselves: kept first in its set, never redrawn or removed by Ops. */
+  own?: boolean;
 }
 
 export interface StoreKit {
@@ -754,7 +756,7 @@ export function applyStoreKitPatch(
     const ids = new Set(patch.screens.map((screen) => screen.id));
     for (const set of Object.values(next.shots)) {
       for (const locale of Object.keys(set)) {
-        set[locale] = (set[locale] ?? []).filter((shot) => ids.has(shot.screenId));
+        set[locale] = (set[locale] ?? []).filter((shot) => shot.own || ids.has(shot.screenId));
       }
     }
   }

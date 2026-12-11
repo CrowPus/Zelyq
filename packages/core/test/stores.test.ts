@@ -250,3 +250,26 @@ test("screenshots drawn with something wrong are not ready", () => {
   assert.ok(checkStoreKit(kit).some((problem) => problem.where === "screenshots"));
   assert.deepEqual(readStoreKit(JSON.stringify(kit)).shotProblems, kit.shotProblems);
 });
+
+test("a person's own screenshots stay when the screens change", () => {
+  const shot = (screenId: string, own?: boolean) => ({
+    file: `01-${screenId}.png`,
+    screenId,
+    width: 1290,
+    height: 2796,
+    bytes: 1,
+    sha256: "x",
+    ...(own ? { own } : {}),
+  });
+  const kit = {
+    ...emptyStoreKit(),
+    shots: { "iphone-6.9": { "en-US": [shot("own-ab12", true), shot("home"), shot("gone")] } },
+  };
+  const next = applyStoreKitPatch(kit, {
+    screens: [{ id: "home", path: "/", steps: [], caption: { "en-US": { title: "Home" } } }],
+  });
+  assert.deepEqual(
+    next.shots["iphone-6.9"]?.["en-US"]?.map((s) => s.screenId),
+    ["own-ab12", "home"],
+  );
+});
