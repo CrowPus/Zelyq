@@ -273,3 +273,27 @@ test("a person's own screenshots stay when the screens change", () => {
     ["own-ab12", "home"],
   );
 });
+
+test("when the person brings their own screenshots, no screens or captions are asked for, only images", () => {
+  let kit = { ...emptyStoreKit(), shotProblems: ["home on iPhone: only a logo."] };
+  assert.ok(checkStoreKit(kit).some((problem) => problem.where === "screens"));
+  kit = applyStoreKitPatch(kit, storeKitPatchSchema.parse({ shotsBy: "person" }));
+  assert.equal(kit.shotsBy, "person");
+  assert.deepEqual(kit.shotProblems, [], "what Ops drew wrong is no longer theirs to fix");
+  const problems = checkStoreKit(kit);
+  assert.ok(
+    !problems.some(
+      (problem) => problem.where === "screens" || problem.where.startsWith("screens "),
+    ),
+    "no screens or captions asked for",
+  );
+  assert.ok(
+    problems.some(
+      (problem) =>
+        problem.where.startsWith("screenshots") &&
+        /adds theirs on the Store page/.test(problem.message),
+    ),
+  );
+  assert.equal(readStoreKit(JSON.stringify(kit)).shotsBy, "person");
+  assert.equal(readStoreKit("{}").shotsBy, "ops");
+});
