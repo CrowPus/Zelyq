@@ -3836,7 +3836,9 @@
   "Sign-in button": "साइन-इन बटन",
   "Words shown once signed in (optional)": "साइन इन के बाद दिखने वाले शब्द (वैकल्पिक)",
   "Could not capture the screens ({0})": "स्क्रीन कैप्चर नहीं हो सकीं ({0})",
- fix/ops-retry-and-replies
+  "Next.js app": "Next.js ऐप",
+  "Next.js": "Next.js",
+  "Next.js 16 with the App Router, React 19, TypeScript and Tailwind CSS v4. Server rendering, SEO, forms and API routes ready from the first page.": "App Router के साथ Next.js 16, React 19, TypeScript और Tailwind CSS v4. सर्वर रेंडरिंग, SEO, फ़ॉर्म और API रूट पहले पेज से तैयार।",
   "2 to 5 words. Put *stars* around the word to highlight.": "2 से 5 शब्द। जिस शब्द को उभारना है उसके चारों ओर *तारे* लगाएँ।",
   "A plain screenshot of the app, from a phone or the preview. Zelyq puts it in the device frame with your caption, in the same style as the others.": "ऐप का एक सादा स्क्रीनशॉट, फ़ोन या प्रीव्यू से। Zelyq इसे आपके कैप्शन के साथ डिवाइस फ़्रेम में, बाकियों की ही शैली में रखता है।",
   "Add a screenshot to {set}": "{set} में स्क्रीनशॉट जोड़ें",
@@ -3857,9 +3859,4 @@
   "Yours": "आपका",
   "{count} of {max}": "{max} में से {count}",
   "{name} is larger than 15 MB.": "{name} 15 MB से बड़ी है।"
-=======
-  "Next.js app": "Next.js ऐप",
-  "Next.js": "Next.js",
-  "Next.js 16 with the App Router, React 19, TypeScript and Tailwind CSS v4. Server rendering, SEO, forms and API routes ready from the first page.": "App Router के साथ Next.js 16, React 19, TypeScript और Tailwind CSS v4. सर्वर रेंडरिंग, SEO, फ़ॉर्म और API रूट पहले पेज से तैयार।"
- main
 }

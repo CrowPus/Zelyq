@@ -3836,7 +3836,9 @@
   "Sign-in button": "登录按钮",
   "Words shown once signed in (optional)": "登录后显示的文字（可选）",
   "Could not capture the screens ({0})": "无法截取这些屏幕（{0}）",
- fix/ops-retry-and-replies
+  "Next.js app": "Next.js 应用",
+  "Next.js": "Next.js",
+  "Next.js 16 with the App Router, React 19, TypeScript and Tailwind CSS v4. Server rendering, SEO, forms and API routes ready from the first page.": "Next.js 16（App Router）、React 19、TypeScript 和 Tailwind CSS v4。服务端渲染、SEO、表单和 API 路由从第一页起就已就绪。",
   "2 to 5 words. Put *stars* around the word to highlight.": "2 到 5 个词。用 *星号* 括住要突出的词。",
   "A plain screenshot of the app, from a phone or the preview. Zelyq puts it in the device frame with your caption, in the same style as the others.": "一张普通的应用截图，来自手机或预览。Zelyq 会把它放进设备外框并配上你的标题，风格与其他截图一致。",
   "Add a screenshot to {set}": "向 {set} 添加截图",
@@ -3857,9 +3859,4 @@
   "Yours": "你的",
   "{count} of {max}": "{count} / {max}",
   "{name} is larger than 15 MB.": "{name} 超过 15 MB。"
-=======
-  "Next.js app": "Next.js 应用",
-  "Next.js": "Next.js",
-  "Next.js 16 with the App Router, React 19, TypeScript and Tailwind CSS v4. Server rendering, SEO, forms and API routes ready from the first page.": "Next.js 16（App Router）、React 19、TypeScript 和 Tailwind CSS v4。服务端渲染、SEO、表单和 API 路由从第一页起就已就绪。"
- main
 }

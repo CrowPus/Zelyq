@@ -3836,7 +3836,9 @@
   "Sign-in button": "サインインボタン",
   "Words shown once signed in (optional)": "サインイン後に表示される文字（任意）",
   "Could not capture the screens ({0})": "画面をキャプチャできませんでした（{0}）",
- fix/ops-retry-and-replies
+  "Next.js app": "Next.js アプリ",
+  "Next.js": "Next.js",
+  "Next.js 16 with the App Router, React 19, TypeScript and Tailwind CSS v4. Server rendering, SEO, forms and API routes ready from the first page.": "App Router の Next.js 16、React 19、TypeScript、Tailwind CSS v4。サーバーレンダリング、SEO、フォーム、API ルートが最初のページから使えます。",
   "2 to 5 words. Put *stars* around the word to highlight.": "2〜5 語。強調したい語を *アスタリスク* で囲みます。",
   "A plain screenshot of the app, from a phone or the preview. Zelyq puts it in the device frame with your caption, in the same style as the others.": "スマホやプレビューで撮ったアプリの普通のスクリーンショット。Zelyq がキャプション付きで端末フレームに入れ、ほかの画像と同じスタイルに仕上げます。",
   "Add a screenshot to {set}": "{set} にスクリーンショットを追加",
@@ -3857,9 +3859,4 @@
   "Yours": "あなたの画像",
   "{count} of {max}": "{count} / {max}",
   "{name} is larger than 15 MB.": "{name} は 15 MB を超えています。"
-=======
-  "Next.js app": "Next.js アプリ",
-  "Next.js": "Next.js",
-  "Next.js 16 with the App Router, React 19, TypeScript and Tailwind CSS v4. Server rendering, SEO, forms and API routes ready from the first page.": "App Router の Next.js 16、React 19、TypeScript、Tailwind CSS v4。サーバーレンダリング、SEO、フォーム、API ルートが最初のページから使えます。"
- main
 }

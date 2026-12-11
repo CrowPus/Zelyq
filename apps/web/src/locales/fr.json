@@ -3836,7 +3836,9 @@
   "Sign-in button": "Bouton de connexion",
   "Words shown once signed in (optional)": "Mots affichés une fois connecté (facultatif)",
   "Could not capture the screens ({0})": "Impossible de capturer les écrans ({0})",
- fix/ops-retry-and-replies
+  "Next.js app": "App Next.js",
+  "Next.js": "Next.js",
+  "Next.js 16 with the App Router, React 19, TypeScript and Tailwind CSS v4. Server rendering, SEO, forms and API routes ready from the first page.": "Next.js 16 avec l’App Router, React 19, TypeScript et Tailwind CSS v4. Rendu serveur, SEO, formulaires et routes API prêts dès la première page.",
   "2 to 5 words. Put *stars* around the word to highlight.": "2 à 5 mots. Mettez des *étoiles* autour du mot à mettre en avant.",
   "A plain screenshot of the app, from a phone or the preview. Zelyq puts it in the device frame with your caption, in the same style as the others.": "Une simple capture de l’app, depuis un téléphone ou l’aperçu. Zelyq la place dans le cadre de l’appareil avec votre légende, dans le même style que les autres.",
   "Add a screenshot to {set}": "Ajouter une capture à {set}",
@@ -3857,9 +3859,4 @@
   "Yours": "À vous",
   "{count} of {max}": "{count} sur {max}",
   "{name} is larger than 15 MB.": "{name} dépasse 15 Mo."
-=======
-  "Next.js app": "App Next.js",
-  "Next.js": "Next.js",
-  "Next.js 16 with the App Router, React 19, TypeScript and Tailwind CSS v4. Server rendering, SEO, forms and API routes ready from the first page.": "Next.js 16 avec l’App Router, React 19, TypeScript et Tailwind CSS v4. Rendu serveur, SEO, formulaires et routes API prêts dès la première page."
- main
 }
