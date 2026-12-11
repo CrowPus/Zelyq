@@ -88,3 +88,10 @@ test("a preview's dev server runs without CI, and opens no browser", async () =>
   assert.equal(env.BROWSER, "none");
   assert.equal(env.NO_COLOR, "1");
 });
+
+test("Next.js is told not to report on a person's project", async () => {
+  const { agentCommandEnv } = await import("../src/local.js");
+  const { previewCommandEnv } = await import("../src/container.js");
+  assert.equal(agentCommandEnv().NEXT_TELEMETRY_DISABLED, "1");
+  assert.equal(previewCommandEnv(agentCommandEnv()).NEXT_TELEMETRY_DISABLED, "1");
+});

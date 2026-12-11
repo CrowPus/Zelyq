@@ -76,8 +76,8 @@ preview. You can see every tool call and every file it touches as it works.
 - **Specialists on call.** A Designer (`DESIGN.md`), a DevOps engineer (CI, Dockerfile, deploy
   config), a Security/QA engineer (tests and a security scan) and a Cinematic engineer
   (scroll-driven pages).
-- **Full stack.** React + Vite, React with a Python (FastAPI) backend, or Expo React Native, each
-  starting from a design system. Supabase Postgres with row-level security per operation.
+- **Full stack.** React + Vite, Next.js 16 (App Router, Server Actions, SEO built in), React with a
+  Python (FastAPI) backend, or Expo React Native, each starting from a design system. Supabase Postgres with row-level security per operation.
 - **Start from what exists.** Import a GitHub repository, rebuild a live site with `/clone <url>`,
   or build from a Figma frame and its design tokens with `/figma <link>`.
 - **Every turn can be undone.** A snapshot before each turn, a diff of exactly what changed, and a

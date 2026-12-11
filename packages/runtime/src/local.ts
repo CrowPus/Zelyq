@@ -590,6 +590,8 @@ export class LocalRuntimeDriver implements RuntimeDriver {
           // A dev server that opens a browser on start (Expo's --web) must not open one on
           // the machine Zelyq runs on.
           BROWSER: "none",
+          // See agentCommandEnv.
+          NEXT_TELEMETRY_DISABLED: "1",
           ...options.env,
           ...(manifest ? { ZELYQ_BACKEND_ENV: JSON.stringify(options.backendEnv ?? {}) } : {}),
           PORT: String(port),
@@ -1137,6 +1139,9 @@ export function agentCommandEnv(extra?: Record<string, string>): Record<string, 
     NO_COLOR: "1",
     TERM: "dumb",
     PAGER: "cat",
+    // Next.js reports how it is used to its makers unless told not to. A person's project is
+    // not ours to report on.
+    NEXT_TELEMETRY_DISABLED: "1",
   };
 }
 

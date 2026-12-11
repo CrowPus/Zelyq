@@ -239,6 +239,46 @@ test("templates/expo-react-native/app/+html.tsx references the inspector asset",
   assert.match(shell, /zelyq-inspector\.js/);
 });
 
+test("ensureInspectorScript: patches a Next.js root layout (src/app) and writes the asset", async () => {
+  await driver.ensureProject("prj_next_old");
+  await driver.scaffold("prj_next_old", [
+    { path: "package.json", content: '{"dependencies":{"next":"16.5.1"}}' },
+    {
+      path: "src/app/layout.tsx",
+      content:
+        "export default function RootLayout({ children }) {\n" +
+        "  return (\n    <html lang=\"en\">\n      <body>{children}</body>\n    </html>\n  );\n}\n",
+    },
+  ]);
+
+  await ensureInspectorScript(driver, templatesDir, "prj_next_old");
+
+  const layout = await driver.readFile("prj_next_old", "src/app/layout.tsx");
+  assert.match(layout.content, /<script src="\/zelyq-inspector\.js" defer \/>/, "JSX: self-closing");
+  assert.equal(layout.content.match(/<\/body>/g)?.length, 1, "one closing body tag");
+  const asset = await driver.readFile("prj_next_old", "public/zelyq-inspector.js");
+  assert.equal(asset.content, IIFE);
+
+  // Run again: nothing more is added.
+  await ensureInspectorScript(driver, templatesDir, "prj_next_old");
+  const again = await driver.readFile("prj_next_old", "src/app/layout.tsx");
+  assert.equal(again.content, layout.content);
+});
+
+test("templates/nextjs ships the _shared IIFE and references it from its root layout", async () => {
+  const shared = await fs.readFile(path.join(repoTemplates, "_shared", "inspector.js"), "utf8");
+  const asset = await fs.readFile(
+    path.join(repoTemplates, "nextjs", "public", "zelyq-inspector.js"),
+    "utf8",
+  );
+  assert.equal(asset, shared, "the Next.js template's public/zelyq-inspector.js has drifted from _shared");
+  const layout = await fs.readFile(
+    path.join(repoTemplates, "nextjs", "src", "app", "layout.tsx"),
+    "utf8",
+  );
+  assert.match(layout, /<script src="\/zelyq-inspector\.js" defer \/>/);
+});
+
 test("ensureInspectorScript: a missing templatesDir never blocks a preview from starting", async () => {
   await driver.ensureProject("prj_no_templates");
   await driver.scaffold("prj_no_templates", [

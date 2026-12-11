@@ -3839,5 +3839,8 @@
   "Password box (its label or placeholder)": "密码输入框（标签或占位文字）",
   "Sign-in button": "登录按钮",
   "Words shown once signed in (optional)": "登录后显示的文字（可选）",
-  "Could not capture the screens ({0})": "无法截取这些屏幕（{0}）"
+  "Could not capture the screens ({0})": "无法截取这些屏幕（{0}）",
+  "Next.js app": "Next.js 应用",
+  "Next.js": "Next.js",
+  "Next.js 16 with the App Router, React 19, TypeScript and Tailwind CSS v4. Server rendering, SEO, forms and API routes ready from the first page.": "Next.js 16（App Router）、React 19、TypeScript 和 Tailwind CSS v4。服务端渲染、SEO、表单和 API 路由从第一页起就已就绪。"
 }

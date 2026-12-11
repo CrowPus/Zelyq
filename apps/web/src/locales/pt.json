@@ -3839,5 +3839,8 @@
   "Password box (its label or placeholder)": "Campo de senha (rótulo ou texto de exemplo)",
   "Sign-in button": "Botão de entrar",
   "Words shown once signed in (optional)": "Palavras exibidas depois de entrar (opcional)",
-  "Could not capture the screens ({0})": "Não foi possível capturar as telas ({0})"
+  "Could not capture the screens ({0})": "Não foi possível capturar as telas ({0})",
+  "Next.js app": "App Next.js",
+  "Next.js": "Next.js",
+  "Next.js 16 with the App Router, React 19, TypeScript and Tailwind CSS v4. Server rendering, SEO, forms and API routes ready from the first page.": "Next.js 16 com App Router, React 19, TypeScript e Tailwind CSS v4. Renderização no servidor, SEO, formulários e rotas de API prontos desde a primeira página."
 }

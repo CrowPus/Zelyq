@@ -3839,5 +3839,8 @@
   "Password box (its label or placeholder)": "पासवर्ड बॉक्स (उसका लेबल या प्लेसहोल्डर)",
   "Sign-in button": "साइन-इन बटन",
   "Words shown once signed in (optional)": "साइन इन के बाद दिखने वाले शब्द (वैकल्पिक)",
-  "Could not capture the screens ({0})": "स्क्रीन कैप्चर नहीं हो सकीं ({0})"
+  "Could not capture the screens ({0})": "स्क्रीन कैप्चर नहीं हो सकीं ({0})",
+  "Next.js app": "Next.js ऐप",
+  "Next.js": "Next.js",
+  "Next.js 16 with the App Router, React 19, TypeScript and Tailwind CSS v4. Server rendering, SEO, forms and API routes ready from the first page.": "App Router के साथ Next.js 16, React 19, TypeScript और Tailwind CSS v4. सर्वर रेंडरिंग, SEO, फ़ॉर्म और API रूट पहले पेज से तैयार।"
 }
