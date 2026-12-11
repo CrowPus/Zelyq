@@ -3846,10 +3846,10 @@
   "Added to {set}": "Ajoutée à {set}",
   "Caption": "Légende",
   "Exactly {width}×{height}, or the same shape (it is resized). PNG or JPEG.": "Exactement {width}×{height}, ou la même forme (elle est redimensionnée). PNG ou JPEG.",
-  "For {locale}. It comes first in the set; Ops never redraws it.": "Pour {locale}. Elle passe en premier dans la série ; Ops ne la redessine jamais.",
+  "For {locale}. This set becomes yours: what Ops drew in it is replaced, and Ops never draws in it again.": "Pour {locale}. Cette série devient la vôtre : ce qu’Ops y avait dessiné est remplacé, et Ops n’y dessine plus jamais.",
   "My finished image": "Mon image finie",
   "None yet. Ask Ops to draw them, or add your own.": "Aucune pour l’instant. Demandez à Ops de les dessiner, ou ajoutez les vôtres.",
-  "Ops draws them from the app’s own screens, at each store’s exact sizes. You can add your own too: they come first and Ops never redraws them.": "Ops les dessine à partir des vrais écrans de l’app, aux tailles exactes de chaque store. Vous pouvez aussi ajouter les vôtres : ils passent en premier et Ops ne les redessine jamais.",
+  "Ops draws them from the app’s own screens, at each store’s exact sizes. Or add your own: a set with yours is used as it is, and Ops never draws in it.": "Ops les dessine à partir des vrais écrans de l’app, aux tailles exactes de chaque store. Ou ajoutez les vôtres : une série qui contient les vôtres est utilisée telle quelle, et Ops n’y dessine jamais.",
   "Put it in the design": "La mettre dans le design",
   "Remove this screenshot": "Retirer cette capture",
   "Second line (optional)": "Deuxième ligne (facultatif)",
@@ -3858,5 +3858,10 @@
   "Your screenshot": "Votre capture",
   "Yours": "À vous",
   "{count} of {max}": "{count} sur {max}",
-  "{name} is larger than 15 MB.": "{name} dépasse 15 Mo."
+  "{name} is larger than 15 MB.": "{name} dépasse 15 Mo.",
+  "You bring your own: add them to each set below. Ops does not draw any for this app.": "Vous apportez les vôtres : ajoutez-les à chaque série ci-dessous. Ops n’en dessine aucune pour cette app.",
+  "Who makes the screenshots": "Qui fait les captures",
+  "Ops draws them": "Ops les dessine",
+  "I bring my own": "J’apporte les miennes",
+  "None yet: add yours.": "Aucune pour l’instant : ajoutez les vôtres."
 }

@@ -3846,10 +3846,10 @@
   "Added to {set}": "Añadida a {set}",
   "Caption": "Texto",
   "Exactly {width}×{height}, or the same shape (it is resized). PNG or JPEG.": "Exactamente {width}×{height}, o la misma forma (se redimensiona). PNG o JPEG.",
-  "For {locale}. It comes first in the set; Ops never redraws it.": "Para {locale}. Va primero en el conjunto; Ops nunca la vuelve a dibujar.",
+  "For {locale}. This set becomes yours: what Ops drew in it is replaced, and Ops never draws in it again.": "Para {locale}. Este conjunto pasa a ser tuyo: lo que Ops dibujó en él se reemplaza y Ops nunca vuelve a dibujar en él.",
   "My finished image": "Mi imagen terminada",
   "None yet. Ask Ops to draw them, or add your own.": "Ninguna todavía. Pide a Ops que las dibuje o añade las tuyas.",
-  "Ops draws them from the app’s own screens, at each store’s exact sizes. You can add your own too: they come first and Ops never redraws them.": "Ops las dibuja a partir de las pantallas reales de la app, a los tamaños exactos de cada tienda. También puedes añadir las tuyas: van primero y Ops nunca las vuelve a dibujar.",
+  "Ops draws them from the app’s own screens, at each store’s exact sizes. Or add your own: a set with yours is used as it is, and Ops never draws in it.": "Ops las dibuja a partir de las pantallas reales de la app, a los tamaños exactos de cada tienda. O añade las tuyas: un conjunto con las tuyas se usa tal cual y Ops nunca dibuja en él.",
   "Put it in the design": "Ponerla en el diseño",
   "Remove this screenshot": "Quitar esta captura",
   "Second line (optional)": "Segunda línea (opcional)",
@@ -3858,5 +3858,10 @@
   "Your screenshot": "Tu captura",
   "Yours": "Tuya",
   "{count} of {max}": "{count} de {max}",
-  "{name} is larger than 15 MB.": "{name} supera los 15 MB."
+  "{name} is larger than 15 MB.": "{name} supera los 15 MB.",
+  "You bring your own: add them to each set below. Ops does not draw any for this app.": "Traes las tuyas: añádelas a cada conjunto de abajo. Ops no dibuja ninguna para esta app.",
+  "Who makes the screenshots": "Quién hace las capturas",
+  "Ops draws them": "Ops las dibuja",
+  "I bring my own": "Traigo las mías",
+  "None yet: add yours.": "Ninguna todavía: añade las tuyas."
 }

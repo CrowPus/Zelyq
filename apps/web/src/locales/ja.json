@@ -3846,10 +3846,10 @@
   "Added to {set}": "{set} に追加しました",
   "Caption": "キャプション",
   "Exactly {width}×{height}, or the same shape (it is resized). PNG or JPEG.": "ちょうど {width}×{height}、または同じ縦横比（サイズを調整します）。PNG か JPEG。",
-  "For {locale}. It comes first in the set; Ops never redraws it.": "{locale} 用です。このセットの先頭に並び、Ops が描き直すことはありません。",
+  "For {locale}. This set becomes yours: what Ops drew in it is replaced, and Ops never draws in it again.": "{locale} 用です。このセットはあなたのものになります。Ops が描いた画像は置き換えられ、今後 Ops がこのセットに描くことはありません。",
   "My finished image": "完成した自分の画像",
   "None yet. Ask Ops to draw them, or add your own.": "まだありません。Ops に作成を頼むか、自分の画像を追加してください。",
-  "Ops draws them from the app’s own screens, at each store’s exact sizes. You can add your own too: they come first and Ops never redraws them.": "Ops がアプリの実際の画面から、各ストアの正確なサイズで作成します。自分の画像も追加できます。追加した画像は先頭に並び、Ops が描き直すことはありません。",
+  "Ops draws them from the app’s own screens, at each store’s exact sizes. Or add your own: a set with yours is used as it is, and Ops never draws in it.": "Ops がアプリの実際の画面から、各ストアの正確なサイズで作成します。自分の画像を追加することもできます。自分の画像があるセットはそのまま使われ、Ops がそこに描くことはありません。",
   "Put it in the design": "デザインに組み込む",
   "Remove this screenshot": "このスクリーンショットを削除",
   "Second line (optional)": "2 行目（任意）",
@@ -3858,5 +3858,10 @@
   "Your screenshot": "あなたのスクリーンショット",
   "Yours": "あなたの画像",
   "{count} of {max}": "{count} / {max}",
-  "{name} is larger than 15 MB.": "{name} は 15 MB を超えています。"
+  "{name} is larger than 15 MB.": "{name} は 15 MB を超えています。",
+  "You bring your own: add them to each set below. Ops does not draw any for this app.": "自分のスクリーンショットを使います。下の各セットに追加してください。このアプリでは Ops は作成しません。",
+  "Who makes the screenshots": "スクリーンショットを作るのは",
+  "Ops draws them": "Ops が作成",
+  "I bring my own": "自分で用意する",
+  "None yet: add yours.": "まだありません。自分の画像を追加してください。"
 }

@@ -587,12 +587,22 @@ function Screenshots({
     },
     onError: (error) => toast.error((error as Error).message),
   });
+  const who = useMutation({
+    mutationFn: (shotsBy: "ops" | "person") => api.store.patch(projectId, { shotsBy }),
+    onSuccess: (next) => onSaved(next),
+    onError: (error) => toast.error((error as Error).message),
+  });
+  const opsDraws = kit.shotsBy === "ops";
   return (
     <Card
       title={t("Screenshots")}
-      description={t(
-        "Ops draws them from the app’s own screens, at each store’s exact sizes. You can add your own too: they come first and Ops never redraws them.",
-      )}
+      description={
+        opsDraws
+          ? t(
+              "Ops draws them from the app’s own screens, at each store’s exact sizes. Or add your own: a set with yours is used as it is, and Ops never draws in it.",
+            )
+          : t("You bring your own: add them to each set below. Ops does not draw any for this app.")
+      }
       actions={
         locales.length > 1 ? (
           <SegmentedControl
@@ -605,7 +615,18 @@ function Screenshots({
         ) : undefined
       }
     >
-      {kit.shotProblems.length > 0 && (
+      <div className="mb-5">
+        <SegmentedControl
+          label={t("Who makes the screenshots")}
+          value={kit.shotsBy}
+          onValueChange={(value) => canEdit && who.mutate(value as "ops" | "person")}
+          options={[
+            { value: "ops", label: t("Ops draws them") },
+            { value: "person", label: t("I bring my own") },
+          ]}
+        />
+      </div>
+      {opsDraws && kit.shotProblems.length > 0 && (
         <div className="mb-4">
           <InlineAlert
             tone="warning"
@@ -647,7 +668,9 @@ function Screenshots({
               </div>
               {shots.length === 0 ? (
                 <p className="text-xs text-fg-muted">
-                  {t("None yet. Ask Ops to draw them, or add your own.")}
+                  {opsDraws
+                    ? t("None yet. Ask Ops to draw them, or add your own.")
+                    : t("None yet: add yours.")}
                 </p>
               ) : (
                 <div className="flex gap-3 overflow-x-auto pb-2">
@@ -721,7 +744,8 @@ function AddScreenshot({
   onSaved: (view: StorePageView) => void;
 }) {
   const framable = spec.kind === "screens";
-  const [mode, setMode] = useState<"exact" | "design">(framable ? "design" : "exact");
+  // Their image as they made it, unless they ask Zelyq to frame a plain screen.
+  const [mode, setMode] = useState<"exact" | "design">("exact");
   const [image, setImage] = useState<string | null>(null);
   const [fileName, setFileName] = useState("");
   const [title, setTitle] = useState("");
@@ -756,7 +780,10 @@ function AddScreenshot({
       open
       onOpenChange={(open) => !open && onClose()}
       title={t("Add a screenshot to {set}", { set: spec.label })}
-      description={t("For {locale}. It comes first in the set; Ops never redraws it.", { locale })}
+      description={t(
+        "For {locale}. This set becomes yours: what Ops drew in it is replaced, and Ops never draws in it again.",
+        { locale },
+      )}
       footer={
         <Button
           variant="primary"
@@ -775,8 +802,8 @@ function AddScreenshot({
             value={mode}
             onValueChange={(value) => setMode(value as "exact" | "design")}
             options={[
-              { value: "design", label: t("Put it in the design") },
               { value: "exact", label: t("My finished image") },
+              { value: "design", label: t("Put it in the design") },
             ]}
           />
         )}
@@ -948,35 +975,39 @@ function DemoAccount({
           </div>
         </Field>
       </div>
-      <div className="mt-5 flex items-center gap-3">
-        <Switch
-          checked={signsIn}
-          disabled={!canEdit}
-          onCheckedChange={setSignsIn}
-          label={t("The screenshots sign in first")}
-        />
-        <span className="text-sm">
-          {t("The screenshots sign in first (the app asks to sign in)")}
-        </span>
-      </div>
-      {signsIn && (
+      {kit.shotsBy === "ops" && (
         <>
-          <p className="mt-3 mb-3 text-xs text-fg-secondary">
-            {t(
-              "Write what the sign-in screen shows. Leave a box empty and Zelyq finds the email and password boxes itself and presses Enter.",
-            )}
-          </p>
-          <div className="grid gap-4 md:grid-cols-2">
-            {field("path", t("Sign-in page"), "/")}
-            {field("userField", t("Email box (its label or placeholder)"), "name@example.com")}
-            {field(
-              "passwordField",
-              t("Password box (its label or placeholder)"),
-              t("Your password"),
-            )}
-            {field("submit", t("Sign-in button"), t("Sign in"))}
-            {field("done", t("Words shown once signed in (optional)"), "")}
+          <div className="mt-5 flex items-center gap-3">
+            <Switch
+              checked={signsIn}
+              disabled={!canEdit}
+              onCheckedChange={setSignsIn}
+              label={t("The screenshots sign in first")}
+            />
+            <span className="text-sm">
+              {t("The screenshots sign in first (the app asks to sign in)")}
+            </span>
           </div>
+          {signsIn && (
+            <>
+              <p className="mt-3 mb-3 text-xs text-fg-secondary">
+                {t(
+                  "Write what the sign-in screen shows. Leave a box empty and Zelyq finds the email and password boxes itself and presses Enter.",
+                )}
+              </p>
+              <div className="grid gap-4 md:grid-cols-2">
+                {field("path", t("Sign-in page"), "/")}
+                {field("userField", t("Email box (its label or placeholder)"), "name@example.com")}
+                {field(
+                  "passwordField",
+                  t("Password box (its label or placeholder)"),
+                  t("Your password"),
+                )}
+                {field("submit", t("Sign-in button"), t("Sign in"))}
+                {field("done", t("Words shown once signed in (optional)"), "")}
+              </div>
+            </>
+          )}
         </>
       )}
     </Card>

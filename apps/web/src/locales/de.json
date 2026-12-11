@@ -3846,10 +3846,10 @@
   "Added to {set}": "Zu {set} hinzugefügt",
   "Caption": "Bildunterschrift",
   "Exactly {width}×{height}, or the same shape (it is resized). PNG or JPEG.": "Genau {width}×{height} oder dieselbe Form (wird skaliert). PNG oder JPEG.",
-  "For {locale}. It comes first in the set; Ops never redraws it.": "Für {locale}. Er kommt zuerst in die Reihe; Ops zeichnet ihn nie neu.",
+  "For {locale}. This set becomes yours: what Ops drew in it is replaced, and Ops never draws in it again.": "Für {locale}. Diese Reihe gehört jetzt dir: Was Ops darin gezeichnet hat, wird ersetzt, und Ops zeichnet nie wieder darin.",
   "My finished image": "Mein fertiges Bild",
   "None yet. Ask Ops to draw them, or add your own.": "Noch keine. Bitte Ops, sie zu zeichnen, oder füge eigene hinzu.",
-  "Ops draws them from the app’s own screens, at each store’s exact sizes. You can add your own too: they come first and Ops never redraws them.": "Ops zeichnet sie aus den echten Bildschirmen der App, in den genauen Größen jedes Stores. Du kannst auch eigene hinzufügen: Sie kommen zuerst, und Ops zeichnet sie nie neu.",
+  "Ops draws them from the app’s own screens, at each store’s exact sizes. Or add your own: a set with yours is used as it is, and Ops never draws in it.": "Ops zeichnet sie aus den echten Bildschirmen der App, in den genauen Größen jedes Stores. Oder füge eigene hinzu: Eine Reihe mit deinen wird so verwendet, wie sie ist, und Ops zeichnet nie darin.",
   "Put it in the design": "Ins Design setzen",
   "Remove this screenshot": "Diesen Screenshot entfernen",
   "Second line (optional)": "Zweite Zeile (optional)",
@@ -3858,5 +3858,10 @@
   "Your screenshot": "Dein Screenshot",
   "Yours": "Deiner",
   "{count} of {max}": "{count} von {max}",
-  "{name} is larger than 15 MB.": "{name} ist größer als 15 MB."
+  "{name} is larger than 15 MB.": "{name} ist größer als 15 MB.",
+  "You bring your own: add them to each set below. Ops does not draw any for this app.": "Du bringst deine eigenen mit: Füge sie unten jeder Reihe hinzu. Ops zeichnet für diese App keine.",
+  "Who makes the screenshots": "Wer macht die Screenshots",
+  "Ops draws them": "Ops zeichnet sie",
+  "I bring my own": "Ich bringe meine eigenen",
+  "None yet: add yours.": "Noch keine: Füge deine hinzu."
 }

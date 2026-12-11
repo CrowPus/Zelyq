@@ -366,7 +366,7 @@ export class StoreService {
     const hasSignIn =
       /secureTextEntry|type=["']password["']|autoComplete=["'](current-)?password/.test(code);
     const hasDemo = code.includes("store-demo");
-    const pastSignIn = !hasSignIn || hasDemo || kit.signIn !== null;
+    const pastSignIn = kit.shotsBy === "person" || !hasSignIn || hasDemo || kit.signIn !== null;
     const demoPasswordSet = secrets.has(STORE_SECRETS.reviewDemoPassword);
     const runners = await this.deps.store.pipelines.runners.listForTeam(project.teamId);
     const mac = runners.find((row) => row.os === "macos") ?? null;
@@ -398,13 +398,16 @@ export class StoreService {
         {
           id: "screens-sign-in",
           ok: pastSignIn,
-          words: !hasSignIn
-            ? "The app shows its screens without signing in."
-            : hasDemo
-              ? "The app has a demo mode for screenshots (?store-demo=1)."
-              : kit.signIn
-                ? "The screenshots sign in with the demo account."
-                : "The app asks to sign in, and the screenshots have no way past it: they would all show the sign-in or splash screen.",
+          words:
+            kit.shotsBy === "person"
+              ? "The person brings their own screenshots."
+              : !hasSignIn
+                ? "The app shows its screens without signing in."
+                : hasDemo
+                  ? "The app has a demo mode for screenshots (?store-demo=1)."
+                  : kit.signIn
+                    ? "The screenshots sign in with the demo account."
+                    : "The app asks to sign in, and the screenshots have no way past it: they would all show the sign-in or splash screen.",
           fix: pastSignIn
             ? null
             : "On the Store page, under Demo account: give the demo account and its password (kept in Vault), and how the sign-in screen looks. Or ask the app's agent for a demo mode.",
@@ -766,17 +769,37 @@ export class StoreService {
     drawn: number;
     problems: string[];
     seen: { screen: string; on: string; locale: string; words: string }[];
+    /** Sets left as they are: a person's own screenshots are in them. */
+    kept: string[];
   }> {
     const kit = await this.kit(project.id);
-    if (kit.screens.length === 0) {
+    if (kit.shotsBy === "person") {
       throw new StoreStepError(
-        "The kit has no screens yet: choose them first (set_store_details with screens).",
+        "The person brings their own screenshots for this app (Store page → Screenshots): Ops does not draw them. Tell them which sets still need images.",
       );
     }
     const stores = options.stores ?? ["appstore", "googleplay"];
     const locales = (options.locales ?? [kit.app.primaryLocale, ...kit.app.locales]).filter(
       (locale, i, all) => all.indexOf(locale) === i,
     );
+    // A set a person filled with their own screenshots is theirs: never drawn over, never added to.
+    const yours = (set: string, locale: string) =>
+      (kit.shots[set]?.[locale] ?? []).some((shot) => shot.own);
+    const kept: string[] = [];
+    const wanted = stores.flatMap((store) =>
+      shotSpecsFor(store, kit.app.tablet).flatMap((spec) =>
+        locales.map((locale) => ({ spec, locale })),
+      ),
+    );
+    for (const { spec, locale } of wanted) {
+      if (yours(spec.id, locale)) kept.push(`${spec.label} (${locale})`);
+    }
+    if (kept.length === wanted.length) return { drawn: 0, problems: [], seen: [], kept };
+    if (kit.screens.length === 0) {
+      throw new StoreStepError(
+        "The kit has no screens yet: choose them first (set_store_details with screens).",
+      );
+    }
     const signIn = await this.signInFor(project, kit);
     await this.ensurePreview(project.id);
     await this.warmPreview(project.id);
@@ -809,6 +832,7 @@ export class StoreService {
         if (spec.kind !== "screens" || !spec.device) continue;
         const chosen = kit.screens.slice(0, spec.max);
         for (const locale of locales) {
+          if (yours(spec.id, locale)) continue;
           // Taken in each language: an app that follows the phone's language shows it.
           const taken = await take(spec.device, spec.viewport, locale, chosen);
           if (taken.signIn) said(`Sign-in on ${spec.label}: ${taken.signIn}`);
@@ -892,7 +916,8 @@ export class StoreService {
             .png()
             .toBuffer()
             .catch(() => null);
-        if (!firstAndroid[0] && kit.screens[0]) {
+        const drawFeature = locales.some((locale) => !yours(spec.id, locale));
+        if (drawFeature && !firstAndroid[0] && kit.screens[0]) {
           const androidPhone = shotSpec("android-phone");
           if (androidPhone) {
             const taken = await take(
@@ -907,6 +932,7 @@ export class StoreService {
         const screen = firstAndroid[0];
         const androidPhone = shotSpec("android-phone");
         for (const locale of locales) {
+          if (yours(spec.id, locale)) continue;
           const listing = kit.listings[locale] ?? kit.listings[kit.app.primaryLocale] ?? {};
           const tagline =
             listing.shortDescription ??
@@ -944,13 +970,12 @@ export class StoreService {
 
     await this.deps.files.update(project.id, (current) => {
       const merged = { ...current.shots };
-      // What a person added stays, first; the drawn ones follow, within the store's count.
+      // Only sets that are not a person's were drawn; one they filled meanwhile stays theirs.
       for (const [set, byLocale] of Object.entries(shots)) {
-        const max = shotSpec(set)?.max ?? 10;
         const next: Record<string, StoreShot[]> = { ...merged[set] };
         for (const [locale, drawnSet] of Object.entries(byLocale)) {
-          const own = (current.shots[set]?.[locale] ?? []).filter((shot) => shot.own);
-          next[locale] = [...own, ...drawnSet].slice(0, max);
+          if ((current.shots[set]?.[locale] ?? []).some((shot) => shot.own)) continue;
+          next[locale] = drawnSet;
         }
         merged[set] = next;
       }
@@ -965,7 +990,7 @@ export class StoreService {
       if (storeKitApprovalBasis(next) !== storeKitApprovalBasis(current)) next.approved = null;
       return next;
     });
-    return { drawn, problems, seen };
+    return { drawn, problems, seen, kept };
   }
 
   /**
@@ -1060,23 +1085,35 @@ export class StoreService {
       id,
       image,
     );
-    return this.deps.files.update(project.id, (current) => {
+    let replaced: StoreShot[] = [];
+    const kitAfter = await this.deps.files.update(project.id, (current) => {
       const set = current.shots[spec.id]?.[input.locale] ?? [];
       const own = set.filter((shot) => shot.own);
-      const drawn = set.filter((shot) => !shot.own);
+      replaced = set.filter((shot) => !shot.own);
       const next = {
         ...current,
+        // What looked wrong in the drawn ones of this set no longer applies.
+        shotProblems: current.shotProblems.filter(
+          (problem) => !problem.includes(` on ${spec.label}`),
+        ),
         shots: {
           ...current.shots,
           [spec.id]: {
             ...current.shots[spec.id],
-            [input.locale]: [...own, { ...saved, own: true }, ...drawn].slice(0, spec.max),
+            // The set is the person's now: what Ops drew in it goes.
+            [input.locale]: [...own, { ...saved, own: true }].slice(0, spec.max),
           },
         },
       };
       if (storeKitApprovalBasis(next) !== storeKitApprovalBasis(current)) next.approved = null;
       return next;
     });
+    for (const shot of replaced) {
+      await this.deps.files
+        .removeShot(project.id, spec.id, input.locale, shot.file)
+        .catch(() => undefined);
+    }
+    return kitAfter;
   }
 
   /** Takes one screenshot out of a set, drawn or a person's own. */

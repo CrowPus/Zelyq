@@ -3846,10 +3846,10 @@
   "Added to {set}": "已添加到 {set}",
   "Caption": "标题",
   "Exactly {width}×{height}, or the same shape (it is resized). PNG or JPEG.": "正好 {width}×{height}，或相同比例（会调整大小）。PNG 或 JPEG。",
-  "For {locale}. It comes first in the set; Ops never redraws it.": "用于 {locale}。它排在这一组最前，Ops 不会重画。",
+  "For {locale}. This set becomes yours: what Ops drew in it is replaced, and Ops never draws in it again.": "用于 {locale}。这一组归你所有：Ops 之前在其中绘制的会被替换，之后也不会再在其中绘制。",
   "My finished image": "我做好的图片",
   "None yet. Ask Ops to draw them, or add your own.": "还没有。让 Ops 绘制，或添加你自己的。",
-  "Ops draws them from the app’s own screens, at each store’s exact sizes. You can add your own too: they come first and Ops never redraws them.": "Ops 根据应用的真实界面绘制，尺寸完全符合各商店要求。你也可以添加自己的截图：它们排在最前，Ops 不会重画。",
+  "Ops draws them from the app’s own screens, at each store’s exact sizes. Or add your own: a set with yours is used as it is, and Ops never draws in it.": "Ops 根据应用的真实界面绘制，尺寸完全符合各商店要求。也可以添加你自己的：含有你的截图的一组会原样使用，Ops 不会在其中绘制。",
   "Put it in the design": "放进设计中",
   "Remove this screenshot": "移除这张截图",
   "Second line (optional)": "第二行（可选）",
@@ -3858,5 +3858,10 @@
   "Your screenshot": "你的截图",
   "Yours": "你的",
   "{count} of {max}": "{count} / {max}",
-  "{name} is larger than 15 MB.": "{name} 超过 15 MB。"
+  "{name} is larger than 15 MB.": "{name} 超过 15 MB。",
+  "You bring your own: add them to each set below. Ops does not draw any for this app.": "由你提供截图：在下面每一组中添加。Ops 不会为这个应用绘制任何截图。",
+  "Who makes the screenshots": "谁来制作截图",
+  "Ops draws them": "由 Ops 绘制",
+  "I bring my own": "我自己提供",
+  "None yet: add yours.": "还没有：添加你的截图。"
 }

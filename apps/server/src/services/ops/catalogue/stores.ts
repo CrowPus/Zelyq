@@ -363,7 +363,7 @@ const detailsInput = storeKitPatchSchema
 const setStoreDetails: OpsAction<z.infer<typeof detailsInput>> = {
   name: "set_store_details",
   description:
-    "Write the app's store kit: details (bundleId, package, appleTeamId, appleKeyId, appleIssuerId, version, privacyPolicyUrl, supportUrl, marketingUrl, contactEmail, copyright, appleCategory, primaryLocale, locales, tablet; \"\" clears one); the listing per locale (App Store: name, subtitle, promotionalText, description, keywords, whatsNew; Google Play: title, shortDescription, fullDescription, releaseNotes); App Review's contact and notes; age rating answers; the screens to show (id, path inside the app, steps to reach it, caption per locale with *accent* words); signIn, how the screenshots get past the app's sign-in (path of the sign-in page, userField and passwordField as the boxes' labels or placeholders, submit as the button's words, done as words shown once signed in; null when not needed): it signs in with review.demoUser and the password a person keeps in Vault, never one written here; the screenshot design (layout, background, backgroundTo, angle, textColor, accent, font, glow). It is Zelyq's own record, not the app's code or the store; any change clears a person's approval.",
+    "Write the app's store kit: details (bundleId, package, appleTeamId, appleKeyId, appleIssuerId, version, privacyPolicyUrl, supportUrl, marketingUrl, contactEmail, copyright, appleCategory, primaryLocale, locales, tablet; \"\" clears one); the listing per locale (App Store: name, subtitle, promotionalText, description, keywords, whatsNew; Google Play: title, shortDescription, fullDescription, releaseNotes); App Review's contact and notes; age rating answers; shotsBy, who makes the screenshots (ops: you draw them; person: they bring their own and you never draw); the screens to show (id, path inside the app, steps to reach it, caption per locale with *accent* words); signIn, how the screenshots get past the app's sign-in (path of the sign-in page, userField and passwordField as the boxes' labels or placeholders, submit as the button's words, done as words shown once signed in; null when not needed): it signs in with review.demoUser and the password a person keeps in Vault, never one written here; the screenshot design (layout, background, backgroundTo, angle, textColor, accent, font, glow). It is Zelyq's own record, not the app's code or the store; any change clears a person's approval.",
   input: detailsInput,
   risk: "change",
   freeUse: true,
@@ -411,7 +411,7 @@ const shotsInput = z
 const makeScreenshots: OpsAction<z.infer<typeof shotsInput>> = {
   name: "make_screenshots",
   description:
-    "Draw the App Store and Google Play screenshots: each screen of the kit is opened in the app's preview at each phone's size (signed in first when the kit has signIn), then drawn into the kit's design with its caption, in every language, at the stores' exact sizes (plus Google Play's feature graphic). Takes a few minutes. It says what words each screen showed (you cannot see the pictures: read these to know what is on them) and what looked wrong. They are not done while anything looked wrong: fix the screens, steps or sign-in and draw again. Screenshots a person added themselves (own: true in the kit) are kept first and never redrawn: draw only as many screens as the set still has room for, and never remove theirs.",
+    "Only when the kit's shotsBy is \"ops\" (a person may bring their own instead; then this is refused). Draw the App Store and Google Play screenshots: each screen of the kit is opened in the app's preview at each phone's size (signed in first when the kit has signIn), then drawn into the kit's design with its caption, in every language, at the stores' exact sizes (plus Google Play's feature graphic). Takes a few minutes. It says what words each screen showed (you cannot see the pictures: read these to know what is on them) and what looked wrong. They are not done while anything looked wrong: fix the screens, steps or sign-in and draw again. A set a person filled with their own screenshots (own: true in the kit) is theirs: it is never drawn in or redrawn, and those are the screenshots that go to the store. Do not draw again just because a person added theirs.",
   input: shotsInput,
   risk: "change",
   freeUse: true,
@@ -428,8 +428,12 @@ const makeScreenshots: OpsAction<z.infer<typeof shotsInput>> = {
     });
     return {
       ok: true,
-      summary: `Drew ${result.drawn} image(s).${result.problems.length ? ` ${result.problems.length} thing(s) looked wrong: read them, fix them and draw again. Do not tell the person they are ready.` : ""}`,
-      data: { lookedWrong: result.problems, eachScreenShowed: result.seen },
+      summary: `Drew ${result.drawn} image(s).${result.kept.length ? ` Left as they are, the person's own: ${result.kept.join(", ")}.` : ""}${result.problems.length ? ` ${result.problems.length} thing(s) looked wrong: read them, fix them and draw again. Do not tell the person they are ready.` : ""}`,
+      data: {
+        lookedWrong: result.problems,
+        eachScreenShowed: result.seen,
+        personsOwnKept: result.kept,
+      },
     };
   },
   async prove(ctx, inputs) {

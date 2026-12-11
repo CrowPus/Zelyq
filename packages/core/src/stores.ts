@@ -475,6 +475,11 @@ export interface StoreKit {
   screens: StoreScreen[];
   /** How the screenshots get past the app's sign-in; null when the app has none or shows a demo mode. */
   signIn: StoreSignIn | null;
+  /**
+   * Who makes the screenshots: "ops" draws them from the app's screens; "person": the person
+   * brings their own (Store page → Screenshots), and Ops never draws them.
+   */
+  shotsBy: "ops" | "person";
   design: StoreDesign;
   /** Drawn screenshots: set id → locale → images in order. */
   shots: Record<string, Record<string, StoreShot[]>>;
@@ -500,6 +505,7 @@ export function emptyStoreKit(now = new Date().toISOString()): StoreKit {
     ageRating: {},
     screens: [],
     signIn: null,
+    shotsBy: "ops",
     design: storeDesignSchema.parse({}),
     shots: {},
     shotsAt: null,
@@ -549,6 +555,8 @@ export const storeKitPatchSchema = z
     screens: z.array(storeScreenSchema).max(10).optional(),
     /** How the screenshots sign in; null: the app needs no sign-in for them. */
     signIn: storeSignInSchema.nullable().optional(),
+    /** Who makes the screenshots: Ops draws them, or the person brings their own. */
+    shotsBy: z.enum(["ops", "person"]).optional(),
     design: storeDesignSchema.partial().optional(),
   })
   .strict();
@@ -648,14 +656,15 @@ export function checkStoreKit(
     }
   }
 
-  // Screens and their words.
-  if (kit.screens.length === 0)
+  // Screens and their words: only when Ops draws the screenshots.
+  const opsDraws = kit.shotsBy === "ops";
+  if (opsDraws && kit.screens.length === 0)
     add(
       both ? "both" : (stores[0] as StoreId),
       "screens",
       "Choose the screens to show (3 to 6 is usual).",
     );
-  for (const screen of kit.screens) {
+  for (const screen of opsDraws ? kit.screens : []) {
     for (const locale of locales) {
       if (!screen.caption[locale])
         add(
@@ -672,13 +681,13 @@ export function checkStoreKit(
       "review notes",
       "The notes for App Review hold a password: take it out. App Review gets it from Vault.",
     );
-  if (kit.signIn && !kit.review.demoUser)
+  if (opsDraws && kit.signIn && !kit.review.demoUser)
     add(
       both ? "both" : (stores[0] as StoreId),
       "review demoUser",
       "The screenshots sign in with the demo account: give its email.",
     );
-  if (kit.shotProblems.length)
+  if (opsDraws && kit.shotProblems.length)
     add(
       both ? "both" : (stores[0] as StoreId),
       "screenshots",
@@ -694,7 +703,7 @@ export function checkStoreKit(
           add(
             store,
             `screenshots ${spec.label} ${locale}`,
-            `Needs at least ${spec.min}; there ${shots.length === 1 ? "is" : "are"} ${shots.length}. Draw them (make_screenshots).`,
+            `Needs at least ${spec.min}; there ${shots.length === 1 ? "is" : "are"} ${shots.length}. ${opsDraws ? "Draw them (make_screenshots)." : "The person adds theirs on the Store page."}`,
           );
         if (shots.length > spec.max)
           add(
@@ -760,6 +769,11 @@ export function applyStoreKitPatch(
       }
     }
   }
+  if (patch.shotsBy) {
+    next.shotsBy = patch.shotsBy;
+    // What Ops's last drawing got wrong is not the person's to fix when they bring their own.
+    if (patch.shotsBy === "person") next.shotProblems = [];
+  }
   if (patch.signIn !== undefined)
     next.signIn = patch.signIn === null ? null : storeSignInSchema.parse(patch.signIn);
   if (patch.design) next.design = storeDesignSchema.parse({ ...next.design, ...patch.design });
@@ -798,6 +812,7 @@ export function readStoreKit(json: string | null | undefined): StoreKit {
       review: review.success ? review.data : base.review,
       screens: screens.success ? screens.data : [],
       signIn: raw.signIn && signIn.success ? signIn.data : null,
+      shotsBy: raw.shotsBy === "person" ? "person" : "ops",
       listings,
       ageRating: raw.ageRating && typeof raw.ageRating === "object" ? raw.ageRating : {},
       shots: raw.shots && typeof raw.shots === "object" ? raw.shots : {},

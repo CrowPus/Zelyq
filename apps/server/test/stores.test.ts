@@ -647,10 +647,11 @@ test("make_screenshots: signs in with the password from Vault, says when screens
   }
 });
 
-test("a person's own screenshots: their image at the store's size, or a screen put in the design; kept first through a redraw", async () => {
+test("a person's own screenshots are used as they are; a set with theirs is never drawn in again", async () => {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), "zelyq-store-own-"));
   const drawnScreen = await screen("#ffffff", { top: 20, color: "#aa2222" });
   const framed: Record<string, unknown>[] = [];
+  const captured: string[] = [];
   try {
     const files = new StoreKitFiles(root);
     const stores = new StoreService({
@@ -667,16 +668,19 @@ test("a person's own screenshots: their image at the store's size, or a screen p
         storeScreen: async () => {
           throw new Error("not used");
         },
-        storeScreens: async (_id, input) => ({
-          signIn: null,
-          screens: input.screens.map(() => ({
-            png: drawnScreen,
-            topColor: "#ffffff",
-            topDark: false,
-            problems: [],
-            text: "Your tests",
-          })),
-        }),
+        storeScreens: async (_id, input) => {
+          captured.push(input.device);
+          return {
+            signIn: null,
+            screens: input.screens.map(() => ({
+              png: drawnScreen,
+              topColor: "#ffffff",
+              topDark: false,
+              problems: [],
+              text: "Your tests",
+            })),
+          };
+        },
         storeArt: async (_id, input) => {
           framed.push(input);
           return sharp({
@@ -769,23 +773,55 @@ test("a person's own screenshots: their image at the store's size, or a screen p
       /caption/,
     );
 
-    // Ops redraws: theirs stay, first; the drawn ones follow.
+    // Ops draws: a set with theirs is left exactly as it is, not even captured.
     await stores.patch(project, {
       screens: [{ id: "home", path: "/", steps: [], caption: { "en-US": { title: "Home" } } }],
     });
-    await stores.makeScreenshots(project, { stores: ["appstore"] });
+    const drawnNow = await stores.makeScreenshots(project, { stores: ["appstore"] });
+    assert.equal(drawnNow.drawn, 0);
+    assert.deepEqual(drawnNow.kept, ['iPhone 6.9" (en-US)']);
+    assert.deepEqual(captured, [], "nothing is captured for a set that is theirs");
     kit = await stores.kit(project.id);
     const set = kit.shots["iphone-6.9"]?.["en-US"] ?? [];
     assert.deepEqual(
-      set.map((shot) => (shot.own ? "own" : shot.screenId)),
-      ["own", "own", "home"],
+      set.map((shot) => shot.file),
+      own.map((shot) => shot.file),
+      "exactly their two, untouched",
     );
-    for (const shot of set)
-      assert.ok(await files.readShot(project.id, "iphone-6.9", "en-US", shot.file));
+
+    // A set Ops drew becomes theirs when they add one: what Ops drew there goes.
+    await stores.patch(project, { app: { locales: ["de-DE"] } });
+    await stores.makeScreenshots(project, { stores: ["googleplay"], locales: ["de-DE"] });
+    kit = await stores.kit(project.id);
+    const drawnDe = kit.shots["android-phone"]?.["de-DE"] ?? [];
+    assert.ok(drawnDe.length > 0 && drawnDe.every((shot) => !shot.own), "Ops drew this set");
+    kit = await stores.addOwnShot(project, {
+      set: "android-phone",
+      locale: "de-DE",
+      bytes: await image(1080, 1920),
+      mode: "exact",
+    });
+    assert.deepEqual(
+      kit.shots["android-phone"]?.["de-DE"]?.map((shot) => shot.own),
+      [true],
+      "only theirs is left",
+    );
+    await assert.rejects(
+      files.readShot(project.id, "android-phone", "de-DE", drawnDe[0]?.file ?? ""),
+      "the drawn image is gone from disk too",
+    );
+
+    // When the person brings their own, Ops does not draw at all.
+    await stores.patch(project, { shotsBy: "person" });
+    await assert.rejects(
+      stores.makeScreenshots(project, { stores: ["googleplay"] }),
+      /brings their own/,
+    );
+    await stores.patch(project, { shotsBy: "ops" });
 
     // A person takes one out.
     kit = await stores.removeShot(project, "iphone-6.9", "en-US", set[0]?.file ?? "");
-    assert.equal(kit.shots["iphone-6.9"]?.["en-US"]?.length, 2);
+    assert.equal(kit.shots["iphone-6.9"]?.["en-US"]?.length, 1);
     await assert.rejects(files.readShot(project.id, "iphone-6.9", "en-US", set[0]?.file ?? ""));
   } finally {
     await fs.rm(root, { recursive: true, force: true });

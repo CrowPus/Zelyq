@@ -3846,10 +3846,10 @@
   "Added to {set}": "Aggiunto a {set}",
   "Caption": "Didascalia",
   "Exactly {width}×{height}, or the same shape (it is resized). PNG or JPEG.": "Esattamente {width}×{height}, o la stessa forma (viene ridimensionato). PNG o JPEG.",
-  "For {locale}. It comes first in the set; Ops never redraws it.": "Per {locale}. Viene per primo nella serie; Ops non lo ridisegna mai.",
+  "For {locale}. This set becomes yours: what Ops drew in it is replaced, and Ops never draws in it again.": "Per {locale}. Questa serie diventa tua: ciò che Ops ci aveva disegnato viene sostituito, e Ops non ci disegna più.",
   "My finished image": "La mia immagine finita",
   "None yet. Ask Ops to draw them, or add your own.": "Ancora nessuno. Chiedi a Ops di disegnarli o aggiungi i tuoi.",
-  "Ops draws them from the app’s own screens, at each store’s exact sizes. You can add your own too: they come first and Ops never redraws them.": "Ops li disegna dalle vere schermate dell’app, alle misure esatte di ogni store. Puoi aggiungere anche i tuoi: vengono per primi e Ops non li ridisegna mai.",
+  "Ops draws them from the app’s own screens, at each store’s exact sizes. Or add your own: a set with yours is used as it is, and Ops never draws in it.": "Ops li disegna dalle vere schermate dell’app, alle misure esatte di ogni store. Oppure aggiungi i tuoi: una serie con i tuoi viene usata così com’è, e Ops non ci disegna mai.",
   "Put it in the design": "Mettilo nel design",
   "Remove this screenshot": "Rimuovi questo screenshot",
   "Second line (optional)": "Seconda riga (facoltativa)",
@@ -3858,5 +3858,10 @@
   "Your screenshot": "Il tuo screenshot",
   "Yours": "Tuo",
   "{count} of {max}": "{count} di {max}",
-  "{name} is larger than 15 MB.": "{name} supera i 15 MB."
+  "{name} is larger than 15 MB.": "{name} supera i 15 MB.",
+  "You bring your own: add them to each set below. Ops does not draw any for this app.": "Porti i tuoi: aggiungili a ogni serie qui sotto. Ops non ne disegna nessuno per questa app.",
+  "Who makes the screenshots": "Chi fa gli screenshot",
+  "Ops draws them": "Li disegna Ops",
+  "I bring my own": "Porto i miei",
+  "None yet: add yours.": "Ancora nessuno: aggiungi i tuoi."
 }

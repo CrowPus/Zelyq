@@ -3846,10 +3846,10 @@
   "Added to {set}": "{set} में जोड़ा गया",
   "Caption": "कैप्शन",
   "Exactly {width}×{height}, or the same shape (it is resized). PNG or JPEG.": "ठीक {width}×{height}, या वही आकार-अनुपात (आकार बदला जाता है)। PNG या JPEG।",
-  "For {locale}. It comes first in the set; Ops never redraws it.": "{locale} के लिए। यह सेट में पहले आता है; Ops इसे कभी दोबारा नहीं बनाता।",
+  "For {locale}. This set becomes yours: what Ops drew in it is replaced, and Ops never draws in it again.": "{locale} के लिए। यह सेट अब आपका है: Ops ने इसमें जो बनाया था वह बदल दिया जाता है, और Ops इसमें फिर कभी नहीं बनाता।",
   "My finished image": "मेरी तैयार इमेज",
   "None yet. Ask Ops to draw them, or add your own.": "अभी कोई नहीं। Ops से बनवाएँ, या अपने जोड़ें।",
-  "Ops draws them from the app’s own screens, at each store’s exact sizes. You can add your own too: they come first and Ops never redraws them.": "Ops इन्हें ऐप की असली स्क्रीन से, हर स्टोर के सटीक आकार में बनाता है। आप अपने भी जोड़ सकते हैं: वे पहले आते हैं और Ops उन्हें कभी दोबारा नहीं बनाता।",
+  "Ops draws them from the app’s own screens, at each store’s exact sizes. Or add your own: a set with yours is used as it is, and Ops never draws in it.": "Ops इन्हें ऐप की असली स्क्रीन से, हर स्टोर के सटीक आकार में बनाता है। या अपने जोड़ें: जिस सेट में आपके हों उसे वैसे ही इस्तेमाल किया जाता है, और Ops उसमें कभी नहीं बनाता।",
   "Put it in the design": "डिज़ाइन में रखें",
   "Remove this screenshot": "यह स्क्रीनशॉट हटाएँ",
   "Second line (optional)": "दूसरी पंक्ति (वैकल्पिक)",
@@ -3858,5 +3858,10 @@
   "Your screenshot": "आपका स्क्रीनशॉट",
   "Yours": "आपका",
   "{count} of {max}": "{max} में से {count}",
-  "{name} is larger than 15 MB.": "{name} 15 MB से बड़ी है।"
+  "{name} is larger than 15 MB.": "{name} 15 MB से बड़ी है।",
+  "You bring your own: add them to each set below. Ops does not draw any for this app.": "आप अपने स्क्रीनशॉट लाते हैं: उन्हें नीचे हर सेट में जोड़ें। Ops इस ऐप के लिए कोई नहीं बनाता।",
+  "Who makes the screenshots": "स्क्रीनशॉट कौन बनाता है",
+  "Ops draws them": "Ops बनाता है",
+  "I bring my own": "मैं अपने लाऊँगा",
+  "None yet: add yours.": "अभी कोई नहीं: अपने जोड़ें।"
 }
