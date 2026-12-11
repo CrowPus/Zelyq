@@ -3,6 +3,7 @@ import { test } from "node:test";
 import { parsePipelineFile, pipelineVaultNames } from "../src/pipelines.js";
 import {
   applyStoreKitPatch,
+  carriesPassword,
   checkStoreKit,
   emptyStoreKit,
   playLocale,
@@ -193,4 +194,59 @@ test("a person may clear an optional field: an empty address or id is a clear, n
     storeKitPatchSchema.safeParse({ app: { marketingUrl: "not an address" } }).success,
     false,
   );
+});
+
+test("a password never goes into the kit's notes; one already there is read, and said to be taken out", () => {
+  for (const text of [
+    "Password: Secret1!",
+    "passwort ist Geheim9@",
+    "pwd=hunter22",
+    "Kennwort: abc1",
+  ]) {
+    assert.equal(carriesPassword(text), true, text);
+  }
+  for (const text of [
+    "Sign in with the demo account; its password is set in App Store Connect.",
+    "Tap the password field, then Sign in.",
+    undefined,
+  ]) {
+    assert.equal(carriesPassword(text), false, String(text));
+  }
+  assert.equal(
+    storeKitPatchSchema.safeParse({ review: { notes: "Login: demo@acme.com, Password: Secret1!" } })
+      .success,
+    false,
+  );
+  const kit = readStoreKit(
+    JSON.stringify({
+      review: { firstName: "Ada", notes: "Password: Secret1!" },
+    }),
+  );
+  assert.equal(kit.review.firstName, "Ada", "the rest of the review is kept");
+  assert.ok(checkStoreKit(kit).some((problem) => problem.where === "review notes"));
+  const changed = applyStoreKitPatch(kit, { review: { demoUser: "demo@acme.com" } });
+  assert.equal(changed.review.demoUser, "demo@acme.com", "other changes still go through");
+  const cleaned = applyStoreKitPatch(kit, { review: { notes: "" } });
+  assert.ok(!checkStoreKit(cleaned).some((problem) => problem.where === "review notes"));
+});
+
+test("the screenshots' sign-in is kept in the kit, needs the demo account, and is cleared with null", () => {
+  let kit = applyStoreKitPatch(
+    emptyStoreKit(),
+    storeKitPatchSchema.parse({ signIn: { path: "/login", submit: "Sign in" } }),
+  );
+  assert.deepEqual(kit.signIn, { path: "/login", submit: "Sign in" });
+  assert.ok(checkStoreKit(kit).some((problem) => problem.where === "review demoUser"));
+  kit = applyStoreKitPatch(kit, { review: { demoUser: "demo@acme.com" } });
+  assert.ok(!checkStoreKit(kit).some((problem) => problem.where === "review demoUser"));
+  assert.deepEqual(readStoreKit(JSON.stringify(kit)).signIn, kit.signIn, "read back");
+  kit = applyStoreKitPatch(kit, storeKitPatchSchema.parse({ signIn: null }));
+  assert.equal(kit.signIn, null);
+  assert.equal(storeKitPatchSchema.safeParse({ signIn: { path: "login" } }).success, false);
+});
+
+test("screenshots drawn with something wrong are not ready", () => {
+  const kit = { ...emptyStoreKit(), shotProblems: ["home on iPhone: only a logo shows."] };
+  assert.ok(checkStoreKit(kit).some((problem) => problem.where === "screenshots"));
+  assert.deepEqual(readStoreKit(JSON.stringify(kit)).shotProblems, kit.shotProblems);
 });

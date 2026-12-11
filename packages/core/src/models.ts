@@ -640,6 +640,7 @@ export const auditActionSchema = z.enum([
   "store.apple_key_added",
   "store.play_account_added",
   "store.upload_key_made",
+  "store.demo_password_set",
   "project.variable.created",
   "project.variable.updated",
   "project.variable.deleted",

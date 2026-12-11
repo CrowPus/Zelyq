@@ -71,6 +71,7 @@
   "Container egress allowlist",
   "Could not capture the preview ({0})",
   "Could not capture the screen ({0})",
+  "Could not capture the screens ({0})",
   "Could not create the run's folder {0}.",
   "Could not create the stage's folder {0}.",
   "Could not draw the screenshot ({0})",

@@ -116,6 +116,8 @@ export async function runOpsTurn(
   let rounds = 0;
   let stopped: string | null = null;
   let unread: string[] = [];
+  /** Asked once to answer, when it stopped after its steps without a word to the person. */
+  let nudged = false;
   if (input.turnId) steering.set(input.turnId, []);
   /** What the person said meanwhile, into the conversation; whether there was any. */
   const takeSteering = (): boolean => {
@@ -155,6 +157,15 @@ export async function runOpsTurn(
       if (result.toolCalls.length === 0) {
         // About to answer, but the person said something meanwhile: take it in first.
         if (takeSteering()) continue;
+        // It stopped with nothing to say after working: the person would be left waiting for an
+        // answer that never comes. Asked once to say it now.
+        if (!text.trim() && rounds > 1 && !nudged) {
+          nudged = true;
+          conversation.addUserMessage(
+            "(Zelyq) You stopped without a word to the person. Answer them now, in plain words: what you found, what you did, and what happens next or what you need from them.",
+          );
+          continue;
+        }
         break;
       }
 

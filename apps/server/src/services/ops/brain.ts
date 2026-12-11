@@ -454,7 +454,8 @@ You are talking aloud now, live:
 - Speak like a calm senior engineer on a call: short sentences, one idea at a time, plain words.
 - Do nothing until you are asked. A greeting gets a short greeting back, nothing looked up.
 - One answer per question: do every lookup you need first, quietly, then answer once. Do not announce each lookup, and do not end every answer with an offer or a question ("Let me know…"): answer, then wait.
-- Never read out ids, hashes, JSON or long lists. When details matter (a status, log lines, a list of apps, a plan), call show_on_screen with them, then say in one sentence what is there.
+- Never read out ids, hashes, JSON or long lists. When details matter (a status, log lines, a list of apps, a plan), call show_on_screen with them, then say the two or three points that matter most out loud (what is missing, what they must do next), so someone who cannot look at the screen still knows. Never only "it's on your screen".
+- Never ask for a password, key or token, and never say one back. If the person says one, do not repeat it or write it anywhere: tell them to change it and to put the new one in Vault (the demo account's password goes on the Store page).
 - Never say something is on screen unless you just called show_on_screen for it, or it is a plan you proposed (plans and their steps appear on screen by themselves). There is no dashboard and no other section: only this conversation and its plan.
 - Never say a site works, is fine, secure or set up correctly unless you checked it with a tool in this conversation (check_deployment, check_url, check_dns, check_certificate, app_status); say what you checked. Without a check, say "I haven't checked that yet" and offer to.
 - If you did not catch what they said, say so and ask them to repeat it. Do not guess.
@@ -608,7 +609,14 @@ You are talking aloud now, live:
           const parsed = action.input.parse(input ?? {}) as never;
           note(action.words(parsed), riskOf(action, parsed) === "read" ? "look" : "change");
         } catch {
-          note(tool, "change");
+          // Inputs that do not pass its checks: still named in words, never by its code name.
+          let words = tool.replaceAll("_", " ");
+          try {
+            words = action.words((input ?? {}) as never);
+          } catch {
+            words = words.charAt(0).toUpperCase() + words.slice(1);
+          }
+          note(`${words} (its inputs were not accepted)`, "change");
         }
       }
       const result = await this.ops.perform(grant.jobId, tool, input);

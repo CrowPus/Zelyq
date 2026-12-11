@@ -311,6 +311,59 @@ export class AgentClient {
     };
   }
 
+  /** Several store screens in one browser, signed in once with the demo account when given. */
+  async storeScreens(
+    projectId: string,
+    input: object,
+  ): Promise<{
+    signIn: string | null;
+    screens: {
+      png: Buffer;
+      topColor: string;
+      topDark: boolean;
+      problems: string[];
+      text: string;
+    }[];
+  }> {
+    const response = await fetch(
+      `${this.baseUrl}/projects/${encodeURIComponent(projectId)}/store-screens`,
+      {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(input),
+        // Signing in, then up to ten screens one after another.
+        signal: AbortSignal.timeout(600_000),
+      },
+    );
+    const answer = (await response.json().catch(() => null)) as {
+      signIn?: string | null;
+      screens?: {
+        png?: string;
+        topColor?: string;
+        topDark?: boolean;
+        problems?: string[];
+        text?: string;
+      }[];
+      message?: string;
+    } | null;
+    if (!response.ok || !answer?.screens) {
+      throw new ZelyqError(
+        "runtime_unavailable",
+        `Could not capture the screens (${answer?.message ?? response.status})`,
+      );
+    }
+    return {
+      signIn: answer.signIn ?? null,
+      screens: answer.screens.map((shot) => ({
+        png: Buffer.from(shot.png ?? "", "base64"),
+        topColor: shot.topColor ?? "#ffffff",
+        topDark: shot.topDark === true,
+        problems: shot.problems ?? [],
+        text: shot.text ?? "",
+      })),
+    };
+  }
+
   /** A designed store image, drawn by the agent's browser from what is sent (never a page). */
   async storeArt(projectId: string, input: Record<string, unknown>): Promise<Buffer> {
     const body = Object.fromEntries(

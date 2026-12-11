@@ -1,6 +1,12 @@
 import { ZelyqError } from "@zelyq/core";
 import type { RuntimeDriver } from "@zelyq/runtime";
-import { captureStoreScreen, featureArtHtml, renderStoreArt, screenArtHtml } from "@zelyq/tools";
+import {
+  captureStoreScreen,
+  captureStoreScreens,
+  featureArtHtml,
+  renderStoreArt,
+  screenArtHtml,
+} from "@zelyq/tools";
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 
@@ -32,25 +38,53 @@ const png = z
   .max(14 * 1024 * 1024)
   .transform((value) => Buffer.from(value, "base64"));
 
+const stepsInput = z
+  .array(
+    z.object({
+      action: z.enum(["click", "fill", "press", "wait", "goto", "scroll"]),
+      text: z.string().max(200).optional(),
+      role: z.string().max(40).optional(),
+      name: z.string().max(200).optional(),
+      value: z.string().max(500).optional(),
+      path: z.string().max(500).optional(),
+      ms: z.number().int().min(0).max(15_000).optional(),
+      y: z.number().int().min(0).max(20_000).optional(),
+    }),
+  )
+  .max(15);
+
 const screenInput = z.object({
   path: z.string().min(1).max(500),
-  steps: z
-    .array(
-      z.object({
-        action: z.enum(["click", "fill", "press", "wait", "goto", "scroll"]),
-        text: z.string().max(200).optional(),
-        role: z.string().max(40).optional(),
-        name: z.string().max(200).optional(),
-        value: z.string().max(500).optional(),
-        path: z.string().max(500).optional(),
-        ms: z.number().int().min(0).max(15_000).optional(),
-        y: z.number().int().min(0).max(20_000).optional(),
-      }),
-    )
-    .max(15),
+  steps: stepsInput,
   device,
   viewport,
   settleMs: z.number().int().min(0).max(10_000).optional(),
+});
+
+// Several screens in one browser, signed in once with the demo account when the app needs it.
+const screensInput = z.object({
+  screens: z
+    .array(z.object({ path: z.string().min(1).max(500), steps: stepsInput }))
+    .min(1)
+    .max(10),
+  device,
+  viewport,
+  settleMs: z.number().int().min(0).max(10_000).optional(),
+  locale: z
+    .string()
+    .regex(/^[a-zA-Z]{2,3}(-[a-zA-Z0-9]{2,8})*$/)
+    .optional(),
+  signIn: z
+    .object({
+      path: z.string().min(1).max(500),
+      user: z.string().min(1).max(200),
+      password: z.string().min(1).max(500),
+      userField: z.string().max(200).optional(),
+      passwordField: z.string().max(200).optional(),
+      submit: z.string().max(200).optional(),
+      done: z.string().max(200).optional(),
+    })
+    .optional(),
 });
 
 const size = {
@@ -110,6 +144,22 @@ export function registerStoreArtRoutes(app: FastifyInstance, runtime: RuntimeDri
       topColor: shot.topColor,
       topDark: shot.topDark,
       problems: shot.problems,
+    };
+  });
+
+  app.post<{ Params: { id: string } }>("/projects/:id/store-screens", async (request) => {
+    const input = screensInput.parse(request.body);
+    const url = await runningPreview(runtime, request.params.id);
+    const taken = await captureStoreScreens(url, input);
+    return {
+      signIn: taken.signIn,
+      screens: taken.screens.map((shot) => ({
+        png: shot.png.toString("base64"),
+        topColor: shot.topColor,
+        topDark: shot.topDark,
+        problems: shot.problems,
+        text: shot.text ?? "",
+      })),
     };
   });
 

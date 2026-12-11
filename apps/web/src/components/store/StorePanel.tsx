@@ -114,6 +114,13 @@ export function StorePanel({ projectId, teamId }: { projectId: string; teamId: s
       <Readiness readiness={view.readiness} />
       {isAdmin && <Keys projectId={projectId} view={view} onSaved={keep} />}
       <Approval projectId={projectId} view={view} canEdit={canEdit} onSaved={keep} />
+      <DemoAccount
+        projectId={projectId}
+        view={view}
+        canEdit={canEdit}
+        isAdmin={isAdmin}
+        onSaved={keep}
+      />
       <Screenshots projectId={projectId} kit={view.kit} />
       <Details projectId={projectId} kit={view.kit} canEdit={canEdit} onSaved={keep} />
       <Listing projectId={projectId} kit={view.kit} canEdit={canEdit} onSaved={keep} />
@@ -576,6 +583,22 @@ function Screenshots({ projectId, kit }: { projectId: string; kit: StoreKit }) {
         ) : undefined
       }
     >
+      {kit.shotProblems.length > 0 && (
+        <div className="mb-4">
+          <InlineAlert
+            tone="warning"
+            title={t("These screenshots are not ready: {count} thing(s) looked wrong", {
+              count: kit.shotProblems.length,
+            })}
+          >
+            <ul className="list-disc space-y-1 pl-4 text-xs">
+              {kit.shotProblems.slice(0, 8).map((problem) => (
+                <li key={problem}>{problem}</li>
+              ))}
+            </ul>
+          </InlineAlert>
+        </div>
+      )}
       {sets.length === 0 ? (
         <EmptyState
           icon={<Smartphone size={20} />}
@@ -615,6 +638,164 @@ function Screenshots({ projectId, kit }: { projectId: string; kit: StoreKit }) {
             </div>
           ))}
         </div>
+      )}
+    </Card>
+  );
+}
+
+// ------------------------------------------------------------------ demo account
+
+/**
+ * The account App Review signs in with, which the screenshots use too: its email here, its
+ * password straight into Vault, and how the app's sign-in screen looks.
+ */
+function DemoAccount({
+  projectId,
+  view,
+  canEdit,
+  isAdmin,
+  onSaved,
+}: {
+  projectId: string;
+  view: StorePageView;
+  canEdit: boolean;
+  isAdmin: boolean;
+  onSaved: (view: StorePageView) => void;
+}) {
+  const kit = view.kit;
+  const [user, setUser] = useState(kit.review.demoUser ?? "");
+  const [password, setPassword] = useState("");
+  const [signsIn, setSignsIn] = useState(kit.signIn !== null);
+  const [form, setForm] = useState({
+    path: kit.signIn?.path ?? "/",
+    userField: kit.signIn?.userField ?? "",
+    passwordField: kit.signIn?.passwordField ?? "",
+    submit: kit.signIn?.submit ?? "",
+    done: kit.signIn?.done ?? "",
+  });
+  useEffect(() => setUser(kit.review.demoUser ?? ""), [kit.review.demoUser]);
+  useEffect(() => setSignsIn(kit.signIn !== null), [kit.signIn]);
+  const passwordSet = view.readiness.some((store) =>
+    store.checks.some((check) => check.id === "demo-password" && check.ok),
+  );
+
+  const save = useMutation({
+    mutationFn: () =>
+      api.store.patch(projectId, {
+        review: { demoUser: user.trim() },
+        signIn: signsIn
+          ? (Object.fromEntries(
+              Object.entries(form).filter(([, value]) => value.trim() !== ""),
+            ) as StoreKitPatch["signIn"])
+          : null,
+      }),
+    onSuccess: (next) => {
+      onSaved(next);
+      toast.success(t("Saved"));
+    },
+    onError: (error) => toast.error((error as Error).message),
+  });
+  const keepPassword = useMutation({
+    mutationFn: () => api.store.demoPassword(projectId, password),
+    onSuccess: (next) => {
+      setPassword("");
+      onSaved(next);
+      toast.success(t("The password is kept in the team’s Vault."));
+    },
+    onError: (error) => toast.error((error as Error).message),
+  });
+  const field = (key: keyof typeof form, label: string, placeholder: string) => (
+    <Field key={key} label={label}>
+      <Input
+        value={form[key]}
+        disabled={!canEdit || !signsIn}
+        placeholder={placeholder}
+        onChange={(e) => setForm({ ...form, [key]: e.target.value })}
+      />
+    </Field>
+  );
+
+  return (
+    <Card
+      title={t("Demo account")}
+      description={t(
+        "App Review signs in with it, and so do the screenshots, to show the app’s real screens. Use an account made for this, with sample content. Never send its password in a message: it goes straight into the team’s Vault from here.",
+      )}
+      footer={
+        canEdit ? (
+          <Button variant="primary" loading={save.isPending} onClick={() => save.mutate()}>
+            {t("Save")}
+          </Button>
+        ) : undefined
+      }
+    >
+      <div className="grid gap-4 md:grid-cols-2">
+        <Field label={t("Demo account email")}>
+          <Input
+            value={user}
+            disabled={!canEdit}
+            placeholder="demo@example.com"
+            onChange={(e) => setUser(e.target.value)}
+          />
+        </Field>
+        <Field
+          label={t("Its password")}
+          help={
+            isAdmin
+              ? passwordSet
+                ? t("Kept in Vault. Type a new one to replace it.")
+                : t("Not in Vault yet.")
+              : t("An admin sets it.")
+          }
+        >
+          <div className="flex gap-2">
+            <Input
+              type="password"
+              autoComplete="new-password"
+              value={password}
+              disabled={!isAdmin}
+              onChange={(e) => setPassword(e.target.value)}
+            />
+            <Button
+              disabled={!isAdmin || !password}
+              loading={keepPassword.isPending}
+              onClick={() => keepPassword.mutate()}
+            >
+              {t("Keep in Vault")}
+            </Button>
+          </div>
+        </Field>
+      </div>
+      <div className="mt-5 flex items-center gap-3">
+        <Switch
+          checked={signsIn}
+          disabled={!canEdit}
+          onCheckedChange={setSignsIn}
+          label={t("The screenshots sign in first")}
+        />
+        <span className="text-sm">
+          {t("The screenshots sign in first (the app asks to sign in)")}
+        </span>
+      </div>
+      {signsIn && (
+        <>
+          <p className="mt-3 mb-3 text-xs text-fg-secondary">
+            {t(
+              "Write what the sign-in screen shows. Leave a box empty and Zelyq finds the email and password boxes itself and presses Enter.",
+            )}
+          </p>
+          <div className="grid gap-4 md:grid-cols-2">
+            {field("path", t("Sign-in page"), "/")}
+            {field("userField", t("Email box (its label or placeholder)"), "name@example.com")}
+            {field(
+              "passwordField",
+              t("Password box (its label or placeholder)"),
+              t("Your password"),
+            )}
+            {field("submit", t("Sign-in button"), t("Sign in"))}
+            {field("done", t("Words shown once signed in (optional)"), "")}
+          </div>
+        </>
       )}
     </Card>
   );
@@ -762,7 +943,6 @@ function Details({
             ["lastName", t("Last name")],
             ["phone", t("Phone")],
             ["email", t("Email")],
-            ["demoUser", t("Demo account (its password is STORE_REVIEW_DEMO_PASSWORD in Vault)")],
           ] as const
         ).map(([key, label]) => (
           <Field key={key} label={label}>
