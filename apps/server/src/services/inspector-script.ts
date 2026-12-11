@@ -99,7 +99,12 @@ async function tryPatchIndexHtml(
 }
 
 /** Next.js's root layouts, where its App Router keeps `<body>`. */
-const NEXT_LAYOUTS = ["src/app/layout.tsx", "app/layout.tsx", "src/app/layout.jsx", "app/layout.jsx"];
+const NEXT_LAYOUTS = [
+  "src/app/layout.tsx",
+  "app/layout.tsx",
+  "src/app/layout.jsx",
+  "app/layout.jsx",
+];
 /** In JSX a script tag closes itself; the static asset is the Expo one, shared. */
 const NEXT_TAG = `<script src="/${EXPO_ASSET}" defer />`;
 
