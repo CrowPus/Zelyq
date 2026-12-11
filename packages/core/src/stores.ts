@@ -328,6 +328,47 @@ export const storeScreenSchema = z
   .strict();
 export type StoreScreen = z.infer<typeof storeScreenSchema>;
 
+/**
+ * How the screenshots get past the app's sign-in: Zelyq signs in once with the demo account
+ * (review.demoUser) and its password from Vault (STORE_REVIEW_DEMO_PASSWORD), then takes every
+ * screen signed in. Each field names what the person sees: a label or placeholder, the button's
+ * words. Left out, Zelyq finds the email and password boxes itself and presses Enter.
+ */
+export const storeSignInSchema = z
+  .object({
+    /** The sign-in page inside the app. */
+    path: z
+      .string()
+      .trim()
+      .max(500)
+      .refine((value) => value.startsWith("/") && !value.startsWith("//"), "Start with /.")
+      .default("/"),
+    /** The email box's label or placeholder, such as "Email" or "name@example.com". */
+    userField: z.string().trim().max(200).optional(),
+    /** The password box's label or placeholder. */
+    passwordField: z.string().trim().max(200).optional(),
+    /** The sign-in button's words, such as "Sign in" or "Anmelden". */
+    submit: z.string().trim().max(200).optional(),
+    /** Words that show once signed in: Zelyq waits for them. */
+    done: z.string().trim().max(200).optional(),
+  })
+  .strict();
+export type StoreSignIn = z.infer<typeof storeSignInSchema>;
+
+/**
+ * Text that carries a password ("password: Secret1!", "Passwort ist …"). Such text never goes
+ * into the kit: App Review gets the demo password from Vault, in its own field.
+ */
+export function carriesPassword(text: string | undefined): boolean {
+  if (!text) return false;
+  return /(pass(word|wort)?|pwd|kennwort|mot de passe|contrase(ñ|n)a)\s*(:|=|\bis\b|\bist\b)\s*\S*[\d@#$%!&*?]\S*/i.test(
+    text,
+  );
+}
+
+const NO_PASSWORD =
+  "Never write a password here: App Review gets the demo account's password from Vault (STORE_REVIEW_DEMO_PASSWORD), set on the Store page.";
+
 // ------------------------------------------------------------------ the kit
 
 const appleTeamId = z
@@ -398,12 +439,19 @@ export const storeReviewSchema = z
     lastName: z.string().trim().max(100).optional(),
     phone: z.string().trim().max(40).optional(),
     email: z.string().trim().email().max(200).optional(),
-    notes: z.string().trim().max(4000).optional(),
+    notes: z
+      .string()
+      .trim()
+      .max(4000)
+      .refine((value) => !carriesPassword(value), NO_PASSWORD)
+      .optional(),
     /** The demo account App Review signs in with; its password is STORE_REVIEW_DEMO_PASSWORD in Vault. */
     demoUser: z.string().trim().max(200).optional(),
   })
   .strict();
 export type StoreReview = z.infer<typeof storeReviewSchema>;
+/** The review as a kit already holds it, notes unchecked. */
+const storeReviewAsRead = storeReviewSchema.extend({ notes: z.string().max(4000).optional() });
 
 /** A drawn screenshot, as the kit records it. */
 export interface StoreShot {
@@ -423,10 +471,14 @@ export interface StoreKit {
   /** Apple's age rating answers, by Apple's field name; anything unset is answered "none". */
   ageRating: Record<string, string | boolean>;
   screens: StoreScreen[];
+  /** How the screenshots get past the app's sign-in; null when the app has none or shows a demo mode. */
+  signIn: StoreSignIn | null;
   design: StoreDesign;
   /** Drawn screenshots: set id → locale → images in order. */
   shots: Record<string, Record<string, StoreShot[]>>;
   shotsAt: string | null;
+  /** What looked wrong when they were last drawn: they are not ready while any is left. */
+  shotProblems: string[];
   /** A person looked at the listing and screenshots and said they may go out. Any change clears it. */
   approved: { by: string; at: string; hash: string } | null;
   /** What was last built for each store. */
@@ -445,9 +497,11 @@ export function emptyStoreKit(now = new Date().toISOString()): StoreKit {
     review: {},
     ageRating: {},
     screens: [],
+    signIn: null,
     design: storeDesignSchema.parse({}),
     shots: {},
     shotsAt: null,
+    shotProblems: [],
     approved: null,
     builds: {},
     updatedAt: now,
@@ -491,6 +545,8 @@ export const storeKitPatchSchema = z
       .optional(),
     /** Replaces the whole list of screens. */
     screens: z.array(storeScreenSchema).max(10).optional(),
+    /** How the screenshots sign in; null: the app needs no sign-in for them. */
+    signIn: storeSignInSchema.nullable().optional(),
     design: storeDesignSchema.partial().optional(),
   })
   .strict();
@@ -608,6 +664,25 @@ export function checkStoreKit(
     }
   }
 
+  if (carriesPassword(kit.review.notes))
+    add(
+      both ? "both" : (stores[0] as StoreId),
+      "review notes",
+      "The notes for App Review hold a password: take it out. App Review gets it from Vault.",
+    );
+  if (kit.signIn && !kit.review.demoUser)
+    add(
+      both ? "both" : (stores[0] as StoreId),
+      "review demoUser",
+      "The screenshots sign in with the demo account: give its email.",
+    );
+  if (kit.shotProblems.length)
+    add(
+      both ? "both" : (stores[0] as StoreId),
+      "screenshots",
+      `When they were drawn, ${kit.shotProblems.length} thing(s) looked wrong: ${kit.shotProblems.slice(0, 2).join(" ")} Fix the screens and draw them again.`,
+    );
+
   // Drawn screenshots: every set each store needs, in every locale, within its counts.
   for (const store of stores) {
     for (const spec of shotSpecsFor(store, kit.app.tablet)) {
@@ -667,8 +742,11 @@ export function applyStoreKitPatch(
       );
     }
   }
-  if (patch.review)
-    next.review = storeReviewSchema.parse(dropEmpty({ ...next.review, ...patch.review }));
+  if (patch.review) {
+    // Notes already holding a password do not block other changes: checkStoreKit says to take them out.
+    const schema = patch.review.notes === undefined ? storeReviewAsRead : storeReviewSchema;
+    next.review = schema.parse(dropEmpty({ ...next.review, ...patch.review }));
+  }
   if (patch.ageRating) next.ageRating = { ...next.ageRating, ...patch.ageRating };
   if (patch.screens) {
     next.screens = patch.screens;
@@ -680,6 +758,8 @@ export function applyStoreKitPatch(
       }
     }
   }
+  if (patch.signIn !== undefined)
+    next.signIn = patch.signIn === null ? null : storeSignInSchema.parse(patch.signIn);
   if (patch.design) next.design = storeDesignSchema.parse({ ...next.design, ...patch.design });
   next.updatedAt = now;
   return next;
@@ -700,8 +780,10 @@ export function readStoreKit(json: string | null | undefined): StoreKit {
     const raw = JSON.parse(json) as Partial<StoreKit>;
     const app = storeAppSchema.safeParse(raw.app ?? {});
     const design = storeDesignSchema.safeParse(raw.design ?? {});
-    const review = storeReviewSchema.safeParse(raw.review ?? {});
+    // Read as it is, a password in the notes too: checkStoreKit then says to take it out.
+    const review = storeReviewAsRead.safeParse(raw.review ?? {});
     const screens = z.array(storeScreenSchema).safeParse(raw.screens ?? []);
+    const signIn = storeSignInSchema.safeParse(raw.signIn);
     const listings: Record<string, StoreListing> = {};
     for (const [locale, value] of Object.entries(raw.listings ?? {})) {
       const parsed = listingSchema.safeParse(value);
@@ -713,10 +795,14 @@ export function readStoreKit(json: string | null | undefined): StoreKit {
       design: design.success ? design.data : base.design,
       review: review.success ? review.data : base.review,
       screens: screens.success ? screens.data : [],
+      signIn: raw.signIn && signIn.success ? signIn.data : null,
       listings,
       ageRating: raw.ageRating && typeof raw.ageRating === "object" ? raw.ageRating : {},
       shots: raw.shots && typeof raw.shots === "object" ? raw.shots : {},
       shotsAt: typeof raw.shotsAt === "string" ? raw.shotsAt : null,
+      shotProblems: Array.isArray(raw.shotProblems)
+        ? raw.shotProblems.filter((p): p is string => typeof p === "string").slice(0, 50)
+        : [],
       approved: raw.approved && typeof raw.approved === "object" ? raw.approved : null,
       builds: raw.builds && typeof raw.builds === "object" ? raw.builds : {},
       updatedAt: typeof raw.updatedAt === "string" ? raw.updatedAt : base.updatedAt,

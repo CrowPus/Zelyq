@@ -165,6 +165,8 @@ export class OpsVoice {
 
     let said = "";
     let answered = "";
+    /** The person spoke over Ops (or a noise did): what is kept says it was cut off. */
+    let cutOff = false;
     /** What Ops said the job came to, kept for when the conversation ends. */
     let closing: { outcome: string; failed: boolean } | null = null;
     let session: Awaited<ReturnType<LiveConnect>> | null = null;
@@ -192,9 +194,10 @@ export class OpsVoice {
     /** The end of a turn: both sides are kept in the job, as text. */
     const keepTurn = async () => {
       const person = said.trim();
-      const reply = answered.trim();
+      const reply = answered.trim() && cutOff ? `${answered.trim()} … (cut off)` : answered.trim();
       said = "";
       answered = "";
+      cutOff = false;
       // A finished job does not swallow what is said next: it goes into a new one.
       if (person || reply) await liveJob(person);
       if (person) {
@@ -225,7 +228,10 @@ export class OpsVoice {
           socket.send(Buffer.from(data, "base64"));
         }
       }
-      if (content?.interrupted) emit({ type: "interrupted" });
+      if (content?.interrupted) {
+        cutOff = true;
+        emit({ type: "interrupted" });
+      }
       if (content?.turnComplete) {
         await keepTurn();
         emit({ type: "turn_complete" });

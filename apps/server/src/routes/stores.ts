@@ -275,6 +275,31 @@ export function registerStoreRoutes(
     return { sha1: made.sha1, sha256: made.sha256, validUntil: made.validUntil, alias: made.alias };
   });
 
+  // The demo account's password: App Review signs in with it, and so do the screenshots.
+  // Kept only in Vault; never in the kit, a message or a note.
+  app.post<P>("/api/projects/:id/store/demo-password", async (request) => {
+    const user = access.requireUser(request);
+    const project = await open(request, user, "admin");
+    const { password } = z
+      .object({ password: z.string().min(1).max(500) })
+      .strict()
+      .parse(request.body);
+    await putSecret(
+      user,
+      project.teamId,
+      STORE_SECRETS.reviewDemoPassword,
+      password,
+      "Password of the demo account App Review and the store screenshots sign in with",
+    );
+    await access.recordChange(user, {
+      teamId: project.teamId,
+      projectId: project.id,
+      action: "store.demo_password_set",
+      detail: {},
+    });
+    return view(project, false);
+  });
+
   // The newest signed .aab, for the one upload Google asks a person to do by hand.
   app.get<P>("/api/projects/:id/store/android-bundle", async (request, reply) => {
     const project = await open(request, access.requireUser(request), "editor");

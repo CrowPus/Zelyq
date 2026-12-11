@@ -63,10 +63,12 @@ export {
 export {
   type CapturedScreen,
   captureStoreScreen,
+  captureStoreScreens,
   captureViewport,
   isDark,
   renderStoreArt,
   type ScreenStep,
+  type StoreSignInSpec,
 } from "./store-shots.js";
 export * from "./types.js";
 export { VIDEO_TOOL_NAMES } from "./videos.js";

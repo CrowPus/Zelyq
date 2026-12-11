@@ -1746,6 +1746,11 @@ export const api = {
         `/projects/${id}/store/upload-key`,
         { method: "POST", body: "{}" },
       ),
+    demoPassword: (id: string, password: string) =>
+      request<StorePageView>(`/projects/${id}/store/demo-password`, {
+        method: "POST",
+        body: JSON.stringify({ password }),
+      }),
     shotUrl: (id: string, set: string, locale: string, file: string) =>
       `/api/projects/${id}/store/shots/${encodeURIComponent(set)}/${encodeURIComponent(locale)}/${encodeURIComponent(file)}`,
     androidBundleUrl: (id: string) => `/api/projects/${id}/store/android-bundle`,

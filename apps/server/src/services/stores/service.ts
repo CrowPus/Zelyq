@@ -60,13 +60,37 @@ export interface StoreAgent {
       settleMs?: number;
     },
   ): Promise<{ png: Buffer; topColor: string; topDark: boolean; problems: string[] }>;
+  /** Several screens in one browser, signed in once when signIn is given. */
+  storeScreens(projectId: string, input: StoreScreensInput): Promise<StoreScreensTaken>;
   storeArt(projectId: string, input: Record<string, unknown>): Promise<Buffer>;
+}
+
+export interface StoreScreensInput {
+  screens: { path: string; steps: unknown[] }[];
+  device: string;
+  viewport: { width: number; height: number; scale: number };
+  locale?: string;
+  signIn?: {
+    path: string;
+    user: string;
+    password: string;
+    userField?: string;
+    passwordField?: string;
+    submit?: string;
+    done?: string;
+  };
+}
+
+export interface StoreScreensTaken {
+  /** What went wrong signing in, or null. */
+  signIn: string | null;
+  screens: { png: Buffer; topColor: string; topDark: boolean; problems: string[]; text: string }[];
 }
 
 export interface StoreServiceDeps {
   store: Store;
   files: StoreKitFiles;
-  runtime: Pick<RuntimeDriver, "readFile" | "previewStatus">;
+  runtime: Pick<RuntimeDriver, "readFile" | "previewStatus" | "listFiles">;
   agent: StoreAgent;
   /** Reads secret values for this server's own use (never returned). */
   resolveSecrets(teamId: string, names: string[]): Promise<Map<string, string>>;
@@ -111,6 +135,12 @@ export class StoreService {
 
   /** Changes the kit; an approval no longer matches what it approved, so it is cleared. */
   async patch(project: StoreProject, patch: StoreKitPatch): Promise<StoreKit> {
+    const password = await this.demoPassword(project.teamId);
+    if (password && password.length >= 4 && JSON.stringify(patch).includes(password)) {
+      throw new StoreStepError(
+        "That holds the demo account's password. It is never written into the kit: App Review and the screenshots read it from Vault.",
+      );
+    }
     return this.deps.files.update(project.id, (kit) => {
       const before = storeKitApprovalBasis(kit);
       const next = applyStoreKitPatch(kit, patch, new Date(this.now()).toISOString());
@@ -120,6 +150,44 @@ export class StoreService {
       if (storeKitApprovalBasis(next) !== before) next.approved = null;
       return next;
     });
+  }
+
+  /** The demo account's password, from Vault; undefined when it is not there. */
+  private async demoPassword(teamId: string): Promise<string | undefined> {
+    const value = (
+      await this.deps
+        .resolveSecrets(teamId, [STORE_SECRETS.reviewDemoPassword])
+        .catch(() => new Map<string, string>())
+    ).get(STORE_SECRETS.reviewDemoPassword);
+    return value?.trim() ? value : undefined;
+  }
+
+  /** How the screens sign in, with the password from Vault; undefined when they need not. */
+  private async signInFor(
+    project: StoreProject,
+    kit: StoreKit,
+  ): Promise<StoreScreensInput["signIn"]> {
+    if (!kit.signIn) return undefined;
+    if (!kit.review.demoUser) {
+      throw new StoreStepError(
+        "The screenshots sign in with the demo account, but it has no email yet (review demoUser).",
+      );
+    }
+    const password = await this.demoPassword(project.teamId);
+    if (!password) {
+      throw new StoreStepError(
+        `The demo account's password is not in Vault (${STORE_SECRETS.reviewDemoPassword}). A person sets it on the Store page, under Demo account; never in a message.`,
+      );
+    }
+    return {
+      path: kit.signIn.path,
+      user: kit.review.demoUser,
+      password,
+      ...(kit.signIn.userField ? { userField: kit.signIn.userField } : {}),
+      ...(kit.signIn.passwordField ? { passwordField: kit.signIn.passwordField } : {}),
+      ...(kit.signIn.submit ? { submit: kit.signIn.submit } : {}),
+      ...(kit.signIn.done ? { done: kit.signIn.done } : {}),
+    };
   }
 
   /** A person says the kit may go out as it is now. */
@@ -224,6 +292,26 @@ export class StoreService {
       .catch(() => false);
   }
 
+  /** The app's own code under app/, src/ and components/, joined, to look for what it does (sign-in, a demo mode). */
+  private async appCode(projectId: string): Promise<string> {
+    const parts: string[] = [];
+    let bytes = 0;
+    for (const folder of ["app", "src", "components"]) {
+      const entries = await this.deps.runtime
+        .listFiles(projectId, { path: folder, depth: 6 })
+        .catch(() => []);
+      for (const entry of entries) {
+        if (entry.type !== "file" || !/\.(tsx?|jsx?)$/.test(entry.path)) continue;
+        if (parts.length >= 200 || bytes > 3_000_000) return parts.join("\n");
+        const file = await this.deps.runtime.readFile(projectId, entry.path).catch(() => null);
+        const text = (file?.content ?? "").slice(0, 300_000);
+        bytes += text.length;
+        parts.push(text);
+      }
+    }
+    return parts.join("\n");
+  }
+
   lockfile(projectId: string): Promise<boolean> {
     return this.hasLockfile(projectId);
   }
@@ -259,6 +347,12 @@ export class StoreService {
       }
     }
     const secrets = await this.secretNames(project.teamId);
+    const code = await this.appCode(project.id);
+    const hasSignIn =
+      /secureTextEntry|type=["']password["']|autoComplete=["'](current-)?password/.test(code);
+    const hasDemo = code.includes("store-demo");
+    const pastSignIn = !hasSignIn || hasDemo || kit.signIn !== null;
+    const demoPasswordSet = secrets.has(STORE_SECRETS.reviewDemoPassword);
     const runners = await this.deps.store.pipelines.runners.listForTeam(project.teamId);
     const mac = runners.find((row) => row.os === "macos") ?? null;
     const agentFix =
@@ -286,7 +380,35 @@ export class StoreService {
           who: "person",
         },
         { id: "icon", ok: iconOk, words: iconWords, fix: iconOk ? null : agentFix, who: "agent" },
+        {
+          id: "screens-sign-in",
+          ok: pastSignIn,
+          words: !hasSignIn
+            ? "The app shows its screens without signing in."
+            : hasDemo
+              ? "The app has a demo mode for screenshots (?store-demo=1)."
+              : kit.signIn
+                ? "The screenshots sign in with the demo account."
+                : "The app asks to sign in, and the screenshots have no way past it: they would all show the sign-in or splash screen.",
+          fix: pastSignIn
+            ? null
+            : "On the Store page, under Demo account: give the demo account and its password (kept in Vault), and how the sign-in screen looks. Or ask the app's agent for a demo mode.",
+          who: "person",
+        },
       ];
+      if (kit.review.demoUser || kit.signIn) {
+        checks.push({
+          id: "demo-password",
+          ok: demoPasswordSet,
+          words: demoPasswordSet
+            ? "The demo account's password is in Vault."
+            : "The demo account's password is not in Vault.",
+          fix: demoPasswordSet
+            ? null
+            : "Set it on the Store page, under Demo account. Never send a password in a message.",
+          who: "person",
+        });
+      }
       if (store === "appstore") {
         checks.push(
           {
@@ -611,7 +733,11 @@ export class StoreService {
   async makeScreenshots(
     project: StoreProject,
     options: { stores?: StoreId[]; locales?: string[] } = {},
-  ): Promise<{ drawn: number; problems: string[] }> {
+  ): Promise<{
+    drawn: number;
+    problems: string[];
+    seen: { screen: string; on: string; locale: string; words: string }[];
+  }> {
     const kit = await this.kit(project.id);
     if (kit.screens.length === 0) {
       throw new StoreStepError(
@@ -622,41 +748,77 @@ export class StoreService {
     const locales = (options.locales ?? [kit.app.primaryLocale, ...kit.app.locales]).filter(
       (locale, i, all) => all.indexOf(locale) === i,
     );
+    const signIn = await this.signInFor(project, kit);
     await this.ensurePreview(project.id);
     const problems: string[] = [];
+    const said = (problem: string) => {
+      if (!problems.includes(problem)) problems.push(problem);
+    };
+    /** What each screen shows, in words, for Ops (which cannot see the pictures). */
+    const seen: { screen: string; on: string; locale: string; words: string }[] = [];
     const shots: StoreKit["shots"] = {};
     let drawn = 0;
     // The first Android screen, for the feature graphic.
     const firstAndroid: ({ png: Buffer; topColor: string; topDark: boolean } | null)[] = [null];
+    const take = async (
+      device: string,
+      viewport: StoreScreensInput["viewport"],
+      locale: string,
+      screens: StoreKit["screens"],
+    ) =>
+      this.deps.agent.storeScreens(project.id, {
+        screens: screens.map((screen) => ({ path: screen.path, steps: screen.steps })),
+        device,
+        viewport,
+        locale: browserLocale(locale),
+        ...(signIn ? { signIn } : {}),
+      });
 
     for (const store of stores) {
       for (const spec of shotSpecsFor(store, kit.app.tablet)) {
         if (spec.kind !== "screens" || !spec.device) continue;
-        // One capture per screen per device; every locale is drawn from it.
-        const captures: { screenId: string; png: Buffer; topColor: string; topDark: boolean }[] =
-          [];
-        for (const screen of kit.screens.slice(0, spec.max)) {
-          const shot = await this.deps.agent.storeScreen(project.id, {
-            path: screen.path,
-            steps: screen.steps,
-            device: spec.device,
-            viewport: spec.viewport,
-          });
-          for (const problem of shot.problems)
-            problems.push(`${screen.id} on ${spec.label}: ${problem}`);
-          if (await looksBlank(shot.png))
-            problems.push(`${screen.id} on ${spec.label}: the screen looks empty.`);
-          captures.push({ screenId: screen.id, ...shot });
-        }
-        if (spec.device === "android-phone" && captures[0]) firstAndroid[0] = captures[0];
+        const chosen = kit.screens.slice(0, spec.max);
         for (const locale of locales) {
+          // Taken in each language: an app that follows the phone's language shows it.
+          const taken = await take(spec.device, spec.viewport, locale, chosen);
+          if (taken.signIn) said(`Sign-in on ${spec.label}: ${taken.signIn}`);
+          const captures: { screenId: string; png: Buffer; topColor: string; topDark: boolean }[] =
+            [];
+          for (const [index, shot] of taken.screens.entries()) {
+            const screen = chosen[index];
+            if (!screen) continue;
+            for (const problem of shot.problems) said(`${screen.id} on ${spec.label}: ${problem}`);
+            if (await looksBlank(shot.png))
+              said(`${screen.id} on ${spec.label}: the screen looks empty.`);
+            if (locale === locales[0])
+              seen.push({
+                screen: screen.id,
+                on: spec.label,
+                locale,
+                words: shot.text.slice(0, 200),
+              });
+            captures.push({ screenId: screen.id, ...shot });
+          }
+          // Screens that look the same tell the story once: most often each stopped at the same splash or sign-in.
+          for (let i = 0; i < captures.length; i++) {
+            for (let j = i + 1; j < captures.length; j++) {
+              const a = captures[i];
+              const b = captures[j];
+              if (a && b && (await nearlySame(a.png, b.png)))
+                said(
+                  `${a.screenId} and ${b.screenId} on ${spec.label} look the same: each should show a different part of the app.`,
+                );
+            }
+          }
+          if (spec.device === "android-phone" && locale === locales[0] && captures[0])
+            firstAndroid[0] = captures[0];
           await this.deps.files.clearShots(project.id, spec.id, locale);
           const set: StoreShot[] = [];
           for (const [index, capture] of captures.entries()) {
             const screen = kit.screens.find((row) => row.id === capture.screenId);
             const caption = screen?.caption[locale] ?? screen?.caption[kit.app.primaryLocale];
             if (!caption) {
-              problems.push(`${capture.screenId}: no caption in ${locale}.`);
+              said(`${capture.screenId}: no caption in ${locale}.`);
               continue;
             }
             const art = await this.deps.agent.storeArt(project.id, {
@@ -703,12 +865,13 @@ export class StoreService {
         if (!firstAndroid[0] && kit.screens[0]) {
           const androidPhone = shotSpec("android-phone");
           if (androidPhone) {
-            firstAndroid[0] = await this.deps.agent.storeScreen(project.id, {
-              path: kit.screens[0].path,
-              steps: kit.screens[0].steps,
-              device: "android-phone",
-              viewport: androidPhone.viewport,
-            });
+            const taken = await take(
+              "android-phone",
+              androidPhone.viewport,
+              locales[0] ?? kit.app.primaryLocale,
+              [kit.screens[0]],
+            );
+            firstAndroid[0] = taken.screens[0] ?? null;
           }
         }
         const screen = firstAndroid[0];
@@ -753,12 +916,18 @@ export class StoreService {
       const merged = { ...current.shots };
       for (const [set, byLocale] of Object.entries(shots))
         merged[set] = { ...merged[set], ...byLocale };
-      const next = { ...current, shots: merged, shotsAt: new Date(this.now()).toISOString() };
+      const next = {
+        ...current,
+        shots: merged,
+        shotsAt: new Date(this.now()).toISOString(),
+        // Until they are drawn again with nothing wrong, the screenshots are not ready.
+        shotProblems: problems.slice(0, 50),
+      };
       // New pictures: what a person approved is no longer what would be sent.
       if (storeKitApprovalBasis(next) !== storeKitApprovalBasis(current)) next.approved = null;
       return next;
     });
-    return { drawn, problems };
+    return { drawn, problems, seen };
   }
 
   // -------------------------------------------------------------- the listing
@@ -856,6 +1025,11 @@ export class StoreService {
     if (kit.review.demoUser && !demoPassword) {
       throw new StoreStepError(
         `The demo account needs its password in Vault as ${STORE_SECRETS.reviewDemoPassword}, so App Review can sign in.`,
+      );
+    }
+    if (demoPassword && demoPassword.length >= 4 && kit.review.notes?.includes(demoPassword)) {
+      throw new StoreStepError(
+        "The notes for App Review hold the demo password: take it out. Apple gets it in its own field.",
       );
     }
     await apple.setReviewDetail(version.id, {
@@ -1205,6 +1379,27 @@ function approvalHash(kit: StoreKit): string {
 }
 
 /** A screen that is one flat colour: nothing was drawn. */
+/** Two screens that differ in barely a pixel: compared small and grey, as a person glancing would. */
+export async function nearlySame(a: Buffer, b: Buffer): Promise<boolean> {
+  const small = (png: Buffer) =>
+    sharp(png)
+      .resize(24, 48, { fit: "fill" })
+      .greyscale()
+      .raw()
+      .toBuffer()
+      .catch(() => null);
+  const [x, y] = await Promise.all([small(a), small(b)]);
+  if (!x || !y || x.length !== y.length) return false;
+  let diff = 0;
+  for (let i = 0; i < x.length; i++) diff += Math.abs((x[i] ?? 0) - (y[i] ?? 0));
+  return diff / x.length < 3;
+}
+
+/** A store's locale (de-DE, en-US, ja) as a browser's language. */
+export function browserLocale(locale: string): string {
+  return /^[a-zA-Z]{2,3}(-[a-zA-Z0-9]{2,8})*$/.test(locale) ? locale : "en-US";
+}
+
 async function looksBlank(png: Buffer): Promise<boolean> {
   const stats = await sharp(png)
     .stats()

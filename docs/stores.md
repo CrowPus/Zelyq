@@ -61,6 +61,8 @@ Open an app built on Expo and choose **App stores** in its sidebar.
   agent* (anything that changes the app's code).
 - **Store keys** (admins): the App Store Connect API key, the Google Play service account, and the
   Android upload key.
+- **Demo account**: the account App Review signs in with, which the screenshots use too. Its
+  password goes straight into the team's Vault from here (admins); never send it in a message.
 - **Approve what goes to the stores**: what is still missing, or the approval button. You approve
   the listing, screenshots and details exactly as they are; any change afterwards asks again.
 - **Screenshots**, **App details** (bundle id, package, version, addresses, category, the contact
@@ -82,9 +84,24 @@ result before showing you.
 | Android phone | 1080 × 1920 | Google Play, 2 to 8 |
 | Feature graphic | 1024 × 500 | Google Play |
 
-Screens are opened with `?store-demo=1`. An app made store-ready fills its screens with sample
-content and skips sign-in when it sees that. Without it, screenshots show whatever a new visitor
-sees.
+### Apps with a sign-in
+
+Screenshots must show the app's real screens, not its sign-in or splash screen. There are two ways:
+
+- **The screenshots sign in** (no change to the app). On the Store page, under **Demo account**,
+  give the demo account's email and its password, and turn on *The screenshots sign in first*.
+  Ops fills in how the sign-in screen looks from the app's code; you can correct it (the boxes'
+  labels or placeholders, the button's words). Zelyq signs in once for each phone size, then takes
+  every screen signed in. Use an account made for this, with sample content in it.
+- **The app has a demo mode.** Screens are opened with `?store-demo=1`; an app made store-ready
+  fills its screens with sample content and skips sign-in when it sees that.
+
+*Ready for the stores?* says when an app asks to sign in and the screenshots have neither.
+
+Each drawing is checked: a screen showing only a logo, a loading or sign-in screen, or the same
+as another screen, is listed under **Screenshots** on the Store page. The screenshots cannot be
+approved until they are drawn again with nothing wrong. Screens are taken in each listing's
+language, so an app that follows the phone's language shows it.
 
 ## Building: the Mac, and Android
 
@@ -120,7 +137,9 @@ Apple's and Google's APIs do not cover everything. Ops tells you exactly what is
 
 - Ops **never changes the app's code**. Anything in the app (icon, privacy page, demo mode) is the
   app's agent's work, which you ask for.
-- Ops sees **secret names, never values**. Only a person adds the store keys.
+- Ops sees **secret names, never values**. Only a person adds the store keys and the demo
+  account's password. A password is refused anywhere in the kit (the notes for App Review
+  included); App Review gets it from Vault in its own field.
 - **Nothing reaches a store without a person's approval** of the exact listing and screenshots,
   and every store step is part of a plan you approve. **Submitting for review** and **releasing**
   are always confirmed on their own. An outside agent can only ask.
@@ -146,4 +165,6 @@ Discord, as your team set up); the next approval closes it.
 | *Not created in Play Console* | Create the app, then upload the first `.aab` by hand. |
 | *The team already has an Android upload key* | Google knows your apps by it. A new one needs Google's upload key reset in Play Console. |
 | The App Store build is refused before it starts | iOS builds need a Mac machine (`macos` label), not Windows or a container. |
+| *This is a sign-in screen* or *Almost nothing shows* under Screenshots | The screenshots did not get past the app's sign-in or splash screen. Set up the Demo account (or a demo mode), then ask Ops to draw them again. |
+| *Signing in did not work* | The demo account's email or password is wrong, or the sign-in screen's words differ: the message quotes what the screen said. |
 | Build *not processed yet* | Apple is still processing the upload; Ops waits up to 25 minutes, then asks you to try again later. |

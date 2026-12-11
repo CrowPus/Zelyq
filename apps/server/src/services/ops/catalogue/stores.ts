@@ -298,7 +298,7 @@ export function routeOf(file: string): string | null {
 const storeAppScreens: OpsAction<z.infer<typeof appInput>> = {
   name: "store_app_screens",
   description:
-    "The app's screens (Expo Router pages) with their addresses and the start of each file, to choose which screens the store screenshots show and how to reach real content on each.",
+    "The app's screens (Expo Router pages) with their addresses and the start of each file, to choose which screens the store screenshots show and how to reach real content on each. A sign-in screen comes whole (signIn: true): read its boxes' placeholders and its button's words from it for set_store_details signIn.",
   input: appInput,
   risk: "read",
   touches: async (_ctx, inputs) => [
@@ -311,13 +311,21 @@ const storeAppScreens: OpsAction<z.infer<typeof appInput>> = {
     const entries = await ctx.services.runtime
       .listFiles(project.id, { path: "app", depth: 6 })
       .catch(() => []);
-    const screens: { route: string; file: string; start: string }[] = [];
+    const screens: { route: string; file: string; signIn?: boolean; start: string }[] = [];
     for (const entry of entries) {
       if (entry.type !== "file") continue;
       const route = routeOf(entry.path);
       if (!route || screens.length >= 20) continue;
       const file = await ctx.services.runtime.readFile(project.id, entry.path).catch(() => null);
-      screens.push({ route, file: entry.path, start: (file?.content ?? "").slice(0, 1500) });
+      const content = file?.content ?? "";
+      // A sign-in screen whole (up to 8000): its boxes' and button's words are what signIn needs.
+      const signIn = /secureTextEntry|type=["']password/.test(content);
+      screens.push({
+        route,
+        file: entry.path,
+        ...(signIn ? { signIn: true } : {}),
+        start: content.slice(0, signIn ? 8000 : 1500),
+      });
     }
     return {
       ok: true,
@@ -355,7 +363,7 @@ const detailsInput = storeKitPatchSchema
 const setStoreDetails: OpsAction<z.infer<typeof detailsInput>> = {
   name: "set_store_details",
   description:
-    "Write the app's store kit: details (bundleId, package, appleTeamId, appleKeyId, appleIssuerId, version, privacyPolicyUrl, supportUrl, marketingUrl, contactEmail, copyright, appleCategory, primaryLocale, locales, tablet; \"\" clears one); the listing per locale (App Store: name, subtitle, promotionalText, description, keywords, whatsNew; Google Play: title, shortDescription, fullDescription, releaseNotes); App Review's contact and notes; age rating answers; the screens to show (id, path inside the app, steps to reach it, caption per locale with *accent* words); the screenshot design (layout, background, backgroundTo, angle, textColor, accent, font, glow). It is Zelyq's own record, not the app's code or the store; any change clears a person's approval.",
+    "Write the app's store kit: details (bundleId, package, appleTeamId, appleKeyId, appleIssuerId, version, privacyPolicyUrl, supportUrl, marketingUrl, contactEmail, copyright, appleCategory, primaryLocale, locales, tablet; \"\" clears one); the listing per locale (App Store: name, subtitle, promotionalText, description, keywords, whatsNew; Google Play: title, shortDescription, fullDescription, releaseNotes); App Review's contact and notes; age rating answers; the screens to show (id, path inside the app, steps to reach it, caption per locale with *accent* words); signIn, how the screenshots get past the app's sign-in (path of the sign-in page, userField and passwordField as the boxes' labels or placeholders, submit as the button's words, done as words shown once signed in; null when not needed): it signs in with review.demoUser and the password a person keeps in Vault, never one written here; the screenshot design (layout, background, backgroundTo, angle, textColor, accent, font, glow). It is Zelyq's own record, not the app's code or the store; any change clears a person's approval.",
   input: detailsInput,
   risk: "change",
   freeUse: true,
@@ -403,7 +411,7 @@ const shotsInput = z
 const makeScreenshots: OpsAction<z.infer<typeof shotsInput>> = {
   name: "make_screenshots",
   description:
-    "Draw the App Store and Google Play screenshots: each screen of the kit is opened in the app's preview at each phone's size, then drawn into the kit's design with its caption, in every language, at the stores' exact sizes (plus Google Play's feature graphic). Takes a few minutes. Read what it says looked wrong and fix the screens before a person approves.",
+    "Draw the App Store and Google Play screenshots: each screen of the kit is opened in the app's preview at each phone's size (signed in first when the kit has signIn), then drawn into the kit's design with its caption, in every language, at the stores' exact sizes (plus Google Play's feature graphic). Takes a few minutes. It says what words each screen showed (you cannot see the pictures: read these to know what is on them) and what looked wrong. They are not done while anything looked wrong: fix the screens, steps or sign-in and draw again.",
   input: shotsInput,
   risk: "change",
   freeUse: true,
@@ -420,8 +428,8 @@ const makeScreenshots: OpsAction<z.infer<typeof shotsInput>> = {
     });
     return {
       ok: true,
-      summary: `Drew ${result.drawn} image(s).${result.problems.length ? ` ${result.problems.length} thing(s) looked wrong: read them.` : ""}`,
-      data: { lookedWrong: result.problems },
+      summary: `Drew ${result.drawn} image(s).${result.problems.length ? ` ${result.problems.length} thing(s) looked wrong: read them, fix them and draw again. Do not tell the person they are ready.` : ""}`,
+      data: { lookedWrong: result.problems, eachScreenShowed: result.seen },
     };
   },
   async prove(ctx, inputs) {
@@ -432,16 +440,22 @@ const makeScreenshots: OpsAction<z.infer<typeof shotsInput>> = {
     const sets = stores.flatMap((store) =>
       shotSpecsFor(store, kit.app.tablet).map((spec) => spec.label),
     );
+    const wrong = kit.shotProblems;
     return {
       kind: "screenshots_drawn",
       target: project.name,
-      ok: missing.length === 0,
+      ok: missing.length === 0 && wrong.length === 0,
       detail: missing.length
         ? missing
             .map((p) => `${p.where}: ${p.message}`)
             .join(" ")
             .slice(0, 500)
-        : `Every set is there at its exact size: ${sets.join(", ")}.`,
+        : wrong.length
+          ? `Drawn, but ${wrong.length} thing(s) looked wrong: ${wrong.slice(0, 3).join(" ")}`.slice(
+              0,
+              500,
+            )
+          : `Every set is there at its exact size, and nothing looked wrong: ${sets.join(", ")}.`,
     };
   },
 };

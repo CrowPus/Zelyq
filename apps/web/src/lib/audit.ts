@@ -22,6 +22,7 @@ export const AUDIT_ACTION_LABELS: Record<AuditAction, string> = {
   "store.apple_key_added": t("added the App Store Connect API key"),
   "store.play_account_added": t("added the Google Play service account"),
   "store.upload_key_made": t("made the Android upload key"),
+  "store.demo_password_set": t("set the store demo account's password"),
   "pipeline.created": t("created a pipeline"),
   "pipeline.updated": t("changed a pipeline"),
   "pipeline.deleted": t("deleted a pipeline"),

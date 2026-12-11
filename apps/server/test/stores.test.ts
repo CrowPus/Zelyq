@@ -12,6 +12,7 @@ import {
   type StoreKit,
 } from "@zelyq/core";
 import forge from "node-forge";
+import sharp from "sharp";
 import { checkBlocks } from "../src/services/ops/blocks.js";
 import { routeOf, STORE_ACTIONS } from "../src/services/ops/catalogue/stores.js";
 import {
@@ -29,6 +30,12 @@ import {
   readServiceAccount,
   serviceAccountAssertion,
 } from "../src/services/stores/play.js";
+import {
+  nearlySame,
+  type StoreScreensInput,
+  StoreService,
+  StoreStepError,
+} from "../src/services/stores/service.js";
 
 /**
  * The App Store and Google Play: the clients against fake stores, the keys
@@ -494,4 +501,148 @@ test("set_store_details: `app` names the app, and the kit's ids and version go u
     (parsed.data as { details: { bundleId: string } }).details.bundleId,
     "com.acme.shop",
   );
+});
+
+/** A phone screen: one colour, with a block where a screen's own content would be. */
+function screen(color: string, block: { top: number; color: string } | null) {
+  return sharp({ create: { width: 200, height: 400, channels: 3, background: color } })
+    .composite(
+      block
+        ? [
+            {
+              input: {
+                create: { width: 160, height: 120, channels: 3, background: block.color },
+              },
+              top: block.top,
+              left: 20,
+            },
+          ]
+        : [],
+    )
+    .png()
+    .toBuffer();
+}
+
+test("two screens that differ only in barely a pixel are the same; different content is not", async () => {
+  const logo = await screen("#ffffff", { top: 140, color: "#2244aa" });
+  assert.equal(
+    await nearlySame(logo, await screen("#ffffff", { top: 141, color: "#2244aa" })),
+    true,
+  );
+  assert.equal(
+    await nearlySame(logo, await screen("#ffffff", { top: 10, color: "#aa2222" })),
+    false,
+  );
+});
+
+test("make_screenshots: signs in with the password from Vault, says when screens look the same, and keeps what looked wrong", async () => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), "zelyq-store-shots-"));
+  const asked: StoreScreensInput[] = [];
+  let vault = new Map<string, string>();
+  const logo = await screen("#ffffff", { top: 140, color: "#2244aa" });
+  try {
+    const files = new StoreKitFiles(root);
+    const stores = new StoreService({
+      store: {} as never,
+      files,
+      runtime: {
+        previewStatus: async () => ({ status: "running", url: "http://127.0.0.1:1" }),
+        readFile: async () => {
+          throw new Error("no file");
+        },
+        listFiles: async () => [],
+      } as never,
+      agent: {
+        storeScreen: async () => {
+          throw new Error("not used");
+        },
+        storeScreens: async (_id, input) => {
+          asked.push(input);
+          return {
+            signIn: null,
+            screens: input.screens.map(() => ({
+              png: logo,
+              topColor: "#ffffff",
+              topDark: false,
+              problems: [],
+              text: "Proddy",
+            })),
+          };
+        },
+        storeArt: async (_id, input) =>
+          sharp({
+            create: {
+              width: input.width as number,
+              height: input.height as number,
+              channels: 3,
+              background: "#123456",
+            },
+          })
+            .png()
+            .toBuffer(),
+      },
+      resolveSecrets: async (_team, names) =>
+        new Map(
+          names.flatMap((name) => (vault.has(name) ? [[name, vault.get(name) as string]] : [])),
+        ),
+      startPreview: async () => {
+        throw new Error("not used");
+      },
+    });
+    const project = {
+      id: "prj_shots",
+      name: "Proddy",
+      teamId: "team_1",
+      template: "expo-react-native",
+    };
+    const caption = { "en-US": { title: "Your *tests*" } };
+    await stores.patch(project, {
+      screens: [
+        { id: "home", path: "/", steps: [], caption },
+        { id: "offers", path: "/offers", steps: [], caption },
+        { id: "tests", path: "/tests", steps: [], caption },
+      ],
+      signIn: { path: "/login", submit: "Sign in" },
+      review: { demoUser: "demo@acme.com" },
+    });
+
+    await assert.rejects(stores.makeScreenshots(project, { stores: ["appstore"] }), (error) => {
+      assert.ok(error instanceof StoreStepError);
+      assert.match(error.message, /not in Vault/);
+      return true;
+    });
+
+    vault = new Map([["STORE_REVIEW_DEMO_PASSWORD", "Demo-pass-7"]]);
+    await assert.rejects(
+      stores.patch(project, { review: { notes: "Sign in with Demo-pass-7" } }),
+      /never written into the kit/,
+      "the password itself is refused, even without the word password",
+    );
+
+    const result = await stores.makeScreenshots(project, { stores: ["appstore"] });
+    assert.equal(asked.length > 0, true);
+    assert.deepEqual(asked.at(-1)?.signIn, {
+      path: "/login",
+      user: "demo@acme.com",
+      password: "Demo-pass-7",
+      submit: "Sign in",
+    });
+    assert.equal(asked.at(-1)?.screens.length, 3, "every screen in one browser");
+    assert.ok(result.problems.some((problem) => /home and offers .* look the same/.test(problem)));
+    assert.deepEqual(result.seen[0], {
+      screen: "home",
+      on: result.seen[0]?.on,
+      locale: "en-US",
+      words: "Proddy",
+    });
+    const kit = await stores.kit(project.id);
+    assert.deepEqual(
+      kit.shotProblems,
+      result.problems,
+      "kept until drawn again with nothing wrong",
+    );
+    assert.ok(!JSON.stringify(kit).includes("Demo-pass-7"), "the password is nowhere in the kit");
+  } finally {
+    await fs.rm(root, { recursive: true, force: true });
+  }
 });
