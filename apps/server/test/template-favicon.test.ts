@@ -29,7 +29,7 @@ const TEMPLATES = path.resolve(
 );
 const VARS = { projectName: "Demo App", projectSlug: "demo-app", projectId: "prj_demo" };
 
-for (const template of ["vite-react", "expo-react-native"]) {
+for (const template of ["vite-react", "expo-react-native", "nextjs"]) {
   test(`${template} scaffolds a favicon, byte for byte`, async () => {
     const files = await loadTemplate(TEMPLATES, template, VARS);
     const favicon = files.find((f) => f.path === "public/favicon.ico");

@@ -1,0 +1,7 @@
+{
+  "title": "Next.js",
+  "description": "Next.js 16 with the App Router, React 19, TypeScript and Tailwind CSS v4. Server rendering, SEO, forms and API routes ready from the first page.",
+  "icon": "nextjs.svg",
+  "stack": "Next.js 16 (App Router, React Server Components, Server Actions, Turbopack) + React 19 + TypeScript (strict) + Tailwind CSS v4 + shadcn/ui (new-york, radix-ui) + next-themes + Zod + React Hook Form. Files under src/app are routes.",
+  "agentSkill": "nextjs"
+}
