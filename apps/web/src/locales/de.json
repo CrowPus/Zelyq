@@ -3836,6 +3836,7 @@
   "Sign-in button": "Anmeldebutton",
   "Words shown once signed in (optional)": "Wörter, die nach der Anmeldung erscheinen (optional)",
   "Could not capture the screens ({0})": "Die Bildschirme konnten nicht aufgenommen werden ({0})",
+  fix/ops-retry-and-replies
   "2 to 5 words. Put *stars* around the word to highlight.": "2 bis 5 Wörter. Setz *Sternchen* um das Wort, das hervorgehoben wird.",
   "A plain screenshot of the app, from a phone or the preview. Zelyq puts it in the device frame with your caption, in the same style as the others.": "Ein einfacher Screenshot der App, vom Handy oder aus der Vorschau. Zelyq setzt ihn mit deiner Bildunterschrift in den Gerätrahmen, im selben Stil wie die anderen.",
   "Add a screenshot to {set}": "Screenshot zu {set} hinzufügen",
@@ -3856,4 +3857,9 @@
   "Yours": "Deiner",
   "{count} of {max}": "{count} von {max}",
   "{name} is larger than 15 MB.": "{name} ist größer als 15 MB."
+
+  "Next.js app": "Next.js-App",
+  "Next.js": "Next.js",
+  "Next.js 16 with the App Router, React 19, TypeScript and Tailwind CSS v4. Server rendering, SEO, forms and API routes ready from the first page.": "Next.js 16 mit App Router, React 19, TypeScript und Tailwind CSS v4. Server-Rendering, SEO, Formulare und API-Routen ab der ersten Seite bereit."
+  main
 }

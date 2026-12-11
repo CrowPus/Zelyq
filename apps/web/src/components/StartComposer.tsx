@@ -16,6 +16,7 @@ import {
   Sparkles,
   Square,
   X,
+  Zap,
 } from "lucide-react";
 import { type DragEvent, type FormEvent, lazy, Suspense, useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
@@ -54,6 +55,7 @@ type Template = Awaited<ReturnType<typeof api.listTemplates>>["templates"][numbe
 /** The kinds of app a person picks from, each one of Zelyq's stacks. */
 const KINDS = [
   { template: "vite-react", label: () => t("Website"), icon: Globe },
+  { template: "nextjs", label: () => t("Next.js app"), icon: Zap },
   { template: "expo-react-native", label: () => t("Mobile app"), icon: Smartphone },
   { template: "react-fastapi", label: () => t("Full-stack app"), icon: Server },
 ] as const;

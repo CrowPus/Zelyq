@@ -67,8 +67,8 @@ things to know:
 ## Your first app
 
 1. **Create an app.** Open **Apps** and click **New app**. Pick a stack in the dialog:
-   **React + Vite + Tailwind** (the default), **React + FastAPI** (with a Python backend), or
-   **Expo — React Native**, which previews in the browser via Expo web. It scaffolds into
+   **React + Vite + Tailwind** (the default), **Next.js** (App Router, server rendering, SEO and
+   forms built in), **React + FastAPI** (with a Python backend), or **Expo — React Native**, which previews in the browser via Expo web. It scaffolds into
    `./workspace/<app-id>`; those are ordinary files, open them in your editor if you like.
 2. **Start the preview.** The first start runs `npm install`, so give it a minute. An Expo app's
    first Metro build takes a minute or two more on top. The dev server gets a port from

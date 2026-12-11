@@ -180,6 +180,7 @@ async function collectFiles(root: string, prefix = ""): Promise<string[]> {
           ".zelyq",
           ".runtime-data",
           "dist",
+          ".next",
         ].includes(entry.name)
       )
         continue;

@@ -412,6 +412,42 @@ jobs:
           uvx pip-audit -r /tmp/requirements.txt
         working-directory: templates/react-fastapi/backend
 
+  # The Next.js starter is scaffolded verbatim into a user's project, like the one above: it has
+  # to install from its lock, type-check, pass its tests and build, on the Node a person runs.
+  nextjs-starter:
+    name: Next.js starter
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: templates/nextjs
+    env:
+      NEXT_TELEMETRY_DISABLED: "1"
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+
+      # The template's tokens ({{projectName}}) are filled in as Zelyq does when it scaffolds.
+      - name: Fill in the template's names
+        run: |
+          grep -rlE '\{\{ *project(Name|Slug|Id) *\}\}' --exclude-dir=node_modules . \
+            | xargs sed -i -E 's/\{\{ *projectName *\}\}/Demo App/g; s/\{\{ *projectSlug *\}\}/demo-app/g; s/\{\{ *projectId *\}\}/prj_demo/g'
+
+      - name: Install from the committed lock
+        run: npm ci --no-audit --no-fund
+
+      - name: Types
+        run: npm run typecheck
+
+      - name: Tests
+        run: npm test
+
+      - name: Build
+        run: npm run build
+
   docker:
     name: Docker image builds
     runs-on: ubuntu-latest

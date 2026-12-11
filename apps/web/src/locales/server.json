@@ -197,6 +197,8 @@
   "Most capable Gemini · hardest reasoning",
   "Most capable · hardest reasoning, highest cost",
   "Move idle images and videos to storage after (days)",
+  "Next.js",
+  "Next.js 16 with the App Router, React 19, TypeScript and Tailwind CSS v4. Server rendering, SEO, forms and API routes ready from the first page.",
   "No account for {0}.",
   "No account for {0}. They need to register first, then you can add them.",
   "No app {0} that this agent may work on. Call list_apps.",

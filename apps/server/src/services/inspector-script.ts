@@ -71,6 +71,7 @@ export async function ensureInspectorScript(
 ): Promise<void> {
   const patchedIndexHtml = await tryPatchIndexHtml(runtime, templatesDir, projectId);
   if (patchedIndexHtml) return;
+  if (await tryPatchNextLayout(runtime, templatesDir, projectId)) return;
   await tryPatchExpoHtml(runtime, templatesDir, projectId);
 }
 
@@ -95,6 +96,45 @@ async function tryPatchIndexHtml(
     // No index.html, or a runtime error — fall through to the Expo shape.
     return false;
   }
+}
+
+/** Next.js's root layouts, where its App Router keeps `<body>`. */
+const NEXT_LAYOUTS = [
+  "src/app/layout.tsx",
+  "app/layout.tsx",
+  "src/app/layout.jsx",
+  "app/layout.jsx",
+];
+/** In JSX a script tag closes itself; the static asset is the Expo one, shared. */
+const NEXT_TAG = `<script src="/${EXPO_ASSET}" defer />`;
+
+/**
+ * A Next.js App Router project: the bridge as `public/zelyq-inspector.js`, referenced from the
+ * root layout's `<body>`. True when it is one (patched or already carrying it).
+ */
+async function tryPatchNextLayout(
+  runtime: RuntimeDriver,
+  templatesDir: string,
+  projectId: string,
+): Promise<boolean> {
+  for (const layoutPath of NEXT_LAYOUTS) {
+    try {
+      const layout = await runtime.readFile(projectId, layoutPath);
+      if (layout.truncated || layout.encoding !== "utf8") return false;
+      if (layout.content.includes(EXPO_ASSET)) return true; // already references it
+      if (!layout.content.includes("</body>")) return false;
+      const js = await extractInspectorJs(templatesDir);
+      if (!js) return false;
+      // The static asset first, so the reference it adds below resolves.
+      await runtime.writeFile(projectId, `public/${EXPO_ASSET}`, js, "utf8");
+      const patched = layout.content.replace("</body>", `  ${NEXT_TAG}\n      </body>`);
+      await runtime.writeFile(projectId, layoutPath, patched, "utf8");
+      return true;
+    } catch {
+      // Not this path: try the next. Never a reason a preview fails to start.
+    }
+  }
+  return false;
 }
 
 async function tryPatchExpoHtml(
