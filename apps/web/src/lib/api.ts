@@ -556,7 +556,12 @@ export const api = {
     decide: (
       teamId: string,
       jobId: string,
-      input: { decision: "approve" | "reject"; planHash: string; comment?: string },
+      input: {
+        decision: "approve" | "reject";
+        planHash: string;
+        comment?: string;
+        confirm?: string[];
+      },
     ) =>
       request<{ job: OpsJobDetail }>(`/teams/${teamId}/ops/jobs/${jobId}/plan`, {
         method: "POST",
@@ -1769,6 +1774,11 @@ export const api = {
     shotUrl: (id: string, set: string, locale: string, file: string) =>
       `/api/projects/${id}/store/shots/${encodeURIComponent(set)}/${encodeURIComponent(locale)}/${encodeURIComponent(file)}`,
     androidBundleUrl: (id: string) => `/api/projects/${id}/store/android-bundle`,
+    appleApps: (id: string) =>
+      request<{
+        using: { id: string; name: string; bundleId: string } | null;
+        apps: { id: string; name: string; bundleId: string }[];
+      }>(`/projects/${id}/store/apple-apps`),
   },
 
   /** One file as it stood at a snapshot. 404 means the turn created it. */

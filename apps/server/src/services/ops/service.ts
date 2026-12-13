@@ -46,6 +46,7 @@ import { approvalStands } from "./catalogue/shared.js";
 import { OpsEngineers } from "./engineer.js";
 import { refreshFacts } from "./facts.js";
 import { decide, type Verdict } from "./gate.js";
+import { hidePasswords } from "./hide-passwords.js";
 import { OpsMemory } from "./memory.js";
 import { copiedFromOutput, inTheirWords, type ReviewOutput, sameMeaning } from "./review.js";
 
@@ -244,7 +245,7 @@ export class OpsService {
       id: newId("opsJob"),
       teamId,
       kind: input.kind ?? "other",
-      request: input.request,
+      request: hidePasswords(input.request).text,
       stage: "survey",
       source,
       askedBy: user.id,
@@ -359,6 +360,20 @@ export class OpsService {
     if (planHashOf(planned) !== input.planHash) throw changed();
     const now = new Date().toISOString();
     const expected = { stage: "approve", planHash: input.planHash };
+    // Steps that cannot be undone, confirmed with the approval: each must be one of this plan's.
+    const confirming =
+      input.decision === "approve" && input.confirm?.length
+        ? input.confirm.map((id) => {
+            const step = planned.find((candidate) => candidate.id === id);
+            if (step?.risk !== "always-ask") {
+              throw ZelyqError.badRequest(
+                "Only this plan's steps that cannot be undone are confirmed.",
+              );
+            }
+            return step;
+          })
+        : [];
+    if (confirming.length) await this.access.requireTeamRole(user, teamId, "admin");
     if (input.decision === "approve") {
       const approved = await this.store.ops.jobs.updateIf(job.id, expected, {
         stage: "act",
@@ -368,6 +383,15 @@ export class OpsService {
       });
       if (!approved) throw changed();
       await this.message(job.id, "system", user.id, `${user.name} approved the plan.`);
+      for (const step of confirming) {
+        await this.store.ops.steps.update(step.id, { confirmedBy: user.id, confirmedAt: now });
+        await this.message(job.id, "system", user.id, `${user.name} confirmed: ${step.words}`);
+        await this.access.recordChange(user, {
+          teamId,
+          action: "ops.step_confirmed",
+          detail: { jobId: job.id, stepId: step.id, action: step.action },
+        });
+      }
     } else {
       if (
         !(await this.store.ops.jobs.updateIf(job.id, expected, { stage: "plan", updatedAt: now }))
@@ -528,6 +552,22 @@ export class OpsService {
       });
     }
     if (issues.length > 0) return { ok: false, issues, job: null };
+    // The plan a person already approved, proposed again unchanged, stays approved: asking them
+    // to approve the same steps twice tells them nothing new.
+    if (job.stage === "act" && job.planApprovedBy) {
+      const still = (await this.store.ops.steps.listForJob(job.id)).filter(
+        (step) => step.status === "planned",
+      );
+      const same =
+        still.length === rows.length &&
+        rows.every(
+          (row, index) =>
+            still[index]?.action === row.action && still[index]?.inputsHash === row.inputsHash,
+        );
+      if (same) {
+        return { ok: true, issues: [], job: await this.detail(null, job) };
+      }
+    }
     // Any approval is withdrawn before a single step changes: nothing can run, or be
     // approved, on the strength of the plan this one replaces.
     await this.store.ops.jobs.update(job.id, {
@@ -615,6 +655,9 @@ export class OpsService {
     const previous =
       risk === "read" ? null : await this.store.ops.attempts.find(job.id, action.name, attemptHash);
     let alreadyTried = false;
+    // A person who wrote after a failure ("try again") asks for another go: it starts counting anew.
+    const askedAgain =
+      previous?.ok === false && (await this.personSpokeAt(job.id)) > previous.createdAt;
     if (previous) {
       // Ops's own notes (sheets, wishes, lessons) change nothing out there: they do not count.
       const changedSince = (await this.store.ops.attempts.listForJob(job.id)).some(
@@ -624,7 +667,7 @@ export class OpsService {
           attempt.createdAt > previous.createdAt &&
           this.actions.get(attempt.action)?.freeUse !== true,
       );
-      alreadyTried = previous.ok !== false || !changedSince;
+      alreadyTried = previous.ok !== false || !(changedSince || askedAgain);
     }
     if (risk !== "read" && action.freeUse !== true) {
       const failed = (await this.failuresIn(job.id)).get(action.name);
@@ -697,7 +740,7 @@ export class OpsService {
     let attemptId: string | null = null;
     if (risk !== "read" && previous) {
       attemptId = previous.id;
-      await this.store.ops.attempts.retry(previous.id, now());
+      await this.store.ops.attempts.retry(previous.id, now(), askedAgain);
     } else if (risk !== "read") {
       attemptId = newId("opsAttempt");
       const first = await this.store.ops.attempts.record({
@@ -861,11 +904,16 @@ export class OpsService {
     if (this.printed.size > 200) this.printed.delete(this.printed.keys().next().value as string);
   }
 
-  /** How often each action has failed in a job, counting every retry. */
+  /**
+   * How often each action has failed in a job since the person last spoke, counting every retry.
+   * A person who answers after failures ("try again", "I fixed the Mac") lets Ops try again in
+   * the same chat: they do not have to start a new one.
+   */
   private async failuresIn(jobId: string): Promise<Map<string, { count: number; last: string }>> {
     const failures = new Map<string, { count: number; last: string }>();
+    const spoke = await this.personSpokeAt(jobId);
     for (const attempt of await this.store.ops.attempts.listForJob(jobId)) {
-      if (attempt.failures === 0) continue;
+      if (attempt.failures === 0 || attempt.createdAt <= spoke) continue;
       const seen = failures.get(attempt.action);
       failures.set(attempt.action, {
         count: (seen?.count ?? 0) + attempt.failures,
@@ -873,6 +921,15 @@ export class OpsService {
       });
     }
     return failures;
+  }
+
+  /** When the person last wrote in a job ("" if never). */
+  private async personSpokeAt(jobId: string): Promise<string> {
+    let last = "";
+    for (const message of await this.store.ops.messages.listForJob(jobId)) {
+      if (message.role === "person" && message.createdAt > last) last = message.createdAt;
+    }
+    return last;
   }
 
   /** What the team already knows: the after-job review does not say it twice. */
@@ -1322,7 +1379,8 @@ export class OpsService {
       jobId,
       role,
       userId,
-      text,
+      // A password typed in the chat is never kept, and Ops never sees it.
+      text: role === "person" ? hidePasswords(text).text : text,
       createdAt: new Date().toISOString(),
     });
   }

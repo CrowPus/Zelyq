@@ -170,6 +170,77 @@ test("Apple: the bundle id is registered only when Apple does not have it", asyn
   assert.equal(calls.filter((call) => call.method === "POST").length, 1);
 });
 
+test("Apple: the age rating answers the questions Apple added, and one it adds later is answered no", async () => {
+  const sent: Record<string, unknown>[] = [];
+  const { fetch } = fakeFetch({
+    "GET https://api.appstoreconnect.apple.com/v1/appInfos/I1/ageRatingDeclaration": () => ({
+      json: { data: { id: "A1", type: "ageRatingDeclarations", attributes: {} } },
+    }),
+    "PATCH https://api.appstoreconnect.apple.com/v1/ageRatingDeclarations/A1": (call) => {
+      const attributes = (call.body as { data: { attributes: Record<string, unknown> } }).data
+        .attributes;
+      sent.push(attributes);
+      return "aNewQuestion" in attributes
+        ? { json: { data: { id: "A1", type: "ageRatingDeclarations", attributes } } }
+        : {
+            status: 409,
+            json: {
+              errors: [
+                {
+                  title: "The provided entity is missing a required attribute",
+                  detail:
+                    "You must provide a value for the attribute 'aNewQuestion' with this request",
+                },
+              ],
+            },
+          };
+    },
+  });
+  const apple = new AppStoreConnect(appleKey, fetch);
+  await apple.setAgeRating("I1", { messagingAndChat: true });
+  assert.equal(sent.length, 2);
+  const last = sent[1] as Record<string, unknown>;
+  assert.equal(last.ageAssurance, false);
+  assert.equal(last.gunsOrOtherWeapons, "NONE");
+  assert.equal(last.messagingAndChat, true, "the person's answer wins");
+  assert.equal(last.aNewQuestion, false);
+});
+
+test("Apple: the account's apps and the app's names are read as App Store Connect has them", async () => {
+  const { fetch } = fakeFetch({
+    "GET https://api.appstoreconnect.apple.com/v1/apps": () => ({
+      json: {
+        data: [
+          { id: "1", type: "apps", attributes: { name: "Proddy App", bundleId: "de.proddy.app" } },
+          { id: "2", type: "apps", attributes: { name: "Other", bundleId: "de.other" } },
+        ],
+      },
+    }),
+    "GET https://api.appstoreconnect.apple.com/v1/appInfos/I1/appInfoLocalizations": () => ({
+      json: {
+        data: [
+          {
+            id: "L1",
+            type: "appInfoLocalizations",
+            attributes: { locale: "de-DE", name: "Proddy App" },
+          },
+          {
+            id: "L2",
+            type: "appInfoLocalizations",
+            attributes: { locale: "en-US", name: "Proddy App" },
+          },
+        ],
+      },
+    }),
+  });
+  const apple = new AppStoreConnect(appleKey, fetch);
+  assert.deepEqual(await apple.listApps(), [
+    { id: "1", name: "Proddy App", bundleId: "de.proddy.app" },
+    { id: "2", name: "Other", bundleId: "de.other" },
+  ]);
+  assert.deepEqual(await apple.appNames("I1"), { "de-DE": "Proddy App", "en-US": "Proddy App" });
+});
+
 test("Apple: screenshots are reserved, sent to Apple's host in parts, committed with their checksum, in order", async () => {
   let next = 0;
   const { fetch, calls } = fakeFetch({

@@ -644,6 +644,61 @@ test("three failures stop an action for good in the job, counting retries of one
   assert.equal(plan.ok, false);
 });
 
+test("after three failures, the person's answer lets Ops try again in the same chat", async () => {
+  const job = await ops.startJob(editor, teamId, { request: "Fail, then ask" });
+  const inputs = { environment: "staging", tag: "asked" };
+  await ops.proposePlan(job.id, { steps: [{ action: "broken", inputs }] });
+  for (let round = 0; round < 3; round += 1) {
+    await ops.perform(job.id, "broken", inputs);
+    await ops.perform(job.id, "change", { environment: "staging", tag: `asked ${round}` });
+    await ops.proposePlan(job.id, { steps: [{ action: "broken", inputs }] }).catch(() => undefined);
+  }
+  assert.equal((await ops.perform(job.id, "broken", inputs)).verdict.verdict, "refuse");
+  await new Promise((resolve) => setTimeout(resolve, 5));
+  await ops.addPersonMessage(editor, teamId, job.id, "I fixed it on the machine, try again");
+  const plan = await ops.proposePlan(job.id, { steps: [{ action: "broken", inputs }] });
+  assert.equal(plan.ok, true, JSON.stringify(plan.issues));
+  const again = await ops.perform(job.id, "broken", inputs);
+  assert.equal(again.verdict.verdict, "run", JSON.stringify(again.verdict));
+});
+
+test("the plan a person approved, proposed again unchanged, stays approved; a changed one waits again", async () => {
+  const job = await ops.startJob(editor, teamId, { request: "Delete once" });
+  const steps = [{ action: "delete_data", inputs: { environment: "staging" } }];
+  const plan = await ops.proposePlan(job.id, { steps });
+  await ops.decidePlan(owner, teamId, job.id, {
+    decision: "approve",
+    planHash: plan.job?.planHash as string,
+  });
+  const same = await ops.proposePlan(job.id, { steps });
+  assert.equal(same.ok, true);
+  const kept = await ops.getJob(owner, teamId, job.id);
+  assert.equal(kept.stage, "act");
+  assert.ok(kept.planApprovedBy);
+  const changed = await ops.proposePlan(job.id, {
+    steps: [...steps, { action: "delete_data", inputs: { environment: "advice" } }],
+  });
+  assert.equal(changed.job?.stage === "act" && changed.job?.planApprovedBy, false);
+});
+
+test("steps that cannot be undone are confirmed together with the approval, by an admin, and only this plan's", async () => {
+  const job = await ops.startJob(editor, teamId, { request: "Delete with one yes" });
+  const plan = await ops.proposePlan(job.id, {
+    steps: [{ action: "delete_data", inputs: { environment: "staging" } }],
+  });
+  const planHash = plan.job?.planHash as string;
+  const stepId = plan.job?.steps.find((step) => step.status === "planned")?.id as string;
+  await assert.rejects(
+    ops.decidePlan(owner, teamId, job.id, { decision: "approve", planHash, confirm: ["nope"] }),
+    /cannot be undone/,
+  );
+  await ops.decidePlan(owner, teamId, job.id, { decision: "approve", planHash, confirm: [stepId] });
+  assert.equal(
+    (await ops.perform(job.id, "delete_data", { environment: "staging" })).verdict.verdict,
+    "run",
+  );
+});
+
 test("an approval cannot land on a plan that changed while it was being decided", async () => {
   const job = await ops.startJob(owner, teamId, { request: "A small change" });
   const a = await ops.proposePlan(job.id, {

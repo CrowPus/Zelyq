@@ -234,7 +234,9 @@ const setAppAddress: OpsAction<z.infer<typeof addressInput>> = {
         : `Saved; it takes effect on ${inputs.app}'s next deploy.`,
     };
   },
-  prove: (ctx, inputs) => proveDeployment(ctx, inputs.environment, inputs.app),
+  // A new domain needs its certificate first: up to three minutes before HTTPS counts as failed.
+  prove: (ctx, inputs) =>
+    proveDeployment(ctx, inputs.environment, inputs.app, inputs.domain ? 180_000 : 0),
 };
 
 export const OPERATION_ACTIONS = [

@@ -3,6 +3,7 @@ import type { User } from "@zelyq/core";
 import { noAiKeyError } from "@zelyq/core";
 import type { SettingsService } from "../settings.js";
 import type { OpsBrain } from "./brain.js";
+import { hidePasswords } from "./hide-passwords.js";
 import type { OpsService } from "./service.js";
 
 /**
@@ -13,6 +14,9 @@ import type { OpsService } from "./service.js";
  * same gate as when it is typed to; a plan still waits for a person's Approve
  * on screen. What both said is kept in the job, as text, like typed messages.
  */
+
+/** How long after a spoken turn ends its last words may still arrive. */
+const VOICE_SETTLE_MS = 1200;
 
 /** The voices Gemini Live speaks with. */
 export const OPS_VOICES = ["Kore", "Puck", "Charon", "Aoede", "Fenrir", "Leda", "Orus", "Zephyr"];
@@ -77,6 +81,8 @@ export class OpsVoice {
     private readonly brain: OpsBrain,
     private readonly settings: SettingsService,
     private readonly connect: LiveConnect = geminiLive,
+    /** How long after a spoken turn ends its last words may still arrive. */
+    private readonly settleMs = VOICE_SETTLE_MS,
   ) {}
 
   /**
@@ -212,8 +218,20 @@ export class OpsVoice {
       if (reply) await this.ops.say(current, reply).catch(() => undefined);
     };
 
+    // The words of a spoken reply can arrive just after the turn ends: the turn is kept a moment
+    // later, so the reply in the conversation is the whole of what was said.
+    let settling: ReturnType<typeof setTimeout> | null = null;
+    const settleNow = async () => {
+      if (!settling) return;
+      clearTimeout(settling);
+      settling = null;
+      await keepTurn();
+    };
+
     const onMessage = async (message: LiveServerMessage) => {
       const content = message.serverContent;
+      // The person speaks again: what came before is a turn of its own.
+      if (content?.inputTranscription?.text && settling) await settleNow();
       if (content?.inputTranscription?.text) {
         said += content.inputTranscription.text;
         emit({ type: "transcript", role: "person", text: content.inputTranscription.text });
@@ -233,7 +251,11 @@ export class OpsVoice {
         emit({ type: "interrupted" });
       }
       if (content?.turnComplete) {
-        await keepTurn();
+        if (settling) clearTimeout(settling);
+        settling = setTimeout(() => {
+          settling = null;
+          queue = queue.then(() => keepTurn()).catch(() => undefined);
+        }, this.settleMs);
         emit({ type: "turn_complete" });
       }
       if (message.usageMetadata) {
@@ -364,9 +386,11 @@ export class OpsVoice {
         return;
       }
       if (parsed.type === "text" && parsed.text?.trim()) {
-        said += parsed.text.trim();
+        // A typed password never reaches the voice model either.
+        const text = hidePasswords(parsed.text.trim()).text;
+        said += text;
         session.sendClientContent({
-          turns: [{ role: "user", parts: [{ text: parsed.text.trim().slice(0, 4000) }] }],
+          turns: [{ role: "user", parts: [{ text: text.slice(0, 4000) }] }],
           turnComplete: true,
         });
       } else if (parsed.type === "end") {
@@ -381,6 +405,8 @@ export class OpsVoice {
         // already closed
       }
       this.brain.closeVoice(token);
+      if (settling) clearTimeout(settling);
+      settling = null;
       void queue
         .then(() => keepTurn())
         .then(() => this.closeJob(current, closing))

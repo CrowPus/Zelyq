@@ -125,6 +125,7 @@ export function StorePanel({ projectId, teamId }: { projectId: string; teamId: s
         onSaved={keep}
       />
       <Screenshots projectId={projectId} kit={view.kit} canEdit={canEdit} onSaved={keep} />
+      <AppleApp projectId={projectId} kit={view.kit} canEdit={canEdit} onSaved={keep} />
       <Details projectId={projectId} kit={view.kit} canEdit={canEdit} onSaved={keep} />
       <Listing projectId={projectId} kit={view.kit} canEdit={canEdit} onSaved={keep} />
     </div>
@@ -1019,6 +1020,86 @@ function localesOf(kit: StoreKit): string[] {
     kit.app.primaryLocale,
     ...kit.app.locales.filter((locale) => locale !== kit.app.primaryLocale),
   ];
+}
+
+// ------------------------------------------------------------------ App Store Connect app
+
+/** The app a person made in App Store Connect: Zelyq sends to it, and never makes another. */
+function AppleApp({
+  projectId,
+  kit,
+  canEdit,
+  onSaved,
+}: {
+  projectId: string;
+  kit: StoreKit;
+  canEdit: boolean;
+  onSaved: (view: StorePageView) => void;
+}) {
+  const [look, setLook] = useState(false);
+  const found = useQuery({
+    queryKey: ["store-apple-apps", projectId, kit.app.bundleId],
+    queryFn: () => api.store.appleApps(projectId),
+    enabled: look,
+    retry: false,
+  });
+  const pick = useMutation({
+    mutationFn: (bundleId: string) =>
+      api.store.patch(projectId, { app: { bundleId } as StoreKitPatch["app"] }),
+    onSuccess: (next) => {
+      onSaved(next);
+      toast.success(t("Saved"));
+    },
+    onError: (error) => toast.error((error as Error).message),
+  });
+  const using = found.data?.using ?? null;
+  return (
+    <Card
+      title={t("Your app in App Store Connect")}
+      description={t(
+        "Zelyq sends the listing to the app you made there, found by its bundle id. It never makes another app and keeps the name you gave it.",
+      )}
+      footer={
+        <Button
+          variant="secondary"
+          loading={found.isFetching}
+          onClick={() => (look ? void found.refetch() : setLook(true))}
+        >
+          {t("Look it up")}
+        </Button>
+      }
+    >
+      {found.error ? (
+        <p className="text-sm text-danger">{(found.error as Error).message}</p>
+      ) : !found.data ? (
+        <p className="text-sm text-fg-secondary">
+          {t("Bundle id")}: {kit.app.bundleId || t("Not set")}
+        </p>
+      ) : using ? (
+        <p className="text-sm">
+          {t("Zelyq uses")} <strong>{using.name}</strong> ({using.bundleId})
+        </p>
+      ) : (
+        <div className="grid gap-3">
+          <p className="text-sm">
+            {t("No app in App Store Connect has this bundle id. Pick the app you made:")}
+          </p>
+          <Select
+            value=""
+            disabled={!canEdit || pick.isPending || found.data.apps.length === 0}
+            onValueChange={(value) => value && pick.mutate(value)}
+            options={[
+              { value: "", label: t("Choose an app") },
+              ...found.data.apps.map((app) => ({
+                value: app.bundleId,
+                label: `${app.name} (${app.bundleId})`,
+              })),
+            ]}
+          />
+        </div>
+      )}
+    </Card>
+  );
 }
 
 // ------------------------------------------------------------------ details

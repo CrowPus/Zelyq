@@ -50,6 +50,8 @@ export async function proveDeployment(
   ctx: ActionContext,
   environmentName: string,
   app: string,
+  /** On a new domain, how long to wait for its certificate: TLS errors until then are not a failure. */
+  certificateWaitMs = 0,
 ): Promise<ProofResult> {
   const target = `${app} on ${environmentName}`;
   const environment = await ctx.services.store.deploy.environments.findByName(
@@ -75,12 +77,22 @@ export async function proveDeployment(
     };
   }
   const address = new URL(live.healthPath || "/", live.url).toString();
+  const until = Date.now() + certificateWaitMs;
   try {
-    const answer = await guardedRequest(address, {
-      level: "deployment",
-      timeoutMs: 15_000,
-      maxBytes: 0,
-    });
+    const ask = () =>
+      guardedRequest(address, { level: "deployment", timeoutMs: 15_000, maxBytes: 0 });
+    let answer: Awaited<ReturnType<typeof ask>>;
+    for (;;) {
+      try {
+        answer = await ask();
+        break;
+      } catch (error) {
+        // The proxy gets a certificate for a new domain on its first visits: that takes a minute.
+        const tls = /EPROTO|SSL|TLS|certificate|ECONNRESET|alert/i.test((error as Error).message);
+        if (!tls || Date.now() >= until) throw error;
+        await new Promise((resolve) => setTimeout(resolve, 10_000));
+      }
+    }
     const ok = answer.status >= 200 && answer.status < 400;
     return {
       kind: "app_answers",

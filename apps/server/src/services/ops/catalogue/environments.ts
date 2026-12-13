@@ -321,7 +321,7 @@ const setVariables: OpsAction<z.infer<typeof variablesInput>> = {
       ? [{ kind: "vault", name: "team", need: "see" }]
       : [],
   description:
-    "Add, change or remove an environment's variables by name. A secret is always given as vault://NAME (a person puts its value in Vault). Other variables keep their values.",
+    "Add, change or remove an environment's variables by name. A secret is always given as vault://NAME (a person puts its value in Vault). Other variables keep their values. Apps already running there keep their old values until they restart: put restart_app (or a deploy) for each of them after this step in the same plan.",
   input: variablesInput,
   risk: "change",
   environment: (ctx, inputs) => environmentByName(ctx, inputs.environment),
@@ -352,7 +352,7 @@ const setVariables: OpsAction<z.infer<typeof variablesInput>> = {
     await ctx.services.deploys.update(ctx.user, ctx.teamId, environment.id, { variables });
     return {
       ok: true,
-      summary: `Variables on ${environment.name}: ${Object.keys(variables).join(", ") || "none"}.`,
+      summary: `Variables on ${environment.name}: ${Object.keys(variables).join(", ") || "none"}. Apps running there still have the old values until they restart or are deployed again.`,
     };
   },
   async prove(ctx, inputs) {

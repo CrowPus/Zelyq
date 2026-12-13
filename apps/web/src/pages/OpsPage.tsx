@@ -485,7 +485,12 @@ function Conversation({
   const queryClient = useQueryClient();
   const list = useRef<HTMLDivElement>(null);
   const [comment, setComment] = useState("");
+  const [alsoConfirm, setAlsoConfirm] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // Steps that cannot be undone: confirmed here with the approval, or one by one afterwards.
+  const undoable = job.steps.filter(
+    (step) => step.risk === "always-ask" && step.status === "planned",
+  );
   const refresh = () =>
     void queryClient.invalidateQueries({ queryKey: ["ops-job", teamId, job.id] });
   const decide = useMutation({
@@ -494,10 +499,14 @@ function Conversation({
         decision,
         planHash: job.planHash ?? "",
         ...(comment.trim() ? { comment: comment.trim() } : {}),
+        ...(decision === "approve" && alsoConfirm && undoable.length
+          ? { confirm: undoable.map((step) => step.id) }
+          : {}),
       }),
     onSuccess: ({ job: updated }) => {
       queryClient.setQueryData(["ops-job", teamId, job.id], { job: updated });
       setComment("");
+      setAlsoConfirm(false);
       setError(null);
     },
     onError: (caught) => setError(vaultErrorMessage(caught)),
@@ -566,6 +575,22 @@ function Conversation({
             <p className="mt-0.5 text-xs text-fg-secondary">
               {t("Read each step above. Approving lets Ops do exactly these steps, nothing else.")}
             </p>
+            {job.canApprove && undoable.length > 0 && (
+              <label className="mt-2 flex items-start gap-2 text-xs">
+                <input
+                  type="checkbox"
+                  className="mt-0.5"
+                  checked={alsoConfirm}
+                  onChange={(event) => setAlsoConfirm(event.target.checked)}
+                />
+                <span>
+                  {t(
+                    "Also confirm the {count} step(s) marked Cannot be undone, so Ops does not stop to ask again (admins only).",
+                    { count: undoable.length },
+                  )}
+                </span>
+              </label>
+            )}
             {job.canApprove ? (
               <div className="mt-2 flex flex-wrap items-center gap-2">
                 <Input

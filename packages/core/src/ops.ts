@@ -241,6 +241,11 @@ export const opsPlanDecisionSchema = z
     /** The plan the person saw: approval is refused if it changed since. */
     planHash: z.string().min(1),
     comment: z.string().trim().max(1000).optional(),
+    /**
+     * Steps that cannot be undone, confirmed together with the approval (an admin only): the
+     * person does not have to come back for each one.
+     */
+    confirm: z.array(z.string().min(1).max(100)).max(50).optional(),
   })
   .strict();
 

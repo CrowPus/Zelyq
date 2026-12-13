@@ -94,6 +94,12 @@ export function registerStoreRoutes(
   });
 
   // The one yes that lets anything go to a store: for exactly the kit as it is now.
+  // The app in App Store Connect that Zelyq sends to, and the account's apps to pick from.
+  app.get<P>("/api/projects/:id/store/apple-apps", async (request) => {
+    const project = await open(request, access.requireUser(request), "viewer");
+    return await stores.appleApps(project).catch(plain);
+  });
+
   app.post<P>("/api/projects/:id/store/approve", async (request) => {
     const user = access.requireUser(request);
     const project = await open(request, user, "editor");
