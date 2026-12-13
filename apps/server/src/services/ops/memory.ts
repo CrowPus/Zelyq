@@ -432,6 +432,13 @@ export class OpsMemory {
     const input = lessonInput.parse(raw);
     const job = await this.store.ops.jobs.findById(jobId);
     if (!job) throw ZelyqError.notFound("Job", jobId);
+    // Blocking an action stops Ops until a person switches it off: only a person asks for that.
+    // Ops's own mistake (a refused retry, a wrong step) is a reminder, never a block.
+    if (input.guard?.kind === "block_action" && !input.evidence.messageId) {
+      throw ZelyqError.badRequest(
+        "Only a person asks to block an action: cite what they said. From your own mistake, write a lesson without a check.",
+      );
+    }
     let evidence: string;
     const stepId =
       input.evidence.stepId ??

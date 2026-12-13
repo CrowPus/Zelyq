@@ -362,6 +362,32 @@ test("a time the team said no changes is enforced, in the team's time zone", asy
   );
 });
 
+test("Ops cannot block an action by itself: only a person asks for that", async () => {
+  const job = await ops.startJob(owner, teamId, { request: "Push, fail, block myself" });
+  const plan = await ops.proposePlan(job.id, {
+    steps: [
+      {
+        action: "set_environment_variables",
+        inputs: { environment: "staging", set: { RAW: "vault://MISSING_BLOCK" } },
+      },
+    ],
+  });
+  await ops.perform(job.id, "set_environment_variables", {
+    environment: "staging",
+    set: { RAW: "vault://MISSING_BLOCK" },
+  });
+  const learned = await ops.perform(job.id, "learn_lesson", {
+    what: "Tried a step again too soon.",
+    why: "The duplicate check refused it.",
+    rule: "Leave this step to a person.",
+    scope: "environment:staging",
+    evidence: { step: (plan.job?.steps[0]?.position ?? 0) + 1 },
+    guard: { kind: "block_action", params: { action: "set_environment_variables" } },
+  });
+  assert.equal(learned.outcome?.ok, false);
+  assert.match(learned.outcome?.summary ?? "", /Only a person asks to block an action/);
+});
+
 test("what machines print cannot become a lesson, and a wish must be in the person's own words", async () => {
   // An environment of its own: an earlier test switched on "no changes on staging".
   const now = new Date().toISOString();

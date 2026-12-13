@@ -21,7 +21,13 @@ import type { Store } from "@zelyq/db";
 import type { RuntimeDriver } from "@zelyq/runtime";
 import sharp from "sharp";
 import { readTarGzStream } from "../tar-reader.js";
-import { APPLE_STATE_WORDS, AppStoreConnect, type FetchLike, versionState } from "./apple.js";
+import {
+  APPLE_STATE_WORDS,
+  AppleCallError,
+  AppStoreConnect,
+  type FetchLike,
+  versionState,
+} from "./apple.js";
 import type { StoreKitFiles } from "./kit-files.js";
 import { ANDROID_ARTIFACT } from "./pipelines.js";
 import {
@@ -104,6 +110,8 @@ export interface StoreServiceDeps {
 export class StoreStepError extends Error {}
 
 const PREVIEW_WAIT_MS = 180_000;
+/** The most one run of drawing screenshots may take, every store and language together. */
+const SHOTS_BUDGET_MS = 30 * 60_000;
 const PROCESSING_WAIT_MS = 25 * 60_000;
 /** Google Play takes at most 8 MB per image. */
 const MAX_IMAGE_BYTES = 7_500_000;
@@ -813,19 +821,27 @@ export class StoreService {
     let drawn = 0;
     // The first Android screen, for the feature graphic.
     const firstAndroid: ({ png: Buffer; topColor: string; topDark: boolean } | null)[] = [null];
+    // One run never takes hours: past the budget it stops with nothing half-saved.
+    const deadline = this.now() + SHOTS_BUDGET_MS;
     const take = async (
       device: string,
       viewport: StoreScreensInput["viewport"],
       locale: string,
       screens: StoreKit["screens"],
-    ) =>
-      this.deps.agent.storeScreens(project.id, {
+    ) => {
+      if (this.now() > deadline) {
+        throw new StoreStepError(
+          `Drawing the screenshots took longer than ${SHOTS_BUDGET_MS / 60_000} minutes, so it stopped; nothing was saved. Draw one store or a few languages at a time (stores, locales), and check that the app's preview opens quickly.`,
+        );
+      }
+      return this.deps.agent.storeScreens(project.id, {
         screens: screens.map((screen) => ({ path: screen.path, steps: screen.steps })),
         device,
         viewport,
         locale: browserLocale(locale),
         ...(signIn ? { signIn } : {}),
       });
+    };
 
     for (const store of stores) {
       for (const spec of shotSpecsFor(store, kit.app.tablet)) {
@@ -1179,8 +1195,16 @@ export class StoreService {
     const app = await apple.findApp(kit.app.bundleId ?? "");
     if (!app) {
       await apple.ensureBundleId(kit.app.bundleId ?? "", project.name).catch(() => undefined);
+      const theirs = await apple.listApps().catch(() => []);
       throw new StoreStepError(
-        `App Store Connect has no app with bundle id ${kit.app.bundleId}. A person creates it (Apps → + → New App); Apple's API cannot.`,
+        theirs.length
+          ? `App Store Connect has no app with bundle id ${kit.app.bundleId}. The account has: ${theirs
+              .slice(0, 10)
+              .map((one) => `"${one.name}" (${one.bundleId})`)
+              .join(
+                ", ",
+              )}. If one of them is this app, set its bundle id in the kit (or the person picks it on the Store page); never ask for a new app.`
+          : `App Store Connect has no app with bundle id ${kit.app.bundleId}. A person creates it (Apps → + → New App); Apple's API cannot.`,
       );
     }
     const version = await apple.prepareVersion(
@@ -1190,15 +1214,39 @@ export class StoreService {
     );
     const info = await apple.editableAppInfo(app.id);
     const { live } = await apple.currentVersion(app.id);
+    // The app the person made in App Store Connect keeps its name unless the listing changes it,
+    // and a name Apple refuses (another developer has it) leaves theirs as it is.
+    const names = info ? await apple.appNames(info.id) : {};
+    const someName = names[kit.app.primaryLocale] ?? Object.values(names)[0];
+    const notes: string[] = [];
     let screenshots = 0;
     for (const locale of this.locales(kit)) {
       const listing = kit.listings[locale] ?? {};
       if (info) {
-        await apple.setAppInfoLocalization(info.id, locale, {
-          name: listing.name ?? project.name.slice(0, 30),
+        const current = names[locale];
+        const name = listing.name?.trim() || current || someName || project.name.slice(0, 30);
+        const fields = {
           ...(listing.subtitle ? { subtitle: listing.subtitle } : {}),
           ...(kit.app.privacyPolicyUrl ? { privacyPolicyUrl: kit.app.privacyPolicyUrl } : {}),
-        });
+        };
+        try {
+          await apple.setAppInfoLocalization(info.id, locale, {
+            ...(name === current ? {} : { name }),
+            ...fields,
+          });
+        } catch (error) {
+          const keep = current ?? someName;
+          const taken =
+            error instanceof AppleCallError && error.status === 409 && /name/i.test(error.message);
+          if (!taken || !keep || keep === name) throw error;
+          await apple.setAppInfoLocalization(info.id, locale, {
+            ...(current ? {} : { name: keep }),
+            ...fields,
+          });
+          notes.push(
+            `Apple refused the name "${name}" (${locale}): another developer uses it, so it stays "${keep}". To change it, put a free name in the listing on the Store page.`,
+          );
+        }
       }
       const localizationId = await apple.setVersionLocalization(version.id, locale, {
         ...(listing.description ? { description: listing.description } : {}),
@@ -1255,7 +1303,10 @@ export class StoreService {
         ? { demoAccountName: kit.review.demoUser, demoAccountPassword: demoPassword }
         : {}),
     });
-    return `Version ${version.attributes.versionString} in App Store Connect now has the listing in ${this.locales(kit).length} language(s) and ${screenshots} screenshot(s).`;
+    return [
+      `Version ${version.attributes.versionString} of "${someName ?? app.attributes.name ?? project.name}" in App Store Connect now has the listing in ${this.locales(kit).length} language(s) and ${screenshots} screenshot(s).`,
+      ...notes,
+    ].join(" ");
   }
 
   private async pushPlay(project: StoreProject, kit: StoreKit): Promise<string> {
@@ -1307,6 +1358,25 @@ export class StoreService {
     return result.created
       ? `Registered ${kit.app.bundleId} with Apple. A person now creates the app in App Store Connect (Apps → + → New App) and picks it.`
       : `Apple already has ${kit.app.bundleId}.`;
+  }
+
+  /**
+   * The app in App Store Connect that Zelyq sends to (found by the kit's bundle id), and every
+   * app in the account, so a person can pick the one they made.
+   */
+  async appleApps(project: StoreProject): Promise<{
+    using: { id: string; name: string; bundleId: string } | null;
+    apps: { id: string; name: string; bundleId: string }[];
+  }> {
+    const kit = await this.kit(project.id);
+    const apple = await this.apple(project.teamId, kit);
+    const apps = await apple.listApps().catch((error: Error) => {
+      throw new StoreStepError(`App Store Connect did not list the apps: ${error.message}`);
+    });
+    return {
+      using: apps.find((app) => app.bundleId && app.bundleId === kit.app.bundleId) ?? null,
+      apps,
+    };
   }
 
   async bundleIdRegistered(project: StoreProject): Promise<boolean> {

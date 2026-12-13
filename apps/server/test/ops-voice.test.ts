@@ -148,7 +148,7 @@ after(async () => {
 
 test("without a Google AI key, talking live says what to add, and starts nothing", async () => {
   const { connect } = fakeLive();
-  const voice = new OpsVoice(server.ops, brain, server.settings, connect);
+  const voice = new OpsVoice(server.ops, brain, server.settings, connect, 20);
   const socket = fakeSocket();
   await voice.relay(socket as never, owner, teamId, null);
   const error = socket.events.find((event) => event.type === "error");
@@ -168,7 +168,7 @@ test("a live conversation: voice in, a tool through the gate, voice out, both si
   });
   assert.equal(saved.statusCode, 200, saved.body);
   const { live, connect } = fakeLive();
-  const voice = new OpsVoice(server.ops, brain, server.settings, connect);
+  const voice = new OpsVoice(server.ops, brain, server.settings, connect, 20);
   const socket = fakeSocket();
   await voice.relay(socket as never, owner, teamId, null);
   assert.ok(socket.events.some((event) => event.type === "ready"));
@@ -222,6 +222,8 @@ test("a live conversation: voice in, a tool through the gate, voice out, both si
     serverContent: { turnComplete: true },
     usageMetadata: { promptTokenCount: 900, responseTokenCount: 60 },
   });
+  // The last words of the reply can arrive just after the turn ends: they stay in it.
+  live.emit({ serverContent: { outputTranscription: { text: " Add one on Machines." } } });
   await settle();
 
   assert.equal(socket.audioOut, 4800, "Ops's voice reached the browser");
@@ -237,7 +239,7 @@ test("a live conversation: voice in, a tool through the gate, voice out, both si
   assert.equal(view.request, "Which machines do we have?");
   assert.deepEqual(
     view.messages.map((message) => `${message.role}: ${message.text}`),
-    ["person: 🎙 Which machines do we have?", "ops: You have no machines yet."],
+    ["person: 🎙 Which machines do we have?", "ops: You have no machines yet. Add one on Machines."],
   );
   assert.equal(view.tokens, 960);
 
@@ -254,7 +256,7 @@ test("while Ops is paused, talking live does not start", async () => {
     payload: { paused: true },
   });
   const { connect } = fakeLive();
-  const voice = new OpsVoice(server.ops, brain, server.settings, connect);
+  const voice = new OpsVoice(server.ops, brain, server.settings, connect, 20);
   const socket = fakeSocket();
   await voice.relay(socket as never, owner, teamId, null);
   assert.match(String(socket.events.find((event) => event.type === "error")?.message), /paused/);
@@ -282,7 +284,7 @@ test("the live route refuses another site and a stranger", async () => {
 
 test("'on screen' is true: show_on_screen puts the details in the conversation; after a finished job, talk goes to a new one", async () => {
   const { live, connect } = fakeLive();
-  const voice = new OpsVoice(server.ops, brain, server.settings, connect);
+  const voice = new OpsVoice(server.ops, brain, server.settings, connect, 20);
   const socket = fakeSocket();
   await voice.relay(socket as never, owner, teamId, null);
   const given = live.config as { tools: { functionDeclarations: { name: string }[] }[] };

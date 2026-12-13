@@ -196,6 +196,16 @@ export class AppStoreConnect {
     return apps.find((app) => app.attributes.bundleId === bundleId) ?? null;
   }
 
+  /** Every app in the account: its id, name and bundle id. */
+  async listApps(): Promise<{ id: string; name: string; bundleId: string }[]> {
+    const apps = await this.list("/v1/apps?limit=200&fields[apps]=name,bundleId");
+    return apps.map((app) => ({
+      id: app.id,
+      name: String(app.attributes.name ?? ""),
+      bundleId: String(app.attributes.bundleId ?? ""),
+    }));
+  }
+
   /** Whether Apple has the bundle id registered (a look only). */
   async hasBundleId(bundleId: string): Promise<boolean> {
     const found = await this.list(
@@ -309,6 +319,17 @@ export class AppStoreConnect {
     );
   }
 
+  /** The app's name in each language, as App Store Connect has it now. */
+  async appNames(appInfoId: string): Promise<Record<string, string>> {
+    const names: Record<string, string> = {};
+    for (const row of await this.list(`/v1/appInfos/${appInfoId}/appInfoLocalizations?limit=50`)) {
+      const locale = row.attributes.locale;
+      const name = row.attributes.name;
+      if (typeof locale === "string" && typeof name === "string" && name) names[locale] = name;
+    }
+    return names;
+  }
+
   async setAppInfoLocalization(
     appInfoId: string,
     locale: string,
@@ -370,14 +391,36 @@ export class AppStoreConnect {
       violenceRealisticProlongedGraphicOrSadistic: none,
       gambling: false,
       unrestrictedWebAccess: false,
+      // The questions Apple added in 2025: required on every change since.
+      advertising: false,
+      ageAssurance: false,
+      gunsOrOtherWeapons: none,
+      healthOrWellnessTopics: false,
+      lootBox: false,
+      messagingAndChat: false,
+      parentalControls: false,
+      userGeneratedContent: false,
     };
-    await this.request("PATCH", `/v1/ageRatingDeclarations/${declaration.id}`, {
-      data: {
-        type: "ageRatingDeclarations",
-        id: declaration.id,
-        attributes: { ...defaults, ...answers },
-      },
-    });
+    const attributes: Record<string, string | boolean> = { ...defaults, ...answers };
+    // Apple adds questions now and then and refuses the change until each is answered: an
+    // unknown one is answered "no" (or "none"), the same as every question left unset.
+    for (let tries = 0; ; tries++) {
+      try {
+        await this.request("PATCH", `/v1/ageRatingDeclarations/${declaration.id}`, {
+          data: { type: "ageRatingDeclarations", id: declaration.id, attributes },
+        });
+        return;
+      } catch (error) {
+        const missing =
+          error instanceof AppleCallError && error.status === 409
+            ? /required attribute[^']*'([A-Za-z]+)'/.exec(error.message)?.[1]
+            : undefined;
+        if (!missing || tries >= 8) throw error;
+        const wrongType = attributes[missing] === false;
+        if (missing in attributes && !wrongType) throw error;
+        attributes[missing] = wrongType ? none : false;
+      }
+    }
   }
 
   async versionLocalizations(versionId: string): Promise<Resource[]> {

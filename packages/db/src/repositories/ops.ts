@@ -244,11 +244,14 @@ export function opsRepository(db: ZelyqDb) {
           .limit(1);
         return rows[0] ?? null;
       },
-      /** Tries an attempt again, once something has changed since it failed. */
-      async retry(id: string, at: string): Promise<void> {
+      /**
+       * Tries an attempt again, once something has changed since it failed. `fresh`: a person
+       * asked for it, so the failures before no longer count.
+       */
+      async retry(id: string, at: string, fresh = false): Promise<void> {
         await db
           .update(opsAttempts)
-          .set({ ok: null, detail: null, createdAt: at })
+          .set({ ok: null, detail: null, createdAt: at, ...(fresh ? { failures: 0 } : {}) })
           .where(eq(opsAttempts.id, id));
       },
       async settle(id: string, ok: boolean, detail: string | null): Promise<void> {

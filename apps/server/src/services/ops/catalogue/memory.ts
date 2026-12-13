@@ -174,7 +174,7 @@ const lessonInput = z
   .strict();
 const learnLesson: OpsAction<z.infer<typeof lessonInput>> = {
   name: "learn_lesson",
-  description: `Write down what you learned so it does not happen again: what happened, why, and the rule from now on, with the evidence (the number of a step of this job that failed or was not proven, or what a person said). To make sure it cannot repeat, switch on a check Zelyq runs before such steps: ${guardKinds.join(", ")}. Only a person can switch a check off.`,
+  description: `Write down what you learned so it does not happen again: what happened, why, and the rule from now on, with the evidence (the number of a step of this job that failed or was not proven, or what a person said). To make sure it cannot repeat, switch on a check Zelyq runs before such steps: ${guardKinds.join(", ")}. Only a person can switch a check off. block_action only when a person asked that an action be left to them (cite what they said); never to stop yourself after your own mistake.`,
   input: lessonInput,
   risk: "change",
   freeUse: true,
