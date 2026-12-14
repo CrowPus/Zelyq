@@ -59,7 +59,10 @@ export function IntegrationsGallery({ teamId, canManage }: { teamId: string; can
       if (!card && !BUILT_IN.has(info.id)) return [];
       const connected =
         info.id === "github"
-          ? (github.data?.connections ?? []).map((c) => c.account.login).join(", ") || null
+          ? (github.data?.connections ?? [])
+              .filter((c) => !c.needsReconnect)
+              .map((c) => c.account.login)
+              .join(", ") || null
           : info.id === "supabase"
             ? supabase.data?.connections.length
               ? t("The team’s account")

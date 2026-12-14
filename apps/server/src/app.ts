@@ -383,7 +383,10 @@ export async function buildServer(config: ServerConfig): Promise<ZelyqServer> {
   };
   const vault = new VaultService(store, secrets, access);
   // GitHub, connected instead of a pasted token (one GitHub App per server).
-  const github = new GitHubAppService(store, secrets, { publicUrl: config.publicUrl ?? null });
+  const github = new GitHubAppService(store, secrets, {
+    publicUrl: config.publicUrl ?? null,
+    log: { warn: (object, message) => app.log.warn(object, message) },
+  });
   // GitLab, Bitbucket, Stripe, Sentry, …: one framework, one card each in Team settings.
   const connectors = new ConnectorService(store, secrets, CONNECTORS, {
     publicUrl: config.publicUrl ?? null,
@@ -1162,6 +1165,7 @@ export async function buildServer(config: ServerConfig): Promise<ZelyqServer> {
     agentReferences,
   );
   agents.githubToken = (teamId, repo) => gitHosts.tokenFor(teamId, repo);
+  agents.githubReconnect = (teamId, repo) => gitHosts.reconnectMessage(teamId, repo);
   // An outside agent's images and video are paid with its own key from the
   // team's Vault — read at the moment the provider is called, never stored.
   const agentKey = async (ref: { teamId: string; name: string }) =>
