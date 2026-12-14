@@ -338,6 +338,23 @@ test("getLinkedResource returns nothing once the connection is revoked", async (
   assert.equal(await svc.getLinkedResource(project.id), null);
 });
 
+test("a disconnected connection leaves the list, so Supabase can be connected again", async () => {
+  const { user, team } = await makeUserTeamProject("reconnect");
+  const svc = service(
+    stubFetch([{ match: /\/v1\/organizations$/, json: [{ id: "org_1" }] }]) as never,
+  );
+  const first = await svc.connectWithPat(user, PAT, team.id);
+  await svc.revoke(user, first.id, team.id);
+  assert.deepEqual(await svc.listConnections(team.id), [], "the revoked one is not shown");
+
+  const again = await svc.connectWithPat(user, PAT, team.id);
+  const listed = await svc.listConnections(team.id);
+  assert.deepEqual(
+    listed.map((c) => [c.id, c.status]),
+    [[again.id, "active"]],
+  );
+});
+
 // ──────────────────────── applyMigration (build-agent bridge) ────────────────
 
 async function linkedProject(
