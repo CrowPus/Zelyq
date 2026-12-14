@@ -74,6 +74,27 @@ export function normalisePem(text: string): string {
 // biome-ignore lint/suspicious/noExplicitAny: Apple's answers are JSON:API documents
 type Json = any;
 
+/**
+ * Which App Store Connect language each of the kit's languages goes into. The kit's primary
+ * listing goes into the app's own primary language (the one App Store Connect shows first), so
+ * an English (U.S.) kit and an English (U.K.) app do not end with the listing hidden under a
+ * second language. Another kit language that lands on the same one is skipped.
+ */
+export function appleLocalesFor(
+  kitLocales: string[],
+  kitPrimary: string,
+  appPrimary: string | null,
+): { kit: string; apple: string }[] {
+  const plan: { kit: string; apple: string }[] = [];
+  const order = [kitPrimary, ...kitLocales.filter((locale) => locale !== kitPrimary)];
+  for (const locale of order) {
+    const apple = locale === kitPrimary && appPrimary ? appPrimary : locale;
+    if (plan.some((one) => one.apple === apple)) continue;
+    plan.push({ kit: locale, apple });
+  }
+  return plan;
+}
+
 interface Resource {
   id: string;
   type: string;
@@ -196,13 +217,17 @@ export class AppStoreConnect {
     return apps.find((app) => app.attributes.bundleId === bundleId) ?? null;
   }
 
-  /** Every app in the account: its id, name and bundle id. */
-  async listApps(): Promise<{ id: string; name: string; bundleId: string }[]> {
-    const apps = await this.list("/v1/apps?limit=200&fields[apps]=name,bundleId");
+  /** Every app in the account: its id, name, bundle id and primary language. */
+  async listApps(): Promise<
+    { id: string; name: string; bundleId: string; primaryLocale: string | null }[]
+  > {
+    const apps = await this.list("/v1/apps?limit=200&fields[apps]=name,bundleId,primaryLocale");
     return apps.map((app) => ({
       id: app.id,
       name: String(app.attributes.name ?? ""),
       bundleId: String(app.attributes.bundleId ?? ""),
+      primaryLocale:
+        typeof app.attributes.primaryLocale === "string" ? app.attributes.primaryLocale : null,
     }));
   }
 
@@ -505,7 +530,7 @@ export class AppStoreConnect {
     localizationId: string,
     displayType: string,
     files: { name: string; bytes: Buffer }[],
-  ): Promise<number> {
+  ): Promise<{ id: string; name: string }[]> {
     const sets = await this.list(
       `/v1/appStoreVersionLocalizations/${localizationId}/appScreenshotSets?limit=50`,
     );
@@ -528,6 +553,7 @@ export class AppStoreConnect {
       await this.request("DELETE", `/v1/appScreenshots/${old.id}`);
     }
     const ids: string[] = [];
+    const sent: { id: string; name: string }[] = [];
     for (const file of files) {
       const reserved = await this.request("POST", "/v1/appScreenshots", {
         data: {
@@ -549,6 +575,7 @@ export class AppStoreConnect {
         },
       });
       ids.push(id);
+      sent.push({ id, name: file.name });
     }
     // In the order given.
     if (ids.length > 1) {
@@ -556,7 +583,47 @@ export class AppStoreConnect {
         data: ids.map((id) => ({ type: "appScreenshots", id })),
       });
     }
-    return ids.length;
+    return sent;
+  }
+
+  /**
+   * What Apple made of uploaded screenshots. Apple processes each after it is committed; one it
+   * refuses (a wrong size, a file it cannot read) never shows in App Store Connect, though every
+   * request was accepted. Waits up to `waitMs` for the ones still processing.
+   */
+  async screenshotResults(
+    shots: { id: string; name: string }[],
+    options: { waitMs?: number; pollMs?: number } = {},
+  ): Promise<{ done: number; failed: { name: string; reason: string }[]; pending: string[] }> {
+    const pollMs = options.pollMs ?? 5_000;
+    const deadline = Date.now() + (options.waitMs ?? 120_000);
+    const failed: { name: string; reason: string }[] = [];
+    let done = 0;
+    let left = shots;
+    for (;;) {
+      const still: typeof shots = [];
+      for (const shot of left) {
+        const row = await this.one(`/v1/appScreenshots/${shot.id}`);
+        const delivery = row?.attributes.assetDeliveryState as
+          | { state?: string; errors?: { code?: string; description?: string }[] }
+          | undefined;
+        const state = delivery?.state ?? "";
+        if (state === "COMPLETE") done += 1;
+        else if (!row || state === "FAILED") {
+          const reason = row
+            ? (delivery?.errors ?? [])
+                .map((error) => error.description ?? error.code)
+                .filter(Boolean)
+                .join("; ") || "Apple did not say why"
+            : "Apple no longer has it";
+          failed.push({ name: shot.name, reason });
+        } else still.push(shot);
+      }
+      left = still;
+      if (left.length === 0 || Date.now() + pollMs > deadline) break;
+      await new Promise((resolve) => setTimeout(resolve, pollMs));
+    }
+    return { done, failed, pending: left.map((shot) => shot.name) };
   }
 
   /** Apple's upload operations: only ever to Apple's own hosts. */

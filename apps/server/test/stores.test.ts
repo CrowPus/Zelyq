@@ -18,6 +18,7 @@ import { routeOf, STORE_ACTIONS } from "../src/services/ops/catalogue/stores.js"
 import {
   AppleCallError,
   AppStoreConnect,
+  appleLocalesFor,
   appleToken,
   normalisePem,
 } from "../src/services/stores/apple.js";
@@ -211,7 +212,11 @@ test("Apple: the account's apps and the app's names are read as App Store Connec
     "GET https://api.appstoreconnect.apple.com/v1/apps": () => ({
       json: {
         data: [
-          { id: "1", type: "apps", attributes: { name: "Proddy App", bundleId: "de.proddy.app" } },
+          {
+            id: "1",
+            type: "apps",
+            attributes: { name: "Proddy App", bundleId: "de.proddy.app", primaryLocale: "en-GB" },
+          },
           { id: "2", type: "apps", attributes: { name: "Other", bundleId: "de.other" } },
         ],
       },
@@ -235,8 +240,8 @@ test("Apple: the account's apps and the app's names are read as App Store Connec
   });
   const apple = new AppStoreConnect(appleKey, fetch);
   assert.deepEqual(await apple.listApps(), [
-    { id: "1", name: "Proddy App", bundleId: "de.proddy.app" },
-    { id: "2", name: "Other", bundleId: "de.other" },
+    { id: "1", name: "Proddy App", bundleId: "de.proddy.app", primaryLocale: "en-GB" },
+    { id: "2", name: "Other", bundleId: "de.other", primaryLocale: null },
   ]);
   assert.deepEqual(await apple.appNames("I1"), { "de-DE": "Proddy App", "en-US": "Proddy App" });
 });
@@ -291,11 +296,14 @@ test("Apple: screenshots are reserved, sent to Apple's host in parts, committed 
       () => ({ status: 204 }),
   });
   const apple = new AppStoreConnect(appleKey, fetch);
-  const count = await apple.replaceScreenshots("L1", "APP_IPHONE_67", [
+  const sent = await apple.replaceScreenshots("L1", "APP_IPHONE_67", [
     { name: "1.png", bytes: Buffer.from("abc") },
     { name: "2.png", bytes: Buffer.from("def") },
   ]);
-  assert.equal(count, 2);
+  assert.deepEqual(sent, [
+    { id: "N1", name: "1.png" },
+    { id: "N2", name: "2.png" },
+  ]);
   assert.ok(
     calls.some((call) => call.method === "DELETE"),
     "the old screenshot is removed",
@@ -313,6 +321,81 @@ test("Apple: screenshots are reserved, sent to Apple's host in parts, committed 
     (order?.body as { data: { id: string }[] } | undefined)?.data.map((row) => row.id),
     ["N1", "N2"],
   );
+});
+
+// Apple accepts every request and then processes the image: one it refuses never shows, and a
+// push that only counted requests said "8 screenshots" while App Store Connect showed none.
+test("Apple: what Apple made of the screenshots is read back: shown, refused with its reason, still processing", async () => {
+  const { fetch } = fakeFetch({
+    "GET https://api.appstoreconnect.apple.com/v1/appScreenshots/A": () => ({
+      json: {
+        data: {
+          id: "A",
+          type: "appScreenshots",
+          attributes: { assetDeliveryState: { state: "COMPLETE" } },
+        },
+      },
+    }),
+    "GET https://api.appstoreconnect.apple.com/v1/appScreenshots/B": () => ({
+      json: {
+        data: {
+          id: "B",
+          type: "appScreenshots",
+          attributes: {
+            assetDeliveryState: {
+              state: "FAILED",
+              errors: [
+                { code: "IMAGE_INCORRECT_DIMENSIONS", description: "The dimensions are wrong." },
+              ],
+            },
+          },
+        },
+      },
+    }),
+    "GET https://api.appstoreconnect.apple.com/v1/appScreenshots/C": () => ({
+      json: {
+        data: {
+          id: "C",
+          type: "appScreenshots",
+          attributes: { assetDeliveryState: { state: "UPLOAD_COMPLETE" } },
+        },
+      },
+    }),
+  });
+  const apple = new AppStoreConnect(appleKey, fetch);
+  const result = await apple.screenshotResults(
+    [
+      { id: "A", name: "1.png" },
+      { id: "B", name: "2.png" },
+      { id: "C", name: "3.png" },
+      { id: "D", name: "4.png" },
+    ],
+    { waitMs: 0 },
+  );
+  assert.equal(result.done, 1);
+  assert.deepEqual(result.failed, [
+    { name: "2.png", reason: "The dimensions are wrong." },
+    { name: "4.png", reason: "Apple no longer has it" },
+  ]);
+  assert.deepEqual(result.pending, ["3.png"]);
+});
+
+// The kit said en-US, the app's primary language was English (U.K.): the listing went into a
+// second language App Store Connect does not show first.
+test("Apple: the kit's main listing goes into the app's primary language; others keep theirs", () => {
+  assert.deepEqual(appleLocalesFor(["en-US", "de-DE"], "en-US", "en-GB"), [
+    { kit: "en-US", apple: "en-GB" },
+    { kit: "de-DE", apple: "de-DE" },
+  ]);
+  assert.deepEqual(appleLocalesFor(["en-US"], "en-US", "en-US"), [
+    { kit: "en-US", apple: "en-US" },
+  ]);
+  assert.deepEqual(appleLocalesFor(["en-US"], "en-US", null), [{ kit: "en-US", apple: "en-US" }]);
+  // A second kit language that would land on the same App Store Connect language is not sent.
+  assert.deepEqual(appleLocalesFor(["en-US", "en-GB", "fr-FR"], "en-US", "en-GB"), [
+    { kit: "en-US", apple: "en-GB" },
+    { kit: "fr-FR", apple: "fr-FR" },
+  ]);
 });
 
 test("Apple: an upload to a host that is not Apple's is refused, and nothing is sent there", async () => {
