@@ -1776,8 +1776,13 @@ export const api = {
     androidBundleUrl: (id: string) => `/api/projects/${id}/store/android-bundle`,
     appleApps: (id: string) =>
       request<{
-        using: { id: string; name: string; bundleId: string } | null;
-        apps: { id: string; name: string; bundleId: string }[];
+        using: {
+          id: string;
+          name: string;
+          bundleId: string;
+          primaryLocale: string | null;
+        } | null;
+        apps: { id: string; name: string; bundleId: string; primaryLocale: string | null }[];
       }>(`/projects/${id}/store/apple-apps`),
   },
 

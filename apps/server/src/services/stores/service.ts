@@ -25,6 +25,7 @@ import {
   APPLE_STATE_WORDS,
   AppleCallError,
   AppStoreConnect,
+  appleLocalesFor,
   type FetchLike,
   versionState,
 } from "./apple.js";
@@ -117,6 +118,8 @@ const PROCESSING_WAIT_MS = 25 * 60_000;
 const MAX_IMAGE_BYTES = 7_500_000;
 
 export class StoreService {
+  /** How long a push waits for Apple to process its screenshots before saying some still are. */
+  appleShotsWaitMs = 120_000;
   private readonly fetch: FetchLike;
   private readonly now: () => number;
   private readonly sleep: (ms: number) => Promise<void>;
@@ -1217,20 +1220,30 @@ export class StoreService {
     // The app the person made in App Store Connect keeps its name unless the listing changes it,
     // and a name Apple refuses (another developer has it) leaves theirs as it is.
     const names = info ? await apple.appNames(info.id) : {};
-    const someName = names[kit.app.primaryLocale] ?? Object.values(names)[0];
+    // The kit's main listing goes into the app's own primary language: the one App Store Connect
+    // shows first. Sent under the kit's language instead (English (U.S.) for an English (U.K.)
+    // app), it landed as a second language nobody saw.
+    const appPrimary =
+      typeof app.attributes.primaryLocale === "string" ? app.attributes.primaryLocale : null;
+    const plan = appleLocalesFor(this.locales(kit), kit.app.primaryLocale, appPrimary);
+    const skipped = this.locales(kit).filter((locale) => !plan.some((one) => one.kit === locale));
+    const someName = names[appPrimary ?? kit.app.primaryLocale] ?? Object.values(names)[0];
+    const before = new Set(
+      (await apple.versionLocalizations(version.id)).map((row) => row.attributes.locale),
+    );
     const notes: string[] = [];
-    let screenshots = 0;
-    for (const locale of this.locales(kit)) {
+    const sent: { id: string; name: string }[] = [];
+    for (const { kit: locale, apple: appleLocale } of plan) {
       const listing = kit.listings[locale] ?? {};
       if (info) {
-        const current = names[locale];
+        const current = names[appleLocale];
         const name = listing.name?.trim() || current || someName || project.name.slice(0, 30);
         const fields = {
           ...(listing.subtitle ? { subtitle: listing.subtitle } : {}),
           ...(kit.app.privacyPolicyUrl ? { privacyPolicyUrl: kit.app.privacyPolicyUrl } : {}),
         };
         try {
-          await apple.setAppInfoLocalization(info.id, locale, {
+          await apple.setAppInfoLocalization(info.id, appleLocale, {
             ...(name === current ? {} : { name }),
             ...fields,
           });
@@ -1239,16 +1252,16 @@ export class StoreService {
           const taken =
             error instanceof AppleCallError && error.status === 409 && /name/i.test(error.message);
           if (!taken || !keep || keep === name) throw error;
-          await apple.setAppInfoLocalization(info.id, locale, {
+          await apple.setAppInfoLocalization(info.id, appleLocale, {
             ...(current ? {} : { name: keep }),
             ...fields,
           });
           notes.push(
-            `Apple refused the name "${name}" (${locale}): another developer uses it, so it stays "${keep}". To change it, put a free name in the listing on the Store page.`,
+            `Apple refused the name "${name}" (${appleLocale}): another developer uses it, so it stays "${keep}". To change it, put a free name in the listing on the Store page.`,
           );
         }
       }
-      const localizationId = await apple.setVersionLocalization(version.id, locale, {
+      const localizationId = await apple.setVersionLocalization(version.id, appleLocale, {
         ...(listing.description ? { description: listing.description } : {}),
         ...(listing.keywords ? { keywords: listing.keywords } : {}),
         ...(listing.promotionalText ? { promotionalText: listing.promotionalText } : {}),
@@ -1258,6 +1271,7 @@ export class StoreService {
         ...(kit.app.marketingUrl ? { marketingUrl: kit.app.marketingUrl } : {}),
       });
       for (const spec of shotSpecsFor("appstore", kit.app.tablet)) {
+        // The kit keeps its screenshots under its own language.
         const files = kit.shots[spec.id]?.[locale] ?? [];
         if (!spec.appleDisplayType || files.length === 0) continue;
         const loaded = await Promise.all(
@@ -1266,10 +1280,8 @@ export class StoreService {
             bytes: await this.deps.files.readShot(project.id, spec.id, locale, shot.file),
           })),
         );
-        screenshots += await apple.replaceScreenshots(
-          localizationId,
-          spec.appleDisplayType,
-          loaded,
+        sent.push(
+          ...(await apple.replaceScreenshots(localizationId, spec.appleDisplayType, loaded)),
         );
       }
     }
@@ -1303,10 +1315,55 @@ export class StoreService {
         ? { demoAccountName: kit.review.demoUser, demoAccountPassword: demoPassword }
         : {}),
     });
-    return [
-      `Version ${version.attributes.versionString} of "${someName ?? app.attributes.name ?? project.name}" in App Store Connect now has the listing in ${this.locales(kit).length} language(s) and ${screenshots} screenshot(s).`,
+
+    // Where it went, in App Store Connect's words, and what Apple made of the screenshots: an
+    // accepted request is not a screenshot Apple shows.
+    const said = plan.map(({ kit: locale, apple: appleLocale }) => {
+      const where = `${languageName(appleLocale)} (${appleLocale})`;
+      if (appleLocale === appPrimary)
+        return locale === appleLocale
+          ? `${where}, the app's primary language`
+          : `${where}, the app's primary language (the Store page's ${locale} listing)`;
+      return where;
+    });
+    const added = plan.filter(
+      ({ apple: appleLocale }) => appleLocale !== appPrimary && !before.has(appleLocale),
+    );
+    const shots = sent.length
+      ? await apple.screenshotResults(sent, { waitMs: this.appleShotsWaitMs })
+      : { done: 0, failed: [], pending: [] };
+    const title = `Version ${version.attributes.versionString} of "${someName ?? app.attributes.name ?? project.name}"`;
+    const lines = [
+      `${title} in App Store Connect: the listing is in ${said.join(", ")}.`,
+      ...(added.length
+        ? [
+            `${added.map(({ apple: one }) => `${languageName(one)} (${one})`).join(", ")} was added as a new language: in App Store Connect it is under the language menu at the top right of the version page.`,
+          ]
+        : []),
+      ...(skipped.length
+        ? [
+            `Not sent: the Store page's ${skipped.join(", ")} listing, because it would go into the same language as another.`,
+          ]
+        : []),
+      `Screenshots: ${sent.length} sent, ${shots.done} processed by Apple and shown in App Store Connect.`,
+      ...(shots.pending.length
+        ? [
+            `${shots.pending.length} still being processed by Apple: they show once Apple is done; look again in a few minutes.`,
+          ]
+        : []),
       ...notes,
-    ].join(" ");
+    ];
+    if (shots.failed.length) {
+      throw new StoreStepError(
+        [
+          ...lines,
+          `Apple refused ${shots.failed.length} screenshot(s), so they do not show: ${shots.failed
+            .map((one) => `${one.name} (${one.reason})`)
+            .join("; ")}. Replace them on the Store page and push again.`,
+        ].join(" "),
+      );
+    }
+    return lines.join(" ");
   }
 
   private async pushPlay(project: StoreProject, kit: StoreKit): Promise<string> {
@@ -1365,8 +1422,8 @@ export class StoreService {
    * app in the account, so a person can pick the one they made.
    */
   async appleApps(project: StoreProject): Promise<{
-    using: { id: string; name: string; bundleId: string } | null;
-    apps: { id: string; name: string; bundleId: string }[];
+    using: { id: string; name: string; bundleId: string; primaryLocale: string | null } | null;
+    apps: { id: string; name: string; bundleId: string; primaryLocale: string | null }[];
   }> {
     const kit = await this.kit(project.id);
     const apple = await this.apple(project.teamId, kit);
@@ -1649,6 +1706,15 @@ export class StoreService {
         ? `Version code ${release.versionCodes.join(", ")} is now going to everyone on Google Play.`
         : `Version code ${release.versionCodes.join(", ")} now goes to ${Math.round(fraction * 100)}% of people on Google Play.`;
     });
+  }
+}
+
+/** A language as App Store Connect's menu names it, near enough: "British English" for en-GB. */
+function languageName(locale: string): string {
+  try {
+    return new Intl.DisplayNames(["en"], { type: "language" }).of(locale) ?? locale;
+  } catch {
+    return locale;
   }
 }
 
