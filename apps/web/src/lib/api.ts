@@ -1804,7 +1804,7 @@ export const api = {
   /** No network on the server side either — safe to call whenever the panel opens. */
   gitStatus: (id: string) => request<{ status: GitStatus }>(`/projects/${id}/git`),
   gitReach: (id: string, url?: string) =>
-    request<{ reaches: boolean }>(
+    request<{ reaches: boolean; reconnect?: boolean }>(
       `/projects/${id}/git/reach${url ? `?url=${encodeURIComponent(url)}` : ""}`,
     ),
 
@@ -2018,6 +2018,8 @@ export interface GitHubConnection {
   createdAt: string;
   manageUrl: string;
   canCreateRepositories: boolean;
+  /** GitHub stopped accepting this sign-in: a team admin connects the account again. */
+  needsReconnect?: boolean;
 }
 
 export interface GitHubRepository {

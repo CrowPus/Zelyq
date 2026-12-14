@@ -745,6 +745,62 @@ test("sign-in app: a no from GitHub is asked again after thirty seconds, a yes i
   assert.equal(asked(), 2);
 });
 
+// GitHub withdrew a sign-in (ten tokens per person and app, a token found in a public
+// repository, Zelyq removed on GitHub): the connection looked connected while every push asked
+// for a token.
+test("sign-in app: a sign-in GitHub stopped accepting is marked, said, and repaired by connecting again", async () => {
+  const shop = {
+    method: "GET",
+    path: /^\/repos\/Ada\/shop$/,
+    status: 401,
+    json: { message: "Bad credentials" } as unknown,
+  };
+  const { user, teamId, gh, github, state } = await oauthConnected("refused", [shop]);
+  await github.completeConnect(user, "code", null, state);
+  const url = "https://github.com/Ada/shop.git";
+  assert.equal(await github.reconnectMessage(teamId, url), null, "nothing to say while it works");
+
+  assert.equal(await github.tokenFor(teamId, url), null);
+  const [marked] = await github.connections(teamId);
+  assert.equal(marked?.needsReconnect, true, "listed, marked");
+  assert.equal(marked?.canCreateRepositories, false);
+  assert.deepEqual(await github.needsReconnect(teamId, url), ["Ada"]);
+  assert.match(
+    (await github.reconnectMessage(teamId, url)) ?? "",
+    /no longer accepts the team's connection for Ada.*connects it again/,
+  );
+  assert.equal(await github.reconnectMessage(teamId, "https://gitlab.com/Ada/shop"), null);
+  // Not asked again with a token GitHub refused.
+  const asked = gh.calls.length;
+  assert.equal(await github.tokenFor(teamId, url), null);
+  assert.equal(gh.calls.length, asked);
+
+  // Connecting the same account again repairs that connection: one, working.
+  shop.status = 200;
+  shop.json = { permissions: { push: true } };
+  const again = await github.beginConnect(user, teamId);
+  await github.completeConnect(user, "code", null, new URL(again.url).searchParams.get("state"));
+  const after = await github.connections(teamId);
+  assert.equal(after.length, 1);
+  assert.equal(after[0]?.id, marked?.id);
+  assert.equal(after[0]?.needsReconnect, undefined);
+  assert.equal(await github.tokenFor(teamId, url), "gho_refused");
+  assert.equal(await github.reconnectMessage(teamId, url), null);
+});
+
+test("sign-in app: a refused connection can still be disconnected", async () => {
+  const { user, teamId, github, state } = await oauthConnected("refused-off", [
+    { method: "GET", path: /^\/repos\/Ada\/app$/, status: 401, json: {} },
+    { method: "DELETE", path: /^\/applications\/Ov23\.login\/token$/, status: 204, json: {} },
+  ]);
+  await github.completeConnect(user, "code", null, state);
+  assert.equal(await github.tokenFor(teamId, "https://github.com/Ada/app"), null);
+  const [marked] = await github.connections(teamId);
+  await github.disconnect(teamId, marked?.id as string);
+  assert.deepEqual(await github.connections(teamId), []);
+  assert.deepEqual(await github.needsReconnect(teamId, "https://github.com/Ada/app"), []);
+});
+
 test("sign-in app: a webhook goes on GitHub only from a public address and for a reachable repository", async () => {
   const { user, teamId, gh, github, state } = await oauthConnected("hook", [
     { method: "GET", path: /^\/repos\/acme\/shop$/, json: { permissions: { push: true } } },

@@ -60,6 +60,15 @@ export class GitHosts {
   }
 
   /**
+   * Why no token reached a repository when the reason is the team's GitHub sign-in that GitHub
+   * stopped accepting; null otherwise.
+   */
+  async reconnectMessage(teamId: string, url: string | null | undefined): Promise<string | null> {
+    if (gitHostOf(url) !== "github" || !this.github) return null;
+    return this.github.reconnectMessage(teamId, url).catch(() => null);
+  }
+
+  /**
    * After a branch was pushed to GitLab or Bitbucket: open its merge or pull
    * request with the team's connection. Null for GitHub (GitService opens
    * those itself) or when the host is not connected.
