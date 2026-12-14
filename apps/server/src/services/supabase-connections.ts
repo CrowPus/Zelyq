@@ -321,9 +321,12 @@ export class SupabaseConnectionService {
 
   // ─────────────────────────────── resources ────────────────────────────────
 
+  /** The connections in use: a disconnected (revoked) one is kept only as history. */
   async listConnections(teamId: string | null = null): Promise<ConnectionSummary[]> {
     const rows = await this.store.providerConnections.listConnections("supabase", teamId);
-    return rows.map((row) => this.rowToConnectionSummary(row));
+    return rows
+      .filter((row) => row.status !== "revoked")
+      .map((row) => this.rowToConnectionSummary(row));
   }
 
   async listResources(
