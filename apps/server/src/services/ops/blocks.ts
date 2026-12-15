@@ -181,4 +181,11 @@ stages:
       - checkout: true
       - deploy: {to: production, port: 3000, host-port: 3001, health: /, database: postgres, migrate: npm run migrate, volumes: [{name: uploads, path: /app/uploads}]}
 
+Mobile apps (Expo) build with the expo-build block, in Zelyq, never with eas-cli or on Expo's servers. It reads the app's own eas.json and app config, as eas build does, so the profile decides APK or bundle, debug or release, its env and the build number:
+  - expo-build: {platform: android, profile: preview}   (runs-on: local uses Zelyq's Android image; a Linux machine needs setup: java@17 before it)
+  - expo-build: {platform: ios, profile: production, team-id: <id>, key-id: <id>, issuer-id: <id>, api-key: vault://APPSTORE_CONNECT_API_KEY}   (iOS: runs-on: [macos])
+Fields: platform, profile (eas.json; default production), build-number (a number, or auto), version, package / bundle-id, build-type (apk or app-bundle), distribution (store, internal or simulator), architectures (Android CPU types, fewer is faster), keystore, keystore-password, key-alias, key-password (Vault), team-id, key-id, issuer-id, api-key (Vault), upload.
+The built file lands in expo-build/<platform>/; keep it with artifacts: [{name: android-build, path: expo-build/android}]. For the stores, use store_pipeline: it writes this for you.
+When a build fails, read its log and fix the cause (a key missing in Vault, the app config, eas.json, the machine); never switch to eas-cli.
+
 When the plan is checked, a pipeline Zelyq cannot save is refused with the exact line and reason: fix that line, nothing else.`;

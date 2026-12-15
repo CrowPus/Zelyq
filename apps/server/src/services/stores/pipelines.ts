@@ -2,8 +2,11 @@ import { STORE_SECRETS, type StoreId, type StoreKit } from "@zelyq/core";
 
 /**
  * The pipeline that builds an app for one store, written only from Zelyq's
- * own blocks (checkout, setup, store-build): Ops can make it as an ordinary
- * change, with nothing a person has to read word for word.
+ * own blocks (checkout, setup, expo-build): Ops can make it as an ordinary
+ * change, with nothing a person has to read word for word. expo-build reads
+ * the app's own eas.json (its production profile) and app config, as
+ * `eas build` does; the store's ids, version and build number come from the
+ * Store page.
  *
  *   App Store:   on the team's Mac, archived, signed and sent to App Store Connect.
  *   Google Play: on a Linux machine or this server, a signed .aab kept as the
@@ -69,12 +72,14 @@ export function storePipelineSource(input: {
         `      - run: ${install}`,
         "      - name: Build for the App Store",
         "        timeout: 90m",
-        "        store-build:",
+        "        expo-build:",
         "          platform: ios",
+        "          profile: production",
+        "          distribution: store",
         // biome-ignore lint/suspicious/noTemplateCurlyInString: pipeline syntax, written as is.
         '          version: "${{ inputs.version }}"',
         // biome-ignore lint/suspicious/noTemplateCurlyInString: pipeline syntax, written as is.
-        '          build: "${{ inputs.build }}"',
+        '          build-number: "${{ inputs.build }}"',
         `          bundle-id: ${q(kit.app.bundleId ?? "")}`,
         `          team-id: ${q(kit.app.appleTeamId ?? "")}`,
         `          key-id: ${q(kit.app.appleKeyId ?? "")}`,
@@ -94,18 +99,20 @@ export function storePipelineSource(input: {
       "  - name: Build",
       "    steps:",
       "      - checkout: true",
-      "      - setup: node@22",
-      "      - setup: java@17",
-      "      - cache: {path: ~/.gradle/caches, key: package.json}",
+      // The local runner's Android image has Node, Java and the SDK; another machine gets them here.
+      ...(input.machine === "local" ? [] : ["      - setup: node@22", "      - setup: java@17"]),
       `      - run: ${install}`,
       "      - name: Build for Google Play",
       "        timeout: 90m",
-      "        store-build:",
+      "        expo-build:",
       "          platform: android",
+      "          profile: production",
+      "          distribution: store",
+      "          build-type: app-bundle",
       // biome-ignore lint/suspicious/noTemplateCurlyInString: pipeline syntax, written as is.
       '          version: "${{ inputs.version }}"',
       // biome-ignore lint/suspicious/noTemplateCurlyInString: pipeline syntax, written as is.
-      '          build: "${{ inputs.build }}"',
+      '          build-number: "${{ inputs.build }}"',
       `          package: ${q(kit.app.package ?? "")}`,
       `          keystore: vault://${STORE_SECRETS.androidKeystore}`,
       `          keystore-password: vault://${STORE_SECRETS.androidKeystorePassword}`,
@@ -113,7 +120,7 @@ export function storePipelineSource(input: {
       `          key-password: vault://${STORE_SECRETS.androidKeyPassword}`,
       "artifacts:",
       `  - name: ${ANDROID_ARTIFACT}`,
-      "    path: store-build/android",
+      "    path: expo-build/android",
       "",
     ].join("\n"),
   };

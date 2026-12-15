@@ -351,6 +351,8 @@ test("Settings shows a Pipelines section with every pipeline setting", async () 
   const pipelines = groups.find((group) => group.name === "Pipelines");
   assert.ok(pipelines, `groups: ${groups.map((g) => g.name).join(", ")}`);
   assert.deepEqual(pipelines.fields.map((field) => field.key).sort(), [
+    "pipelineAndroidImage",
+    "pipelineAndroidMemory",
     "pipelineKeepArtifactsDays",
     "pipelineKeepRuns",
     "pipelineLocalConcurrency",
