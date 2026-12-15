@@ -417,7 +417,11 @@ test("a deploying pipeline that fails is an alert; its next pass closes it", asy
 });
 
 test("the status view: a light per app, uptime from the hours, alerts; only a person acknowledges or switches a check off", async () => {
-  const status = (await as(ownerCookie, "GET", `/api/teams/${teamId}/ops/status`)).json();
+  const served = await as(ownerCookie, "GET", `/api/teams/${teamId}/ops/status`);
+  assert.equal(served.statusCode, 200, served.body);
+  // Uptime counts the 30 days before "now": read at the test's own time, not the real clock,
+  // or the hours ticked above fall out of the window a month later.
+  const status = await watch.status(teamId, new Date("2026-11-15T13:00:00Z"));
   const shop = status.apps.find((row: { app: string }) => row.app === "shop");
   assert.equal(shop.light, "green");
   assert.ok(shop.uptime30d > 0 && shop.uptime30d < 100, String(shop.uptime30d));
