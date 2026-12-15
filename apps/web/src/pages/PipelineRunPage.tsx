@@ -10,6 +10,7 @@ import {
   Check,
   ChevronDown,
   ChevronRight,
+  Copy,
   Download,
   FileDown,
   GitBranch,
@@ -33,10 +34,12 @@ import {
   Button,
   buttonClass,
   EmptyState,
+  IconButton,
   Input,
   PageBody,
   RelativeTime,
   Spinner,
+  toast,
 } from "../components/ui";
 import { useActiveTeam } from "../hooks/useActiveTeam";
 import { api } from "../lib/api";
@@ -805,6 +808,7 @@ function FullLog({
             ),
           })}
         </h2>
+        <CopyLog lines={shown} />
         <div className="relative w-full sm:w-64">
           <Search
             size={12}
@@ -910,35 +914,67 @@ function LogLines({
   }, [lines.length, follow]);
 
   return (
-    <div
-      ref={box}
-      className="max-h-[60vh] overflow-auto bg-surface-subtle py-1 font-mono text-2xs leading-[1.6]"
-    >
-      {shown.length === 0 ? (
-        <p className="px-4 py-1 text-fg-muted">
-          {query ? t("No matching lines.") : t("No output.")}
-        </p>
-      ) : (
-        shown.map(({ line, number }) => (
-          <div key={line.seq} className="flex hover:bg-surface-hover">
-            <span className="w-12 shrink-0 pr-3 text-right text-fg-muted select-none">
-              {number}
-            </span>
-            <span
-              className={`min-w-0 flex-1 pr-3 break-all whitespace-pre-wrap ${
-                line.stream === "system"
-                  ? "font-semibold text-fg-secondary"
-                  : line.stream === "err"
-                    ? "text-warning"
-                    : "text-fg"
-              }`}
-            >
-              {highlight(line.text.replace(ANSI, ""), query) || " "}
-            </span>
-          </div>
-        ))
+    <div className="relative">
+      {shown.length > 0 && (
+        <CopyLog
+          lines={shown.map(({ line }) => line)}
+          className="absolute top-1 right-4 z-10 bg-surface-subtle"
+        />
       )}
+      <div
+        ref={box}
+        className="max-h-[60vh] overflow-auto bg-surface-subtle py-1 font-mono text-2xs leading-[1.6]"
+      >
+        {shown.length === 0 ? (
+          <p className="px-4 py-1 text-fg-muted">
+            {query ? t("No matching lines.") : t("No output.")}
+          </p>
+        ) : (
+          shown.map(({ line, number }) => (
+            <div key={line.seq} className="flex hover:bg-surface-hover">
+              <span className="w-12 shrink-0 pr-3 text-right text-fg-muted select-none">
+                {number}
+              </span>
+              <span
+                className={`min-w-0 flex-1 pr-3 break-all whitespace-pre-wrap ${
+                  line.stream === "system"
+                    ? "font-semibold text-fg-secondary"
+                    : line.stream === "err"
+                      ? "text-warning"
+                      : "text-fg"
+                }`}
+              >
+                {highlight(line.text.replace(ANSI, ""), query) || " "}
+              </span>
+            </div>
+          ))
+        )}
+      </div>
     </div>
+  );
+}
+
+/** Copies a log as plain text: the lines shown (a search narrows them), without colour codes. */
+function CopyLog({ lines, className = "" }: { lines: RunLogLine[]; className?: string }) {
+  const [copied, setCopied] = useState(false);
+  return (
+    <IconButton
+      size="sm"
+      label={copied ? t("Copied") : t("Copy log")}
+      className={className}
+      disabled={lines.length === 0}
+      onClick={() =>
+        navigator.clipboard
+          .writeText(lines.map((line) => line.text.replace(ANSI, "")).join("\n"))
+          .then(() => {
+            setCopied(true);
+            setTimeout(() => setCopied(false), 1500);
+          })
+          .catch(() => toast.error(t("Could not copy")))
+      }
+    >
+      {copied ? <Check size={13} /> : <Copy size={13} />}
+    </IconButton>
   );
 }
 
