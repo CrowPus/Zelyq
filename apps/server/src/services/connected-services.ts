@@ -145,13 +145,17 @@ export class ConnectedServices {
     const { github } = this.deps;
     const status = github ? await github.status().catch(() => null) : null;
     const available = Boolean(status?.configured);
-    const accounts =
-      available && github
-        ? (await github.connections(input.teamId).catch(() => [])).map((c) => ({
-            login: c.account.login,
-            type: c.account.type,
-          }))
-        : [];
+    const all = available && github ? await github.connections(input.teamId).catch(() => []) : [];
+    // A connection GitHub stopped accepting reaches nothing: said, not counted.
+    const refused = all.filter((c) => c.needsReconnect).map((c) => c.account.login);
+    const accounts = all
+      .filter((c) => !c.needsReconnect)
+      .map((c) => ({ login: c.account.login, type: c.account.type }));
+    if (refused.length > 0) {
+      notes.push(
+        `GitHub no longer accepts the team's connection for ${refused.join(", ")} (it was withdrawn on GitHub): nothing is pushed or read through it until a team admin connects it again in Team settings → Integrations → GitHub. Tell the person this; do not ask for a token first.`,
+      );
+    }
     let thisApp: ConnectedOverview["github"]["thisApp"] = null;
     if (input.project) {
       const remote = await this.deps.projects.git.remoteUrl(input.project.id).catch(() => null);
@@ -391,6 +395,10 @@ export class ConnectedServices {
     }
     const token = await this.tokenFor(project.teamId, remote);
     if (!token) {
+      const refused = await this.deps.github
+        ?.reconnectMessage(project.teamId, remote)
+        .catch(() => null);
+      if (refused) throw ZelyqError.badRequest(refused);
       throw ZelyqError.badRequest(
         "The team's GitHub, GitLab or Bitbucket does not reach this app's repository, so Zelyq cannot push to it. Someone with push access connects theirs in Team settings → Integrations, or the person pushes from the Git panel with a token.",
       );

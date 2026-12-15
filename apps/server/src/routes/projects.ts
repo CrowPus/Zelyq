@@ -42,7 +42,7 @@ export function registerProjectRoutes(
     thumbnails: ThumbnailStore;
     /** Tokens for GitHub repositories from the team's GitHub App installation. */
     /** Which connection reaches a repository (GitHub, GitLab, Bitbucket). */
-    github?: Pick<GitHosts, "tokenFor" | "openRequest">;
+    github?: Pick<GitHosts, "tokenFor" | "openRequest" | "reconnectMessage">;
     /** Where the tools and skills the agent made for each app are recorded. */
     appToolRecords?: {
       get(key: string): Promise<string | null>;
@@ -198,18 +198,43 @@ export function registerProjectRoutes(
     project: Project,
     input: { gitToken?: string; gitTokenVault?: string },
     url?: string | null,
+    /** Writing (push, pull request): a refused GitHub sign-in is said before git is tried. */
+    write = false,
   ): Promise<string | undefined> {
     const name = input.gitTokenVault;
     if (!name) {
       if (input.gitToken) return input.gitToken;
       // No token given: the team's GitHub App installation, for a GitHub repository.
       const remote = url ?? (await deps.projects.git.remoteUrl(project.id));
-      return (await deps.github?.tokenFor(project.teamId, remote)) ?? undefined;
+      const token = (await deps.github?.tokenFor(project.teamId, remote)) ?? undefined;
+      if (!token && write) {
+        const refused = await deps.github?.reconnectMessage(project.teamId, remote);
+        if (refused) throw ZelyqError.badRequest(refused);
+      }
+      return token;
     }
     await deps.vault.requireUse(user, { kind: "team", teamId: project.teamId }, name);
     const value = (await deps.vault.resolve(project.teamId, [name])).get(name);
     if (!value) throw ZelyqError.badRequest(`${name} could not be read from Vault.`);
     return value;
+  }
+
+  /**
+   * A fetch or pull that failed without a token, where the team's GitHub sign-in was refused by
+   * GitHub: that is the reason to say, not "needs a token". (A public repository still works
+   * without one, so this is said only after git failed.)
+   */
+  async function explainRefused(
+    project: Project,
+    token: string | undefined,
+    error: unknown,
+  ): Promise<never> {
+    if (!token) {
+      const remote = await deps.projects.git.remoteUrl(project.id).catch(() => null);
+      const refused = await deps.github?.reconnectMessage(project.teamId, remote);
+      if (refused) throw ZelyqError.badRequest(refused);
+    }
+    throw error;
   }
 
   app.get("/api/templates", async (request) => {
@@ -370,7 +395,10 @@ export function registerProjectRoutes(
       const remote = request.query.url?.trim() || (await deps.projects.git.remoteUrl(project.id));
       if (!remote || !deps.github) return { reaches: false };
       const token = await deps.github.tokenFor(project.teamId, remote).catch(() => null);
-      return { reaches: Boolean(token) };
+      if (token) return { reaches: true };
+      // GitHub stopped accepting the team's sign-in: the Git panel says to connect again.
+      const refused = await deps.github.reconnectMessage(project.teamId, remote);
+      return { reaches: false, ...(refused ? { reconnect: true } : {}) };
     },
   );
 
@@ -402,10 +430,10 @@ export function registerProjectRoutes(
     const user = access.requireUser(request);
     const { project } = await access.requireProject(user, request.params.id, "editor");
     const input = gitFetchSchema.parse(request.body ?? {});
-    const status = await deps.projects.git.fetch(
-      request.params.id,
-      await gitToken(user, project, input),
-    );
+    const token = await gitToken(user, project, input);
+    const status = await deps.projects.git
+      .fetch(request.params.id, token)
+      .catch((error) => explainRefused(project, token, error));
     await access.recordChange(user, {
       teamId: project.teamId,
       projectId: project.id,
@@ -428,10 +456,10 @@ export function registerProjectRoutes(
       .snapshot(request.params.id, "Before pulling from the remote")
       .catch(() => undefined);
 
-    const status = await deps.projects.git.pull(request.params.id, {
-      ...input,
-      gitToken: await gitToken(user, project, input),
-    });
+    const token = await gitToken(user, project, input);
+    const status = await deps.projects.git
+      .pull(request.params.id, { ...input, gitToken: token })
+      .catch((error) => explainRefused(project, token, error));
     await access.recordChange(user, {
       teamId: project.teamId,
       projectId: project.id,
@@ -449,7 +477,7 @@ export function registerProjectRoutes(
     const result = await deps.projects.pushToRemote(
       request.params.id,
       input.gitUrl,
-      await gitToken(user, project, input, input.gitUrl),
+      await gitToken(user, project, input, input.gitUrl, true),
     );
     await access.recordChange(user, {
       teamId: project.teamId,
@@ -482,7 +510,13 @@ export function registerProjectRoutes(
     const user = access.requireUser(request);
     const { project } = await access.requireProject(user, request.params.id, "editor");
     const { gitTokenVault, ...input } = createPullRequestRequestSchema.parse(request.body);
-    const token = await gitToken(user, project, { gitToken: input.gitToken, gitTokenVault });
+    const token = await gitToken(
+      user,
+      project,
+      { gitToken: input.gitToken, gitTokenVault },
+      undefined,
+      true,
+    );
     if (!token) {
       throw ZelyqError.badRequest(
         "Opening a pull request needs a token: paste one, choose one from Vault, or connect the team's GitHub in Team settings → Integrations.",

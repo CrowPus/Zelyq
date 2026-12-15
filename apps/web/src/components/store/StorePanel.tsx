@@ -1025,6 +1025,15 @@ function localesOf(kit: StoreKit): string[] {
 // ------------------------------------------------------------------ App Store Connect app
 
 /** The app a person made in App Store Connect: Zelyq sends to it, and never makes another. */
+/** A language's name in the reader's own language, or its code when the browser cannot say. */
+function languageLabel(locale: string): string {
+  try {
+    return new Intl.DisplayNames(undefined, { type: "language" }).of(locale) ?? locale;
+  } catch {
+    return locale;
+  }
+}
+
 function AppleApp({
   projectId,
   kit,
@@ -1076,9 +1085,26 @@ function AppleApp({
           {t("Bundle id")}: {kit.app.bundleId || t("Not set")}
         </p>
       ) : using ? (
-        <p className="text-sm">
-          {t("Zelyq uses")} <strong>{using.name}</strong> ({using.bundleId})
-        </p>
+        <div className="grid gap-1">
+          <p className="text-sm">
+            {t("Zelyq uses")} <strong>{using.name}</strong> ({using.bundleId})
+          </p>
+          {using.primaryLocale && (
+            <p className="text-sm text-fg-secondary">
+              {t("Its primary language: {language}", {
+                language: `${languageLabel(using.primaryLocale)} (${using.primaryLocale})`,
+              })}
+            </p>
+          )}
+          {using.primaryLocale && using.primaryLocale !== kit.app.primaryLocale && (
+            <p className="text-sm text-fg-secondary">
+              {t(
+                "This page’s main listing ({locale}) goes into that language, so it shows first in App Store Connect.",
+                { locale: kit.app.primaryLocale },
+              )}
+            </p>
+          )}
+        </div>
       ) : (
         <div className="grid gap-3">
           <p className="text-sm">

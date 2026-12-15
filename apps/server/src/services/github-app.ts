@@ -101,6 +101,11 @@ export interface GitHubConnectionSummary {
   manageUrl: string;
   /** A repository can be created here without leaving Zelyq. */
   canCreateRepositories: boolean;
+  /**
+   * GitHub no longer accepts this connection's sign-in (it was withdrawn on GitHub): nothing
+   * works through it until a team admin connects the account again.
+   */
+  needsReconnect?: boolean;
 }
 
 export interface GitHubRepository {
@@ -185,6 +190,7 @@ export function reachableFromGitHub(publicUrl: string | null): boolean {
 export class GitHubAppService {
   private readonly fetch: FetchLike;
   private readonly now: () => number;
+  private readonly log: { warn(object: object, message: string): void } | null;
   private readonly api: string;
   private readonly web: string;
   private readonly publicUrl: string | null;
@@ -204,8 +210,11 @@ export class GitHubAppService {
       now?: () => number;
       api?: string;
       web?: string;
+      /** Where a refused connection is noted: the status GitHub gave, never a token. */
+      log?: { warn(object: object, message: string): void };
     } = {},
   ) {
+    this.log = options.log ?? null;
     this.publicUrl = options.publicUrl ? options.publicUrl.replace(/\/$/, "") : null;
     this.env = options.env ?? process.env;
     this.fetch = options.fetch ?? ((url, init) => fetch(url, init));
@@ -529,14 +538,15 @@ export class GitHubAppService {
   async connections(teamId: string): Promise<GitHubConnectionSummary[]> {
     const oauth = await this.oauthMode();
     if (oauth) {
-      return (await this.userRows(teamId)).map(({ row, blob }) => ({
+      return (await this.userRows(teamId, true)).map(({ row, blob }) => ({
         id: row.id,
         installationId: null,
         account: blob.account,
         createdAt: row.createdAt,
         // Where the person sees Zelyq's access, and asks an organization to allow it.
         manageUrl: `${this.web}/settings/connections/applications/${oauth.clientId}`,
-        canCreateRepositories: true,
+        canCreateRepositories: row.status === "active",
+        ...(row.status === "expired" ? { needsReconnect: true } : {}),
       }));
     }
     return (await this.activeRows(teamId)).map(({ row, blob }) => ({
@@ -555,7 +565,8 @@ export class GitHubAppService {
   async disconnect(teamId: string, connectionId: string): Promise<void> {
     const oauth = await this.oauthMode();
     if (oauth) {
-      const user = (await this.userRows(teamId)).find(({ row }) => row.id === connectionId);
+      // A connection GitHub stopped accepting is disconnected too.
+      const user = (await this.userRows(teamId, true)).find(({ row }) => row.id === connectionId);
       if (!user) throw new ZelyqError("not_found", "That GitHub account is not connected here.");
       await this.store.providerConnections.setConnectionStatus(connectionId, "revoked");
       this.forgetAccess(connectionId);
@@ -1017,13 +1028,17 @@ export class GitHubAppService {
       token,
       scopes,
     };
-    const same = (await this.userRows(teamId)).find(
+    // The same account again, also one GitHub stopped accepting: repaired in place.
+    const same = (await this.userRows(teamId, true)).find(
       ({ blob: one }) => one.account.login.toLowerCase() === user.login.toLowerCase(),
     );
     if (same) {
       await this.store.providerConnections.updateConnectionCredential(same.row.id, {
         encryptedBlob: this.secrets.encrypt(JSON.stringify(blob)),
       });
+      if (same.row.status !== "active") {
+        await this.store.providerConnections.setConnectionStatus(same.row.id, "active");
+      }
       this.forgetAccess(same.row.id);
     } else {
       await this.store.providerConnections.createConnection({
@@ -1038,11 +1053,15 @@ export class GitHubAppService {
     return { teamId, linked: 1 };
   }
 
-  private async userRows(teamId: string) {
+  /**
+   * The team's OAuth connections that work; with `withRefused`, also those GitHub stopped
+   * accepting (status "expired"), for the list a person sees, reconnecting and disconnecting.
+   */
+  private async userRows(teamId: string, withRefused = false) {
     const rows = await this.store.providerConnections.listConnections("github", teamId);
     const out: Array<{ row: (typeof rows)[number]; blob: UserBlob }> = [];
     for (const row of rows) {
-      if (row.status !== "active") continue;
+      if (row.status !== "active" && !(withRefused && row.status === "expired")) continue;
       const plain = this.secrets.decrypt(row.encryptedBlob);
       if (!plain) continue;
       try {
@@ -1053,6 +1072,42 @@ export class GitHubAppService {
       }
     }
     return out;
+  }
+
+  /**
+   * GitHub answered 401 to a connection's token: it was withdrawn there (the person removed
+   * Zelyq, GitHub's limit of ten tokens per person and app, a token found in a public
+   * repository, a password reset). Marked, so the team sees it and connects again, instead of
+   * reading it as "this account cannot push here".
+   */
+  private async refused(row: { id: string }, account: GitHubAccount): Promise<void> {
+    await this.store.providerConnections.setConnectionStatus(row.id, "expired");
+    this.forgetAccess(row.id);
+    this.log?.warn(
+      { connectionId: row.id, account: account.login, status: 401 },
+      "GitHub no longer accepts this connection's sign-in; it needs connecting again",
+    );
+  }
+
+  /**
+   * The accounts whose connection GitHub stopped accepting, for this repository's address:
+   * the reason to say when no token could be found, instead of "needs a token".
+   */
+  async needsReconnect(teamId: string, repoUrl: string | null | undefined): Promise<string[]> {
+    if (!githubRepoOf(repoUrl) || !(await this.oauthMode())) return [];
+    return (await this.userRows(teamId, true))
+      .filter(({ row }) => row.status === "expired")
+      .map(({ blob }) => blob.account.login);
+  }
+
+  /** What to say when no token reached a GitHub repository because a sign-in was refused. */
+  async reconnectMessage(
+    teamId: string,
+    repoUrl: string | null | undefined,
+  ): Promise<string | null> {
+    const accounts = await this.needsReconnect(teamId, repoUrl);
+    if (accounts.length === 0) return null;
+    return `GitHub no longer accepts the team's connection for ${accounts.join(", ")}. A team admin connects it again in Team settings → Integrations → GitHub, or paste a token for this push.`;
   }
 
   private forgetAccess(connectionId: string): void {
@@ -1089,6 +1144,10 @@ export class GitHubAppService {
           `${this.api}/repos/${encodeURIComponent(repo.owner)}/${encodeURIComponent(repo.name)}`,
           { headers: this.headers(blob.token) },
         ).catch(() => null);
+        if (response?.status === 401) {
+          await this.refused(row, blob.account);
+          continue;
+        }
         const body = response?.ok
           ? ((await response.json()) as { permissions?: { push?: boolean } })
           : null;
@@ -1112,6 +1171,10 @@ export class GitHubAppService {
           `${this.api}/user/repos?per_page=100&page=${page}&sort=pushed&affiliation=owner,collaborator,organization_member`,
           { headers: this.headers(blob.token) },
         );
+        if (response.status === 401) {
+          await this.refused(row, blob.account);
+          break;
+        }
         if (!response.ok) break;
         const batch = (await response.json()) as Array<{
           full_name: string;

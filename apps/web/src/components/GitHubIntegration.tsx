@@ -48,6 +48,9 @@ export function GitHubIntegration({ teamId, canManage }: { teamId: string; canMa
   const status = github.data?.status;
   const connections = github.data?.connections ?? [];
   const oauth = status?.mode === "oauth";
+  // GitHub stopped accepting these: listed with a warning, not counted as connected.
+  const working = connections.filter((one) => !one.needsReconnect).length;
+  const refused = connections.length - working;
 
   return (
     <section className="mt-7" id="github">
@@ -112,6 +115,9 @@ export function GitHubIntegration({ teamId, canManage }: { teamId: string; canMa
                         : t("Personal account")}
                     </p>
                   </div>
+                  {connection.needsReconnect && (
+                    <Badge tone="warning">{t("GitHub no longer accepts it")}</Badge>
+                  )}
                   <a
                     href={connection.manageUrl}
                     target="_blank"
@@ -144,11 +150,13 @@ export function GitHubIntegration({ teamId, canManage }: { teamId: string; canMa
             <div className="mt-3 flex flex-wrap items-center gap-3">
               <Button size="sm" onClick={() => connect.mutate()} disabled={connect.isPending}>
                 {connect.isPending ? <Spinner /> : <Plug size={12} strokeWidth={2} />}
-                {connections.length > 0 ? t("Connect another account") : t("Connect GitHub")}
+                {refused > 0
+                  ? t("Connect again")
+                  : connections.length > 0
+                    ? t("Connect another account")
+                    : t("Connect GitHub")}
               </Button>
-              {connections.length > 0 && (
-                <Badge tone="success">{t("{n} connected", { n: connections.length })}</Badge>
-              )}
+              {working > 0 && <Badge tone="success">{t("{n} connected", { n: working })}</Badge>}
             </div>
           ) : (
             connections.length === 0 && (
@@ -156,6 +164,13 @@ export function GitHubIntegration({ teamId, canManage }: { teamId: string; canMa
                 {t("A team admin connects the team’s GitHub here.")}
               </p>
             )
+          )}
+          {refused > 0 && (
+            <p className="mt-2 text-2xs text-warning">
+              {t(
+                "GitHub withdrew Zelyq’s sign-in for an account marked above, so pushing, pull requests and pipelines cannot use it. Press Connect again and sign in to GitHub as that account: the same connection is repaired. GitHub’s Settings → Security log says why it was withdrawn.",
+              )}
+            </p>
           )}
           {oauth && connections.length > 0 && (
             <p className="mt-2 text-2xs text-fg-muted">

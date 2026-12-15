@@ -31,7 +31,10 @@ export function useTeamGitHub(teamId: string | null | undefined) {
       .filter((card) => (card.id === "gitlab" || card.id === "bitbucket") && card.connection)
       .map((card) => (card.id === "gitlab" ? "gitlab.com" : "bitbucket.org")),
   );
-  const connections: GitHubConnection[] = query.data?.connections ?? [];
+  const all: GitHubConnection[] = query.data?.connections ?? [];
+  // One GitHub stopped accepting reaches nothing: listed apart, so pickers leave it out.
+  const connections = all.filter((one) => !one.needsReconnect);
+  const refused = all.filter((one) => one.needsReconnect);
   const oauth = query.data?.status.mode === "oauth";
   return {
     loading: query.isLoading,
@@ -39,6 +42,8 @@ export function useTeamGitHub(teamId: string | null | undefined) {
     /** GitHub can reach this server, so pushes arrive by themselves. */
     webhooks: query.data?.status.webhooks ?? false,
     connections,
+    /** Connections GitHub stopped accepting: connected again in Team settings → Integrations. */
+    refused,
     /** Zelyq adds a push trigger's webhook on GitHub itself. */
     hooks: query.data?.status.hooks ?? false,
     /**
@@ -53,7 +58,8 @@ export function useTeamGitHub(teamId: string | null | undefined) {
       if (host && otherHosts.has(host)) return true;
       const owner = githubOwnerOf(url);
       if (!owner) return false;
-      if (oauth) return connections.length > 0;
+      // A refused sign-in still counts here, so the Git panel asks and can say why.
+      if (oauth) return all.length > 0;
       return connections.some((one) => one.account.login.toLowerCase() === owner);
     },
   };
