@@ -341,7 +341,12 @@ function GitBody({
             <ConnectedNote />
           ) : (
             <>
-              {notReached && <NotReachedNote accounts={github.connections} />}
+              {notReached && (
+                <NotReachedNote
+                  accounts={github.connections}
+                  refused={reach.data?.reconnect ? github.refused : []}
+                />
+              )}
               <TokenField
                 value={token}
                 onChange={setToken}
@@ -557,7 +562,12 @@ function GitBody({
             <ConnectedNote />
           ) : (
             <>
-              {notReached && <NotReachedNote accounts={github.connections} />}
+              {notReached && (
+                <NotReachedNote
+                  accounts={github.connections}
+                  refused={reach.data?.reconnect ? github.refused : []}
+                />
+              )}
               <TokenField
                 value={token}
                 onChange={setToken}
@@ -648,8 +658,28 @@ function ConnectedNote() {
  * commonest reason is a repository on another account. Said, so the token field that
  * follows is not a mystery.
  */
-function NotReachedNote({ accounts }: { accounts: GitHubConnection[] }) {
+function NotReachedNote({
+  accounts,
+  refused,
+}: {
+  accounts: GitHubConnection[];
+  refused: GitHubConnection[];
+}) {
   const names = accounts.map((one) => one.account.login).join(", ");
+  if (refused.length > 0) {
+    // GitHub withdrew the sign-in: connecting again is the answer, not a token.
+    return (
+      <p className="flex items-start gap-1.5 text-2xs text-warning">
+        <BrandIcon brand="github" size={12} className="mt-0.5 shrink-0" />
+        <span>
+          {t(
+            "GitHub no longer accepts the team’s connection for {accounts}. A team admin connects it again in Team settings → Integrations → GitHub. Until then, a token below works for this app.",
+            { accounts: refused.map((one) => one.account.login).join(", ") },
+          )}
+        </span>
+      </p>
+    );
+  }
   return (
     <p className="flex items-start gap-1.5 text-2xs text-fg-secondary">
       <BrandIcon brand="github" size={12} className="mt-0.5 shrink-0 text-fg-muted" />
