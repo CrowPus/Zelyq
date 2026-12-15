@@ -386,6 +386,44 @@ test("look, plan, approve, act, prove: a change happens only once the plan stand
   await assert.rejects(ops.perform(job.id, "look", { environment: "staging" }), /done/);
 });
 
+test("something that worked runs again once a person approves a plan with it again, never on its own", async () => {
+  const job = await ops.startJob(editor, teamId, { request: "Push the listing again" });
+  const inputs = { environment: "production", tag: "listing" };
+  // A second step keeps the job acting after the first is done.
+  const first = await ops.proposePlan(job.id, {
+    steps: [
+      { action: "change", inputs },
+      { action: "change", inputs: { environment: "staging", tag: "later" } },
+    ],
+  });
+  await ops.decidePlan(owner, teamId, job.id, {
+    decision: "approve",
+    planHash: first.job?.planHash as string,
+  });
+  assert.equal((await ops.perform(job.id, "change", inputs)).step?.status, "done");
+
+  // Asked again without a new approval: refused, saying how, with no session to restart.
+  const alone = await ops.perform(job.id, "change", inputs);
+  assert.equal(alone.verdict.rule, 6);
+  const reason = alone.verdict.verdict === "refuse" ? alone.verdict.reason : "";
+  assert.match(reason, /already worked.*approve/);
+  assert.doesNotMatch(reason, /did not work/);
+
+  // The same step in a new plan waits for a person; once approved, it runs again.
+  const second = await ops.proposePlan(job.id, { steps: [{ action: "change", inputs }] });
+  assert.equal(second.job?.stage, "approve");
+  assert.equal((await ops.perform(job.id, "change", inputs)).verdict.verdict, "refuse");
+  await ops.decidePlan(owner, teamId, job.id, {
+    decision: "approve",
+    planHash: second.job?.planHash as string,
+  });
+  const again = await ops.perform(job.id, "change", inputs);
+  assert.equal(again.verdict.verdict, "run");
+  assert.equal(again.step?.status, "done");
+  // And not a third time on that approval.
+  assert.equal((await ops.perform(job.id, "change", inputs)).verdict.verdict, "refuse");
+});
+
 test("frozen, advise-only and own limits are refused; an irreversible step is confirmed by itself", async () => {
   const job = await ops.startJob(editor, teamId, { request: "Tidy up" });
   const refused = await ops.proposePlan(job.id, {

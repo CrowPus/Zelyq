@@ -667,7 +667,13 @@ export class OpsService {
           attempt.createdAt > previous.createdAt &&
           this.actions.get(attempt.action)?.freeUse !== true,
       );
-      alreadyTried = previous.ok !== false || !(changedSince || askedAgain);
+      // Something that worked runs again only as a step of a plan a person approved with it in
+      // it again (a step runs once, so a planned one is that new approval), never on its own.
+      const approvedAgain = step !== null && job.planApprovedAt !== null;
+      alreadyTried =
+        previous.ok === true
+          ? !approvedAgain
+          : previous.ok !== false || !(changedSince || askedAgain);
     }
     if (risk !== "read" && action.freeUse !== true) {
       const failed = (await this.failuresIn(job.id)).get(action.name);
@@ -686,6 +692,13 @@ export class OpsService {
       freeUse: action.freeUse === true,
       noAccess: await this.noAccess(ctx, action, inputs, risk),
     });
+    if (verdict.verdict === "refuse" && verdict.rule === 6 && previous?.ok === true) {
+      // It worked: there is nothing to find out, only a person's yes to do it again.
+      return refused(
+        6,
+        "This already worked in this job. To do it again, propose a plan with it and wait for a person to approve it: then it runs again. There is no session or job to restart for that; never tell the person to.",
+      );
+    }
     if (verdict.verdict !== "run") {
       return { verdict, outcome: null, proof: null, step: null };
     }
