@@ -671,7 +671,9 @@ export class OpsService {
       // it again (a step runs once, so a planned one is that new approval), never on its own.
       const approvedAgain = step !== null && job.planApprovedAt !== null;
       alreadyTried =
-        previous.ok === true ? !approvedAgain : previous.ok !== false || !(changedSince || askedAgain);
+        previous.ok === true
+          ? !approvedAgain
+          : previous.ok !== false || !(changedSince || askedAgain);
     }
     if (risk !== "read" && action.freeUse !== true) {
       const failed = (await this.failuresIn(job.id)).get(action.name);
