@@ -1168,6 +1168,8 @@ export class PipelineService {
   ): Promise<
     | {
         ok: true;
+        /** The link's token again, made from what is stored (for the page's own links). */
+        token: string;
         title: string;
         artifactPath: string;
         files: PackedFile[];
@@ -1176,11 +1178,12 @@ export class PipelineService {
       }
     | { ok: false; reason: "invalid" | "expired" | "gone" }
   > {
+    const signer = this.signer;
     const parts = token.split(".");
     const [artifactId, expiry, signature] = parts;
-    if (parts.length !== 3 || !artifactId || !expiry || !signature || !this.signer)
+    if (parts.length !== 3 || !artifactId || !expiry || !signature || !signer)
       return { ok: false, reason: "invalid" };
-    if (!this.signer.verify("install-link", `${artifactId}.${expiry}`, signature))
+    if (!signer.verify("install-link", `${artifactId}.${expiry}`, signature))
       return { ok: false, reason: "invalid" };
     const expires = Number.parseInt(expiry, 36) * 1000;
     if (!Number.isFinite(expires) || expires < now.getTime())
@@ -1193,8 +1196,10 @@ export class PipelineService {
     if (this.teamStatus && (await this.teamStatus.whyNotRunnable(run.teamId)))
       return { ok: false, reason: "gone" };
     const pipeline = await this.store.pipelines.pipelines.findById(run.pipelineId);
+    const data = `${artifact.id}.${Math.floor(expires / 1000).toString(36)}`;
     return {
       ok: true,
+      token: `${data}.${signer.sign("install-link", data)}`,
       title: `${pipeline?.name ?? "Pipeline"} #${run.number}`,
       artifactPath: artifact.storagePath,
       files: await installableFiles(artifact.storagePath).catch(() => []),

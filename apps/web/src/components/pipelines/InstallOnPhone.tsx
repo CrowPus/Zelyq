@@ -45,12 +45,9 @@ export function InstallOnPhone({
       )}
       size="sm"
       trigger={
-        <button
-          type="button"
-          className="flex items-center gap-1 rounded border border-border-default px-2 py-1 hover:bg-surface-hover"
-        >
+        <Button variant="secondary" size="sm">
           <Smartphone size={12} /> {t("Install on a phone")}
-        </button>
+        </Button>
       }
     >
       <div className="flex flex-col items-center gap-3 text-sm">

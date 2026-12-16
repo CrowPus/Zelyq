@@ -302,33 +302,38 @@ export function registerPipelineRoutes(
   );
 
   // An install link: a phone opens it without signing in (the signature in it is the access).
-  app.get<{ Params: { token: string } }>("/api/install/:token", async (request, reply) => {
-    const target = await pipelines.installTarget(request.params.token);
-    if (!target.ok)
-      return installPage(reply, "This link does not open", installProblem(target.reason), 404);
-    if (target.files.length === 0)
+  app.get<{ Params: { token: string } }>(
+    "/api/install/:token",
+    { config: { rateLimit: { max: 60, timeWindow: "1 minute" } } },
+    async (request, reply) => {
+      const target = await pipelines.installTarget(request.params.token);
+      if (!target.ok)
+        return installPage(reply, "This link does not open", installProblem(target.reason), 404);
+      if (target.files.length === 0)
+        return installPage(
+          reply,
+          "Nothing to install",
+          "<p>This build holds no app a phone can install.</p>",
+          404,
+        );
+      const items = target.files
+        .map((file, index) => {
+          const name = file.name.split("/").pop() ?? file.name;
+          return `<a class="install" href="/api/install/${target.token}/${index}/${encodeURIComponent(name)}" download="${escapeHtml(name)}"><strong>Install ${escapeHtml(name)}</strong><span>${formatSize(file.size)}</span></a>`;
+        })
+        .join("");
       return installPage(
         reply,
-        "Nothing to install",
-        "<p>This build holds no app a phone can install.</p>",
-        404,
-      );
-    const items = target.files
-      .map((file, index) => {
-        const name = file.name.split("/").pop() ?? file.name;
-        return `<a class="install" href="/api/install/${escapeHtml(request.params.token)}/${index}/${encodeURIComponent(name)}" download="${escapeHtml(name)}"><strong>Install ${escapeHtml(name)}</strong><span>${formatSize(file.size)}</span></a>`;
-      })
-      .join("");
-    return installPage(
-      reply,
-      target.title,
-      `<p class="muted">Android app${target.files.length > 1 ? "s" : ""}, built by Zelyq.</p>${items}
+        target.title,
+        `<p class="muted">Android app${target.files.length > 1 ? "s" : ""}, built by Zelyq.</p>${items}
 <ol class="muted"><li>Tap <strong>Install</strong>; the file downloads.</li><li>Open it from the download message. The first time, Android asks to allow installs from your browser: allow it, then go back.</li><li>If Android says the app is not compatible with one already installed, that one was signed with another key: uninstall it first.</li></ol>
 <p class="muted">This link works until ${escapeHtml(target.expiresAt.slice(0, 10))}.</p>`,
-    );
-  });
+      );
+    },
+  );
   app.get<{ Params: { token: string; index: string; file: string } }>(
     "/api/install/:token/:index/:file",
+    { config: { rateLimit: { max: 20, timeWindow: "1 minute" } } },
     async (request, reply) => {
       const target = await pipelines.installTarget(request.params.token);
       if (!target.ok)
