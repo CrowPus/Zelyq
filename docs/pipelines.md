@@ -581,9 +581,10 @@ With an `id:`, later steps read `steps.<id>.outputs.artifact`, `version`, `build
 
 #### Install on a phone: a QR code
 
-An artifact that holds an Android app (an `.apk`, such as a `preview` build) shows
-**Install on a phone** beside it on the run's page. It opens a QR code: scan it with the phone's
-camera, open the link, and tap **Install**. The phone does not sign in to Zelyq: the link carries
+An artifact that holds a phone app shows **Install on a phone** beside it on the run's page: an
+Android `.apk` (such as a `preview` build), or an iPhone `.ipa` built with
+`distribution: internal`. It opens a QR code: scan it with the phone's camera, open the link, and
+tap **Install**. The phone does not sign in to Zelyq: the link carries
 a signature, made with the server's own key, for that one artifact.
 
 - Anyone with the link can install the app, so share it as you would the file. It works for
@@ -594,10 +595,21 @@ a signature, made with the server's own key, for that one artifact.
   cannot load the link.
 - The first time, Android asks to allow installs from the browser. An app signed with another key
   (Expo's, say) must be uninstalled first.
-- Store bundles (`.aab`) and iOS builds are not offered: Google Play installs bundles. An iOS
-  build reaches iPhones through TestFlight: build with `distribution: store` and the App Store
-  Connect key, and the build is uploaded (`upload: true`); testers install it from the TestFlight
-  app once Apple has processed it.
+- Store bundles (`.aab`) are not offered: Google Play installs bundles.
+
+**On an iPhone**, Apple decides which iPhones may install an app, by how it is signed:
+
+- An **internal** (ad hoc) build installs only on the iPhones registered in your Apple Developer
+  account when it was built; the run's log says how many. For another iPhone, add its device ID
+  (UDID) under **Devices** in the Apple Developer account, then build again. An account registers
+  up to 100 iPhones a year.
+- An **App Store** build (`distribution: store`) does not install from a link: it is uploaded to
+  App Store Connect (`upload: true`), and testers install it from the TestFlight app once Apple has
+  processed it. The run's log and the install page say so.
+- iPhones install only from an **https** address with a trusted certificate. Zelyq builds the
+  link from `ZELYQ_PUBLIC_URL` when it is set, else from the address the page was opened at.
+- Open the link in Safari (the Camera does), tap **Install**, then **Install** again in the
+  message: the app appears on the home screen.
 
 Every field:
 

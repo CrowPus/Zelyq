@@ -46,7 +46,7 @@ import { refusedAddress } from "../net-guard.js";
 import type { SettingsService } from "../settings.js";
 import type { VaultService } from "../vault.js";
 import { automaticLocalConcurrency } from "./capacity.js";
-import { forgetUnpacked, installableFiles } from "./installs.js";
+import { forgetUnpacked, installableFiles, iosApp } from "./installs.js";
 import { addJunit, emptySummary } from "./junit.js";
 import { Masker } from "./mask.js";
 import { sendNotification } from "./notify.js";
@@ -2489,6 +2489,24 @@ export class PipelineEngine {
           "system",
           `${artifact.name} holds an app a phone can install: press Install on a phone beside it.`,
         );
+      // An iPhone app installs from a link only when it is signed for the iPhones (ad hoc).
+      for (const file of apps.filter((app) => /\.ipa$/i.test(app.name))) {
+        const ios = await iosApp(target, file).catch(() => null);
+        const name = path.posix.basename(file.name);
+        if (!ios) log.add(null, "system", `${name} is not an iPhone app Zelyq can read.`);
+        else if (ios.signing === "store")
+          log.add(
+            null,
+            "system",
+            `${name} is an App Store build: iPhones install it through TestFlight. For a QR code, build with distribution: internal.`,
+          );
+        else if (ios.signing === "ad-hoc")
+          log.add(
+            null,
+            "system",
+            `${name} installs on the ${ios.devices} iPhone${ios.devices === 1 ? "" : "s"} registered for it. Another iPhone: add it under Devices in your Apple Developer account, then build again.`,
+          );
+      }
     }
   }
 

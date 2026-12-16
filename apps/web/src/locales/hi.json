@@ -2712,7 +2712,7 @@
   "This app is still private to the team that made it, and you are not in that team.": "यह ऐप अभी भी उसे बनाने वाली टीम तक सीमित है, और आप उस टीम में नहीं हैं।",
   "This app now pushes to the new address.": "यह ऐप अब नए पते पर पुश करता है।",
   "This app was not allowed the {0} scope. Ask the person to connect it again with it.": "इस ऐप को {0} स्कोप की अनुमति नहीं दी गई। व्यक्ति से कहें कि इसे उस स्कोप के साथ फिर से कनेक्ट करें।",
-  "This artifact holds no app a phone can install (an .apk file).": "इस आर्टिफ़ैक्ट में ऐसा कोई ऐप नहीं है जिसे फ़ोन इंस्टॉल कर सके (एक .apk फ़ाइल)।",
+  "This artifact holds no app a phone can install (an .apk or .ipa file).": "इस आर्टिफ़ैक्ट में ऐसा कोई ऐप नहीं है जिसे फ़ोन इंस्टॉल कर सके (एक .apk या .ipa फ़ाइल)।",
   "This cannot be undone.": "इसे पूर्ववत नहीं किया जा सकता।",
   "This cannot be undone. Any team where you are the only member is deleted too, along with its projects and their files on disk. You will be refused if you are the last owner of a team that still has members, or the last administrator of this instance.": "इसे पूर्ववत नहीं किया जा सकता। जिस भी टीम में आप अकेले सदस्य हैं, वह भी उसके प्रोजेक्ट और डिस्क पर उनकी फ़ाइलों के साथ हट जाती है। अगर आप ऐसी टीम के आखिरी मालिक हैं जिसमें अब भी सदस्य हैं, या इस इंस्टेंस के आखिरी एडमिनिस्ट्रेटर हैं, तो यह अस्वीकार हो जाएगा।",
   "This changes something: it waits for a person's approval.": "इससे कुछ बदलता है: यह किसी व्यक्ति की मंज़ूरी का इंतज़ार करता है।",

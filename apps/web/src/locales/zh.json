@@ -2712,7 +2712,7 @@
   "This app is still private to the team that made it, and you are not in that team.": "此应用仍仅对创建它的团队开放，而你不在该团队中。",
   "This app now pushes to the new address.": "此应用现在推送到新地址。",
   "This app was not allowed the {0} scope. Ask the person to connect it again with it.": "此应用未被授予 {0} 权限范围。请让对方使用该权限范围重新连接。",
-  "This artifact holds no app a phone can install (an .apk file).": "此制品中没有手机可安装的应用（.apk 文件）。",
+  "This artifact holds no app a phone can install (an .apk or .ipa file).": "此制品中没有手机可安装的应用（.apk 或 .ipa 文件）。",
   "This cannot be undone.": "此操作无法撤销。",
   "This cannot be undone. Any team where you are the only member is deleted too, along with its projects and their files on disk. You will be refused if you are the last owner of a team that still has members, or the last administrator of this instance.": "此操作无法撤销。你作为唯一成员的团队也会被删除，连同其项目及磁盘上的文件。如果你是某个仍有成员的团队的最后一位所有者，或是此实例的最后一位管理员，删除将被拒绝。",
   "This changes something: it waits for a person's approval.": "此操作会更改内容：需要等待人工批准。",

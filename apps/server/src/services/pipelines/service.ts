@@ -1133,7 +1133,7 @@ export class PipelineService {
   signer: Pick<SecretBox, "sign" | "verify"> | null = null;
 
   /**
-   * An address a phone opens without signing in, to install the apps (`.apk`) in an artifact:
+   * An address a phone opens without signing in, to install the apps (`.apk`, `.ipa`) in an artifact:
    * good for INSTALL_LINK_DAYS, or until the artifact is cleaned up. Anyone in the team who can
    * download the artifact can make one; whoever has the address can install the app.
    */
@@ -1148,7 +1148,7 @@ export class PipelineService {
     if (files.length === 0)
       throw new ZelyqError(
         "bad_request",
-        "This artifact holds no app a phone can install (an .apk file).",
+        "This artifact holds no app a phone can install (an .apk or .ipa file).",
       );
     if (!this.signer)
       throw new ZelyqError("internal", "Install links are not set up on this server.");

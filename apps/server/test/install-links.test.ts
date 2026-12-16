@@ -8,10 +8,14 @@ import { gzipSync } from "node:zlib";
 import {
   forgetUnpacked,
   installableFiles,
+  iosApp,
   knownInstallable,
+  parsePlist,
+  readIpa,
   unpackedFile,
 } from "../src/services/pipelines/installs.js";
 import { SecretBox } from "../src/services/secrets.js";
+import { bplist, profile, zip } from "./helpers/ipa.js";
 
 /** Reading the apps out of a kept artifact (a .tar.gz), and the signatures install links carry. */
 
@@ -113,4 +117,89 @@ test("a signature is good only for its own purpose, data and key", () => {
   assert.equal(box.verify("other-purpose", "pa_1.abc", signature), false);
   assert.equal(box.verify("install-link", "pa_1.abc", `${signature}x`), false);
   assert.equal(new SecretBox(randomBytes(32)).verify("install-link", "pa_1.abc", signature), false);
+});
+
+// ------------------------------------------------------------------ iPhone
+
+const info = {
+  CFBundleIdentifier: "com.acme.shop",
+  CFBundleShortVersionString: "1.2.0",
+  CFBundleVersion: "94",
+  CFBundleDisplayName: "Shöp",
+};
+
+test("reads an iPhone app: its id, version, name and who may install it", () => {
+  const adHoc = readIpa(
+    zip({
+      "Payload/Shop.app/Info.plist": bplist(info),
+      "Payload/Shop.app/embedded.mobileprovision": profile(
+        "<key>ProvisionedDevices</key><array><string>00008110-AAA</string><string>00008110-BBB</string></array>",
+      ),
+      "Payload/Shop.app/Shop": randomBytes(2000),
+    }),
+  );
+  assert.deepEqual(adHoc, {
+    bundleId: "com.acme.shop",
+    version: "1.2.0",
+    title: "Shöp",
+    signing: "ad-hoc",
+    devices: 2,
+  });
+
+  // An App Store build: a profile with no devices.
+  const store = readIpa(
+    zip({
+      "Payload/Shop.app/Info.plist": bplist({
+        CFBundleIdentifier: "com.acme.shop",
+        CFBundleName: "Shop",
+      }),
+      "Payload/Shop.app/embedded.mobileprovision": profile(""),
+    }),
+  );
+  assert.equal(store?.signing, "store");
+  assert.equal(store?.title, "Shop");
+  assert.equal(store?.version, "1.0");
+
+  // An enterprise build, with an XML Info.plist.
+  const enterprise = readIpa(
+    zip({
+      "Payload/Shop.app/Info.plist": Buffer.from(
+        `<?xml version="1.0"?><plist version="1.0"><dict><key>CFBundleIdentifier</key><string>com.acme.shop</string><key>UIDeviceFamily</key><array><integer>1</integer></array><key>CFBundleShortVersionString</key><string>2.0</string></dict></plist>`,
+      ),
+      "Payload/Shop.app/embedded.mobileprovision": profile(
+        "<key>ProvisionsAllDevices</key><true/>",
+      ),
+    }),
+  );
+  assert.equal(enterprise?.signing, "enterprise");
+  assert.equal(enterprise?.version, "2.0");
+
+  assert.equal(readIpa(zip({ "readme.txt": Buffer.from("no app") })), null);
+  assert.equal(readIpa(Buffer.from("not a zip at all")), null);
+  assert.equal(parsePlist(Buffer.from("bplist00 broken")), null);
+});
+
+test("an .ipa in an artifact is offered, read once and noted", async () => {
+  const ipa = zip({
+    "Payload/Shop.app/Info.plist": bplist(info),
+    "Payload/Shop.app/embedded.mobileprovision": profile(
+      "<key>ProvisionedDevices</key><array><string>00008110-AAA</string></array>",
+    ),
+  });
+  const file = await archive("ios.tar.gz", [
+    entry("expo-build/ios/shop-1.2.0-94.ipa", ipa),
+    entry("expo-build/android/shop-1.2.0-94.apk", Buffer.from("apk")),
+  ]);
+  const found = await installableFiles(file);
+  assert.deepEqual(
+    found.map((f) => f.name),
+    ["expo-build/ios/shop-1.2.0-94.ipa", "expo-build/android/shop-1.2.0-94.apk"],
+  );
+  const first = found[0];
+  assert.ok(first);
+  const app = await iosApp(file, first);
+  assert.equal(app?.devices, 1);
+  // Noted: read again from the note, even with the unpacked file gone.
+  await fs.rm(await unpackedFile(file, first));
+  assert.deepEqual(await iosApp(file, first), app);
 });

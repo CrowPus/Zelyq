@@ -455,7 +455,7 @@
   "This app is not registered with Zelyq.",
   "This app is still private to the team that made it, and you are not in that team.",
   "This app was not allowed the {0} scope. Ask the person to connect it again with it.",
-  "This artifact holds no app a phone can install (an .apk file).",
+  "This artifact holds no app a phone can install (an .apk or .ipa file).",
   "This changes something: it waits for a person's approval.",
   "This conversation has already generated {0} images, its limit. Reuse one of them, or start a new conversation.",
   "This conversation has already generated {0} video{1}, its limit. Reuse one with place_video, or start a new conversation.",
