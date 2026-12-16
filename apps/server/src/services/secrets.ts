@@ -1,4 +1,10 @@
-import { createCipheriv, createDecipheriv, randomBytes } from "node:crypto";
+import {
+  createCipheriv,
+  createDecipheriv,
+  createHmac,
+  randomBytes,
+  timingSafeEqual,
+} from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 
@@ -51,6 +57,22 @@ export class SecretBox {
     } catch {
       return null;
     }
+  }
+
+  /**
+   * A signature for `data`, made with a key of its own for each purpose (derived from this one),
+   * so a value signed for one use is never accepted for another. Survives restarts, as the key does.
+   */
+  sign(purpose: string, data: string): string {
+    const key = createHmac("sha256", this.key).update(`zelyq:${purpose}`).digest();
+    return createHmac("sha256", key).update(data).digest("base64url").slice(0, 32);
+  }
+
+  /** Whether `signature` is `sign(purpose, data)`, compared in constant time. */
+  verify(purpose: string, data: string, signature: string): boolean {
+    const expected = Buffer.from(this.sign(purpose, data));
+    const given = Buffer.from(signature);
+    return expected.length === given.length && timingSafeEqual(expected, given);
   }
 }
 

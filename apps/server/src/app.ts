@@ -440,6 +440,7 @@ export async function buildServer(config: ServerConfig): Promise<ZelyqServer> {
   pipelines.teamStatus = teamStatus;
   pipelines.plugins = pipelinePlugins;
   pipelines.githubToken = (teamId, repo) => gitHosts.tokenFor(teamId, repo);
+  pipelines.signer = secrets;
   const pipelineTriggers = new PipelineTriggerService(
     store,
     access,

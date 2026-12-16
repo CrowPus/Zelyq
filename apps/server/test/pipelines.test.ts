@@ -332,6 +332,70 @@ stages:
   );
 });
 
+test("an app in an artifact installs on a phone from a signed link, without signing in", async () => {
+  const id = await createPipeline(`name: Phone build
+runs-on: local
+artifacts:
+  - name: android-build
+    path: build
+stages:
+  - name: Build
+    steps:
+      - run: mkdir -p build/android && printf 'PK-not-really-an-apk' > build/android/shop-1.0.0-7.apk && echo notes > build/notes.txt
+`);
+  const { run } = await runToEnd(id);
+  assert.equal(run.status, "passed");
+  const artifact = run.artifacts[0];
+  assert.deepEqual(artifact.installable, ["shop-1.0.0-7.apk"]);
+
+  const made = await call(viewer, "POST", team(`/pipeline-artifacts/${artifact.id}/install-link`));
+  assert.equal(made.statusCode, 200, made.body);
+  const link = made.json() as { path: string; expiresAt: string; files: string[] };
+  assert.match(link.path, /^\/api\/install\/[^/]+$/);
+  assert.deepEqual(link.files, ["shop-1.0.0-7.apk"]);
+
+  // No cookie: the phone is not signed in.
+  const page = await server.app.inject({ method: "GET", url: link.path });
+  assert.equal(page.statusCode, 200, page.body);
+  assert.match(page.headers["content-type"] as string, /text\/html/);
+  assert.match(page.body, /Install shop-1\.0\.0-7\.apk/);
+  const href = /href="([^"]+)"/.exec(page.body)?.[1];
+  assert.ok(href);
+  const file = await server.app.inject({ method: "GET", url: href });
+  assert.equal(file.statusCode, 200);
+  assert.equal(file.headers["content-type"], "application/vnd.android.package-archive");
+  assert.equal(file.body, "PK-not-really-an-apk");
+  // Served again from what was unpacked the first time.
+  assert.equal(
+    (await server.app.inject({ method: "GET", url: href })).body,
+    "PK-not-really-an-apk",
+  );
+
+  // A changed address, or another artifact's id under this signature, opens nothing.
+  const tampered = link.path.replace(/.$/, (last) => (last === "A" ? "B" : "A"));
+  assert.equal((await server.app.inject({ method: "GET", url: tampered })).statusCode, 404);
+  const [, , , token] = link.path.split("/");
+  const [, expiry, signature] = (token ?? "").split(".");
+  const forged = `/api/install/someone-elses.${expiry}.${signature}`;
+  assert.equal((await server.app.inject({ method: "GET", url: forged })).statusCode, 404);
+
+  // An artifact with no app has no link.
+  const plain = await createPipeline(`name: No phone build
+runs-on: local
+artifacts:
+  - name: dist
+    path: dist
+stages:
+  - name: Build
+    steps:
+      - run: mkdir -p dist && echo built > dist/out.txt
+`);
+  const other = (await runToEnd(plain)).run.artifacts[0];
+  assert.deepEqual(other.installable, []);
+  const refused = await call(owner, "POST", team(`/pipeline-artifacts/${other.id}/install-link`));
+  assert.equal(refused.statusCode, 400, refused.body);
+});
+
 test("a push webhook runs only with the right signature and for a listed branch", async () => {
   const id = await createPipeline(
     "name: Pushed\nruns-on: local\nstages:\n  - name: A\n    steps:\n      - run: echo pushed\n",

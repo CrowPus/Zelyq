@@ -362,7 +362,8 @@ notify:
   steps, only when something failed.
 - **continue-on-error** lets a failing step fail without failing the run.
 - **artifacts** are folders or files kept after the run (even a failed one), each as a `.tar.gz`
-  to download from the run's page, up to 512 MB each.
+  to download from the run's page, up to 512 MB each. One that holds an Android app (`.apk`)
+  also has **Install on a phone**: see [Install on a phone](#install-on-a-phone-a-qr-code).
 - **notify** posts how the run ended to a webhook: Slack, Discord, Mattermost, or any URL that
   accepts JSON. It sends nothing to this machine's own addresses.
 
@@ -577,6 +578,21 @@ artifacts:
 
 With an `id:`, later steps read `steps.<id>.outputs.artifact`, `version`, `build_number`,
 `fingerprint` and `profile`.
+
+#### Install on a phone: a QR code
+
+An artifact that holds an Android app (an `.apk`, such as a `preview` build) shows
+**Install on a phone** beside it on the run's page. It opens a QR code: scan it with the phone's
+camera, open the link, and tap **Install**. The phone does not sign in to Zelyq: the link carries
+a signature, made with the server's own key, for that one artifact.
+
+- Anyone with the link can install the app, so share it as you would the file. It works for
+  **7 days**, or until the artifact is cleaned up ([keep](#keeping-runs)); press the
+  button again for a new one.
+- The first time, Android asks to allow installs from the browser. An app signed with another key
+  (Expo's, say) must be uninstalled first.
+- Store bundles (`.aab`) and iOS builds are not offered: Google Play installs bundles, and an iOS
+  build installs through TestFlight or Xcode.
 
 Every field:
 
