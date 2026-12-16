@@ -8,6 +8,7 @@ import { runMigrations } from "@zelyq/db";
 import { containerEngineAvailable } from "@zelyq/runtime";
 import { buildServer, type ZelyqServer } from "../src/app.js";
 import type { ServerConfig } from "../src/config.js";
+import { adHocIpa } from "./helpers/ipa.js";
 import { type SshServer, sshImageAvailable, startSshServer } from "./helpers/ssh-server.js";
 
 /**
@@ -394,6 +395,53 @@ stages:
   assert.deepEqual(other.installable, []);
   const refused = await call(owner, "POST", team(`/pipeline-artifacts/${other.id}/install-link`));
   assert.equal(refused.statusCode, 400, refused.body);
+});
+
+test("an iPhone app installs from Apple's manifest, on an https address only", async () => {
+  const ipa = adHocIpa(3).toString("base64");
+  const id = await createPipeline(`name: iPhone build
+runs-on: local
+artifacts:
+  - name: ios-build
+    path: build
+stages:
+  - name: Build
+    steps:
+      - run: node -e "const fs = require('fs'); fs.mkdirSync('build/ios', {recursive:true}); fs.writeFileSync('build/ios/shop-1.2.0-94.ipa', Buffer.from(process.argv[1], 'base64'))" ${ipa}
+`);
+  const { run, log } = await runToEnd(id);
+  assert.equal(run.status, "passed", log);
+  assert.match(log, /installs on the 3 iPhones registered for it/);
+  const artifact = run.artifacts[0];
+  assert.deepEqual(artifact.installable, ["shop-1.2.0-94.ipa"]);
+  const link = (
+    await call(viewer, "POST", team(`/pipeline-artifacts/${artifact.id}/install-link`))
+  ).json() as { path: string };
+
+  // This server is on http: an iPhone would refuse, and the page says so instead of a button.
+  const page = await server.app.inject({ method: "GET", url: link.path });
+  assert.equal(page.statusCode, 200, page.body);
+  assert.match(page.body, /iPhones install apps only from an https address/);
+  assert.doesNotMatch(page.body, /itms-services/);
+
+  const manifest = await server.app.inject({ method: "GET", url: `${link.path}/0/manifest.plist` });
+  assert.equal(manifest.statusCode, 200, manifest.body);
+  assert.match(manifest.headers["content-type"] as string, /application\/xml/);
+  assert.match(manifest.body, /<key>bundle-identifier<\/key><string>com\.acme\.shop<\/string>/);
+  assert.match(manifest.body, /<key>bundle-version<\/key><string>1\.2\.0<\/string>/);
+  const ipaUrl = /<key>url<\/key><string>([^<]+)<\/string>/.exec(manifest.body)?.[1];
+  assert.ok(ipaUrl);
+  const download = await server.app.inject({ method: "GET", url: new URL(ipaUrl).pathname });
+  assert.equal(download.statusCode, 200);
+  assert.equal(download.headers["content-type"], "application/octet-stream");
+  assert.equal(download.rawPayload.toString("base64"), ipa);
+
+  // A changed address has no manifest either.
+  const tampered = link.path.replace(/.$/, (last) => (last === "A" ? "B" : "A"));
+  assert.equal(
+    (await server.app.inject({ method: "GET", url: `${tampered}/0/manifest.plist` })).statusCode,
+    404,
+  );
 });
 
 test("a push webhook runs only with the right signature and for a listed branch", async () => {

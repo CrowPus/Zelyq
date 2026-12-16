@@ -1265,6 +1265,7 @@ export async function buildServer(config: ServerConfig): Promise<ZelyqServer> {
   });
   registerPipelineRoutes(app, {
     access,
+    ...(config.publicUrl ? { publicUrl: config.publicUrl } : {}),
     pipelines,
     runners,
     keys: sshKeys,

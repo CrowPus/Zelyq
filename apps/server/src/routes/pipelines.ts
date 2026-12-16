@@ -9,7 +9,12 @@ import {
 import type { FastifyInstance, FastifyReply } from "fastify";
 import { z } from "zod";
 import type { AccessControl } from "../services/access.js";
-import { unpackedFile } from "../services/pipelines/installs.js";
+import {
+  type IosApp,
+  iosApp,
+  type PackedFile,
+  unpackedFile,
+} from "../services/pipelines/installs.js";
 import type { TeamSshKeyService } from "../services/pipelines/keys.js";
 import {
   MAX_PLUGIN_PACKAGE_BYTES,
@@ -48,6 +53,8 @@ export function registerPipelineRoutes(
     plugins: PipelinePluginService;
     /** Outside tools' tokens on the run API's address. */
     appApi?: AppApiDeps;
+    /** The address phones reach Zelyq at, for iPhone install links (else the request's own). */
+    publicUrl?: string;
   },
 ): void {
   const { access, pipelines, runners, keys, triggers, serviceKeys, plugins } = deps;
@@ -316,19 +323,84 @@ export function registerPipelineRoutes(
           "<p>This build holds no app a phone can install.</p>",
           404,
         );
-      const items = target.files
-        .map((file, index) => {
-          const name = file.name.split("/").pop() ?? file.name;
-          return `<a class="install" href="/api/install/${target.token}/${index}/${encodeURIComponent(name)}" download="${escapeHtml(name)}"><strong>Install ${escapeHtml(name)}</strong><span>${formatSize(file.size)}</span></a>`;
-        })
-        .join("");
+      const base = (deps.publicUrl ?? `${request.protocol}://${request.host}`).replace(/\/+$/, "");
+      const secure = base.startsWith("https://");
+      const items: string[] = [];
+      let android = false;
+      let iphone = false;
+      for (const [index, file] of target.files.entries()) {
+        const name = file.name.split("/").pop() ?? file.name;
+        const href = `/api/install/${target.token}/${index}/${encodeURIComponent(name)}`;
+        if (!isIpa(file)) {
+          android = true;
+          items.push(
+            `<a class="install" href="${href}" download="${escapeHtml(name)}"><strong>Install ${escapeHtml(name)}</strong><span>Android · ${formatSize(file.size)}</span></a>`,
+          );
+          continue;
+        }
+        iphone = true;
+        const app = await iosApp(target.artifactPath, file).catch(() => null);
+        if (!app) {
+          items.push(
+            `<p class="note">${escapeHtml(name)} is not an iPhone app Zelyq can read.</p>`,
+          );
+        } else if (app.signing === "store") {
+          items.push(
+            `<p class="note"><strong>${escapeHtml(app.title)} ${escapeHtml(app.version)}</strong> is an App Store build: iPhones install it through TestFlight, not from a link. For a link, build with <code>distribution: internal</code>.</p>`,
+          );
+        } else if (!secure) {
+          items.push(
+            `<p class="note"><strong>${escapeHtml(app.title)} ${escapeHtml(app.version)}</strong>: iPhones install apps only from an https address. Open Zelyq at its https address and make the link there.</p>`,
+          );
+        } else {
+          const manifest = `${base}/api/install/${target.token}/${index}/manifest.plist`;
+          const who =
+            app.signing === "enterprise"
+              ? "any iPhone"
+              : `the ${app.devices} iPhone${app.devices === 1 ? "" : "s"} registered for it`;
+          items.push(
+            `<a class="install" href="itms-services://?action=download-manifest&amp;url=${encodeURIComponent(manifest)}"><strong>Install ${escapeHtml(app.title)} ${escapeHtml(app.version)}</strong><span>iPhone · for ${who} · ${formatSize(file.size)}</span></a>`,
+          );
+        }
+      }
+      const kind = android && iphone ? "Apps" : iphone ? "iPhone app" : "Android app";
+      const steps = [
+        android
+          ? `<p class="muted"><strong>Android</strong></p><ol class="muted"><li>Tap <strong>Install</strong>; the file downloads.</li><li>Open it from the download message. The first time, Android asks to allow installs from your browser: allow it, then go back.</li><li>If Android says the app is not compatible with one already installed, that one was signed with another key: uninstall it first.</li></ol>`
+          : "",
+        iphone
+          ? `<p class="muted"><strong>iPhone</strong></p><ol class="muted"><li>Open this page in Safari (the Camera opens it there).</li><li>Tap <strong>Install</strong>, then <strong>Install</strong> in the message. The app appears on the home screen.</li><li>If the iPhone says it cannot install the app, it is not one of the iPhones registered for this build: add it under Devices in your Apple Developer account, then build again.</li></ol>`
+          : "",
+      ].join("");
       return installPage(
         reply,
         target.title,
-        `<p class="muted">Android app${target.files.length > 1 ? "s" : ""}, built by Zelyq.</p>${items}
-<ol class="muted"><li>Tap <strong>Install</strong>; the file downloads.</li><li>Open it from the download message. The first time, Android asks to allow installs from your browser: allow it, then go back.</li><li>If Android says the app is not compatible with one already installed, that one was signed with another key: uninstall it first.</li></ol>
+        `<p class="muted">${kind}${target.files.length > 1 && kind !== "Apps" ? "s" : ""}, built by Zelyq.</p>${items.join("")}
+${steps}
 <p class="muted">This link works until ${escapeHtml(target.expiresAt.slice(0, 10))}.</p>`,
       );
+    },
+  );
+  // What an iPhone reads before it installs an app: where the .ipa is, and what it is.
+  app.get<{ Params: { token: string; index: string } }>(
+    "/api/install/:token/:index/manifest.plist",
+    { config: { rateLimit: { max: 20, timeWindow: "1 minute" } } },
+    async (request, reply) => {
+      const target = await pipelines.installTarget(request.params.token);
+      if (!target.ok) return reply.code(404).send();
+      const index = Number.parseInt(request.params.index, 10);
+      const file = target.files[index];
+      const app =
+        file && isIpa(file) ? await iosApp(target.artifactPath, file).catch(() => null) : null;
+      if (!file || !app || app.signing === "store") return reply.code(404).send();
+      const base = (deps.publicUrl ?? `${request.protocol}://${request.host}`).replace(/\/+$/, "");
+      const name = file.name.split("/").pop() ?? "app.ipa";
+      const url = `${base}/api/install/${target.token}/${index}/${encodeURIComponent(name)}`;
+      reply
+        .type("application/xml; charset=utf-8")
+        .header("cache-control", "private, no-store")
+        .header("x-robots-tag", "noindex");
+      return iosManifest(app, url);
     },
   );
   app.get<{ Params: { token: string; index: string; file: string } }>(
@@ -347,8 +419,11 @@ export function registerPipelineRoutes(
           404,
         );
       const unpacked = await unpackedFile(target.artifactPath, file);
-      const name = (file.name.split("/").pop() ?? "app.apk").replace(/[^A-Za-z0-9._-]+/g, "-");
-      reply.header("content-type", "application/vnd.android.package-archive");
+      const name = (file.name.split("/").pop() ?? "app").replace(/[^A-Za-z0-9._-]+/g, "-");
+      reply.header(
+        "content-type",
+        isIpa(file) ? "application/octet-stream" : "application/vnd.android.package-archive",
+      );
       reply.header("content-length", String(file.size));
       reply.header("content-disposition", `attachment; filename="${name}"`);
       reply.header("cache-control", "private, no-store");
@@ -626,6 +701,36 @@ function formatSize(bytes: number): string {
     : `${Math.max(1, Math.round(bytes / 1024))} KB`;
 }
 
+const isIpa = (file: PackedFile) => /\.ipa$/i.test(file.name);
+
+/** Apple's install manifest for an `.ipa` (what an `itms-services://` link points to). */
+function iosManifest(app: IosApp, url: string): string {
+  const string = (value: string) => `<string>${escapeHtml(value)}</string>`;
+  return `<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>items</key>
+  <array>
+    <dict>
+      <key>assets</key>
+      <array>
+        <dict><key>kind</key><string>software-package</string><key>url</key>${string(url)}</dict>
+      </array>
+      <key>metadata</key>
+      <dict>
+        <key>bundle-identifier</key>${string(app.bundleId)}
+        <key>bundle-version</key>${string(app.version)}
+        <key>kind</key><string>software</string>
+        <key>title</key>${string(app.title)}
+      </dict>
+    </dict>
+  </array>
+</dict>
+</plist>
+`;
+}
+
 function installProblem(reason: "invalid" | "expired" | "gone"): string {
   return {
     invalid: "<p>The address is not complete. Scan the QR code on the run's page again.</p>",
@@ -653,6 +758,7 @@ main{max-width:460px;margin:6vh auto;background:#fff;border:1px solid #e4e4e1;bo
 h1{font-size:21px;margin:0 0 6px}p{margin:0 0 14px}.muted{color:#55554f;font-size:14px}ol{padding-left:20px;margin:18px 0}li{margin-bottom:6px}
 .install{display:flex;flex-direction:column;gap:2px;margin:10px 0;padding:14px 16px;border-radius:10px;background:#1a1a19;color:#fbfbfa;text-decoration:none}
 .install span{font-size:13px;opacity:.75}
-@media (prefers-color-scheme:dark){body{background:#0e0e0e;color:#ededec}main{background:#161616;border-color:#2a2a28}.muted{color:#a1a19c}.install{background:#ededec;color:#0e0e0e}}
+.note{font-size:14px;padding:12px 14px;border-radius:10px;background:#f1f1ef}code{font-size:13px}
+@media (prefers-color-scheme:dark){body{background:#0e0e0e;color:#ededec}main{background:#161616;border-color:#2a2a28}.muted{color:#a1a19c}.install{background:#ededec;color:#0e0e0e}.note{background:#1f1f1e}}
 </style></head><body><main><h1>${escapeHtml(title)}</h1>${body}</main></body></html>`;
 }

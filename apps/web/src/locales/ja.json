@@ -2712,7 +2712,7 @@
   "This app is still private to the team that made it, and you are not in that team.": "このアプリは作成したチーム内でまだ非公開で、あなたはそのチームに所属していません。",
   "This app now pushes to the new address.": "このアプリは今後、新しいアドレスにプッシュします。",
   "This app was not allowed the {0} scope. Ask the person to connect it again with it.": "このアプリにはスコープ {0} が許可されていません。そのスコープで接続し直すよう本人に依頼してください。",
-  "This artifact holds no app a phone can install (an .apk file).": "この成果物には、スマートフォンにインストールできるアプリ（.apk ファイル）がありません。",
+  "This artifact holds no app a phone can install (an .apk or .ipa file).": "この成果物には、スマートフォンにインストールできるアプリ（.apk または .ipa ファイル）がありません。",
   "This cannot be undone.": "元に戻すことはできません。",
   "This cannot be undone. Any team where you are the only member is deleted too, along with its projects and their files on disk. You will be refused if you are the last owner of a team that still has members, or the last administrator of this instance.": "元に戻すことはできません。あなたが唯一のメンバーであるチームも、そのプロジェクトとディスク上のファイルとともに削除されます。まだメンバーがいるチームの最後のオーナーである場合や、このインスタンスの最後の管理者である場合は拒否されます。",
   "This changes something: it waits for a person's approval.": "これは変更を伴うため、人の承認を待ちます。",

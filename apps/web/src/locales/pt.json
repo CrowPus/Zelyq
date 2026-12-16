@@ -2712,7 +2712,7 @@
   "This app is still private to the team that made it, and you are not in that team.": "Este aplicativo ainda é privado para a equipe que o criou, e você não faz parte dessa equipe.",
   "This app now pushes to the new address.": "Este app agora faz push para o novo endereço.",
   "This app was not allowed the {0} scope. Ask the person to connect it again with it.": "Este aplicativo não recebeu permissão para o escopo {0}. Peça à pessoa para conectá-lo novamente com ele.",
-  "This artifact holds no app a phone can install (an .apk file).": "Este artefato não contém nenhum app que um celular possa instalar (um arquivo .apk).",
+  "This artifact holds no app a phone can install (an .apk or .ipa file).": "Este artefato não contém nenhum app que um celular possa instalar (um arquivo .apk ou .ipa).",
   "This cannot be undone.": "Isso não pode ser desfeito.",
   "This cannot be undone. Any team where you are the only member is deleted too, along with its projects and their files on disk. You will be refused if you are the last owner of a team that still has members, or the last administrator of this instance.": "Isso não pode ser desfeito. Qualquer equipe em que você é o único membro também é excluída, junto com os projetos e os arquivos deles no disco. A exclusão será recusada se você for o último proprietário de uma equipe que ainda tem membros, ou o último administrador desta instância.",
   "This changes something: it waits for a person's approval.": "Isto altera algo: aguarda a aprovação de uma pessoa.",
