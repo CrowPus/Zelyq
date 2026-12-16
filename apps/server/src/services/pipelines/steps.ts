@@ -4,14 +4,20 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { PassThrough, type Readable } from "node:stream";
 import {
+  decideBuildNumber,
   deployOptionsFrom,
+  describeExpoPlan,
+  expoAppFacts,
+  expoBuildPlan,
   type PipelineFile,
   type PipelineShell,
   type PipelineStep,
   type PipelineTool,
   type PluginManifest,
+  parseEasJson,
   parsePluginRef,
   pluginInputProblems,
+  resolveEasProfile,
   stepKind,
   vaultReferenceName,
 } from "@zelyq/core";
@@ -105,6 +111,15 @@ export interface StepContext {
   ): Promise<{ path: string; label: string } | { error: string }>;
   archive(projectId: string): Promise<Buffer>;
   appId(app: string): Promise<string>;
+  /**
+   * A number Zelyq keeps for the team between runs (an app's build number):
+   * `decide` gets what is kept (null: nothing yet) and says what to keep.
+   * One at a time per key.
+   */
+  count<T>(
+    key: string,
+    decide: (stored: number | null) => { keep: number | null; result: T },
+  ): Promise<T>;
   /** A plugin the run's team installed, at that version. */
   findPlugin(
     pluginId: string,
@@ -127,6 +142,8 @@ export async function runStepKind(context: StepContext): Promise<StepResult> {
       return docker(context);
     case "store-build":
       return storeBuild(context);
+    case "expo-build":
+      return expoBuild(context);
     case "deploy":
       return deploy(context);
     case "download":
@@ -270,7 +287,7 @@ function slug(value: string): string {
 async function cache(context: StepContext): Promise<StepResult> {
   const wanted = context.step.cache;
   if (!wanted) return FAILED;
-  const { machine, run, file } = context;
+  const { machine } = context;
   const name =
     wanted.path
       .replace(/^~[\\/]/, "")
@@ -285,13 +302,8 @@ async function cache(context: StepContext): Promise<StepResult> {
     return FAILED;
   }
 
-  // Where the folder is on the machine, and what decides its key.
+  // What decides its key.
   const windows = machine.os === "windows";
-  const target = wanted.path.startsWith("~")
-    ? windows
-      ? `$env:USERPROFILE${wanted.path.slice(1).replaceAll("/", "\\")}`
-      : `$HOME${wanted.path.slice(1)}`
-    : join(machine, context.dir, wanted.path);
   const hashes = await context.exec(
     shellCommand(windows ? "powershell" : "sh"),
     windows
@@ -320,14 +332,39 @@ async function cache(context: StepContext): Promise<StepResult> {
     context.system(`None of ${keyFiles.join(", ")} is in the step's folder; nothing to cache.`);
     return OK;
   }
+  return keepFolder(context, wanted.path, lines);
+}
+
+/**
+ * Restores a folder an earlier run kept under the key these lines make, or
+ * keeps it once the run passes: the cache step's work, and expo-build's.
+ */
+async function keepFolder(
+  context: StepContext,
+  folder: string,
+  lines: string[],
+): Promise<StepResult> {
+  const { machine, run, file } = context;
+  const windows = machine.os === "windows";
+  const name =
+    folder
+      .replace(/^~[\\/]/, "")
+      .split(/[\\/]/)
+      .filter(Boolean)
+      .pop() ?? folder;
+  const target = folder.startsWith("~")
+    ? windows
+      ? `$env:USERPROFILE${folder.slice(1).replaceAll("/", "\\")}`
+      : `$HOME${folder.slice(1)}`
+    : join(machine, context.dir, folder);
   const key = createHash("sha256")
-    .update([machine.os, wanted.path, ...lines.sort()].join("\n"))
+    .update([machine.os, folder, ...lines.sort()].join("\n"))
     .digest("hex")
     .slice(0, 24);
   const defaultScope = slug(file.source?.ref ?? "default");
   const scope = slug(run.branch ?? file.source?.ref ?? "default");
   const scopes = scope === defaultScope ? [scope] : [scope, defaultScope];
-  const entry = (s: string) => [run.pipelineId, s, slug(wanted.path), `${key}.tar.gz`];
+  const entry = (s: string) => [run.pipelineId, s, slug(folder), `${key}.tar.gz`];
 
   // The archive holds just that folder, by its name, under its parent.
   const parentOf = `"$(dirname ${target.startsWith("$HOME") ? `"${target}"` : sq(target)})"`;
@@ -343,35 +380,35 @@ async function cache(context: StepContext): Promise<StepResult> {
     );
     if (restore.ended) return restore;
     if (restore.code !== 0) {
-      context.system(`Could not restore the cache of ${wanted.path}; going on without it.`);
+      context.system(`Could not restore the cache of ${folder}; going on without it.`);
     }
     const hit = restore.stdout.trim();
     if (hit) {
       context.system(
-        `Cache hit: ${wanted.path}${hit.includes(`${sep(machine)}${defaultScope}${sep(machine)}`) && scope !== defaultScope ? ` (from ${file.source?.ref ?? "default"})` : ""}.`,
+        `Cache hit: ${folder}${hit.includes(`${sep(machine)}${defaultScope}${sep(machine)}`) && scope !== defaultScope ? ` (from ${file.source?.ref ?? "default"})` : ""}.`,
       );
       return OK;
     }
-    context.system(`Cache miss: ${wanted.path}. It will be saved if the run passes.`);
+    context.system(`Cache miss: ${folder}. It will be saved if the run passes.`);
     const destination = candidates[0] as string;
     context.state.post.push(async (onMachine, log) => {
-      const folder = join(onMachine, root, ...entry(scope).slice(0, 3));
+      const keptIn = join(onMachine, root, ...entry(scope).slice(0, 3));
       // Sent as the shell's input, so no quoting through cmd.exe or ssh.
       const saved = await onMachine
         .exec(shellCommand(windows ? "powershell" : "sh"), {
-          stdin: cacheSaveScript(machine.os, target, base, folder, destination),
+          stdin: cacheSaveScript(machine.os, target, base, keptIn, destination),
         })
         .catch(() => ({ code: 1 }));
       log.add(
         null,
         "system",
         saved.code === 0
-          ? `Saved the cache of ${wanted.path}.`
+          ? `Saved the cache of ${folder}.`
           : saved.code === 3
-            ? `The cache of ${wanted.path} was not saved: there is no such folder.`
+            ? `The cache of ${folder} was not saved: there is no such folder.`
             : saved.code === 4
-              ? `The cache of ${wanted.path} was not saved: it is larger than 2 GB.`
-              : `The cache of ${wanted.path} could not be saved.`,
+              ? `The cache of ${folder} was not saved: it is larger than 2 GB.`
+              : `The cache of ${folder} could not be saved.`,
       );
     });
     return OK;
@@ -390,11 +427,11 @@ async function cache(context: StepContext): Promise<StepResult> {
     if (restored.ended) return restored;
     if (restored.code === 0) {
       await fs.utimes(candidate, new Date(), new Date()).catch(() => undefined);
-      context.system(`Cache hit: ${wanted.path} (${formatBytes(stat.size)}).`);
+      context.system(`Cache hit: ${folder} (${formatBytes(stat.size)}).`);
       return OK;
     }
   }
-  context.system(`Cache miss: ${wanted.path}. It will be saved if the run passes.`);
+  context.system(`Cache miss: ${folder}. It will be saved if the run passes.`);
   const destination = candidates[0] as string;
   context.state.post.push(async (onMachine, log) => {
     await fs.mkdir(path.dirname(destination), { recursive: true });
@@ -422,27 +459,27 @@ async function cache(context: StepContext): Promise<StepResult> {
         null,
         "system",
         tooBig.signal.aborted
-          ? `The cache of ${wanted.path} was not saved: it is larger than 2 GB.`
+          ? `The cache of ${folder} was not saved: it is larger than 2 GB.`
           : packed.code === 3
-            ? `The cache of ${wanted.path} was not saved: there is no such folder.`
-            : `The cache of ${wanted.path} could not be saved.`,
+            ? `The cache of ${folder} was not saved: there is no such folder.`
+            : `The cache of ${folder} could not be saved.`,
       );
       return;
     }
     await fs.rename(part, destination);
-    const folder = path.dirname(destination);
+    const keptIn = path.dirname(destination);
     const kept = await Promise.all(
-      (await fs.readdir(folder))
+      (await fs.readdir(keptIn))
         .filter((entryName) => entryName.endsWith(".tar.gz"))
         .map(async (entryName) => ({
-          file: path.join(folder, entryName),
-          at: (await fs.stat(path.join(folder, entryName))).mtimeMs,
+          file: path.join(keptIn, entryName),
+          at: (await fs.stat(path.join(keptIn, entryName))).mtimeMs,
         })),
     );
     for (const old of kept.sort((a, b) => b.at - a.at).slice(KEEP_CACHES)) {
       await fs.rm(old.file, { force: true });
     }
-    log.add(null, "system", `Saved the cache of ${wanted.path} (${formatBytes(size)}).`);
+    log.add(null, "system", `Saved the cache of ${folder} (${formatBytes(size)}).`);
   });
   return OK;
 }
@@ -568,6 +605,40 @@ const PATCH_APP_JSON = [
 const INSTALL_DEPENDENCIES =
   "[ -d node_modules ] || { if [ -f package-lock.json ]; then npm ci; elif [ -f pnpm-lock.yaml ]; then npx --yes pnpm install --frozen-lockfile; elif [ -f yarn.lock ]; then npx --yes yarn install --frozen-lockfile; else npm install; fi; }";
 
+/**
+ * The Android SDK: the machine's own ($ANDROID_HOME), or the command-line tools
+ * installed once per machine in ~/.zelyq-android-sdk; licences accepted.
+ */
+const ANDROID_SDK_LINES = [
+  // biome-ignore lint/suspicious/noTemplateCurlyInString: shell syntax, run as written.
+  'SDK="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"',
+  'if [ -z "$SDK" ] || [ ! -d "$SDK" ]; then',
+  '  SDK="$HOME/.zelyq-android-sdk"',
+  '  if [ ! -x "$SDK/cmdline-tools/latest/bin/sdkmanager" ]; then',
+  '    echo "Installing the Android SDK command-line tools in $SDK (once per machine)."',
+  // Unpacks with whatever the machine has: unzip, Python, or the JDK's jar (Java is checked above).
+  "    unpack() {",
+  '      if command -v unzip >/dev/null 2>&1; then unzip -q "$1"',
+  '      elif command -v python3 >/dev/null 2>&1; then python3 -m zipfile -e "$1" .',
+  '      elif command -v jar >/dev/null 2>&1; then jar xf "$1"',
+  '      else echo "This machine cannot unpack a zip: install unzip (sudo apt-get install -y unzip)." >&2; return 1',
+  "      fi",
+  "    }",
+  '    case "$(uname -s)" in Darwin) OSN=mac;; *) OSN=linux;; esac',
+  '    mkdir -p "$SDK/cmdline-tools"',
+  '    ZIP="$(mktemp)"',
+  // biome-ignore lint/suspicious/noTemplateCurlyInString: shell syntax, run as written.
+  '    curl -fsSL -o "$ZIP" "https://dl.google.com/android/repository/commandlinetools-${OSN}-13114758_latest.zip"',
+  '    (cd "$SDK/cmdline-tools" && rm -rf latest cmdline-tools && unpack "$ZIP" && chmod -R u+x cmdline-tools/bin && mv cmdline-tools latest)',
+  '    rm -f "$ZIP"',
+  "  fi",
+  "fi",
+  'export ANDROID_HOME="$SDK" ANDROID_SDK_ROOT="$SDK"',
+  'if [ -x "$SDK/cmdline-tools/latest/bin/sdkmanager" ]; then',
+  '  yes | "$SDK/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null 2>&1 || true',
+  "fi",
+];
+
 /** The Android build, as a script: SDK (installed once per machine when missing), prebuild, signed bundle. */
 export function androidStoreScript(): string {
   return [
@@ -577,33 +648,7 @@ export function androidStoreScript(): string {
     'command -v java >/dev/null 2>&1 || { echo "Java is not installed: put setup: java@17 before this step." >&2; exit 1; }',
     'node -e "$ZELYQ_PATCH_APP_JSON"',
     INSTALL_DEPENDENCIES,
-    // biome-ignore lint/suspicious/noTemplateCurlyInString: shell syntax, run as written.
-    'SDK="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"',
-    'if [ -z "$SDK" ] || [ ! -d "$SDK" ]; then',
-    '  SDK="$HOME/.zelyq-android-sdk"',
-    '  if [ ! -x "$SDK/cmdline-tools/latest/bin/sdkmanager" ]; then',
-    '    echo "Installing the Android SDK command-line tools in $SDK (once per machine)."',
-    // Unpacks with whatever the machine has: unzip, Python, or the JDK's jar (Java is checked above).
-    "    unpack() {",
-    '      if command -v unzip >/dev/null 2>&1; then unzip -q "$1"',
-    '      elif command -v python3 >/dev/null 2>&1; then python3 -m zipfile -e "$1" .',
-    '      elif command -v jar >/dev/null 2>&1; then jar xf "$1"',
-    '      else echo "This machine cannot unpack a zip: install unzip (sudo apt-get install -y unzip)." >&2; return 1',
-    "      fi",
-    "    }",
-    '    case "$(uname -s)" in Darwin) OSN=mac;; *) OSN=linux;; esac',
-    '    mkdir -p "$SDK/cmdline-tools"',
-    '    ZIP="$(mktemp)"',
-    // biome-ignore lint/suspicious/noTemplateCurlyInString: shell syntax, run as written.
-    '    curl -fsSL -o "$ZIP" "https://dl.google.com/android/repository/commandlinetools-${OSN}-13114758_latest.zip"',
-    '    (cd "$SDK/cmdline-tools" && rm -rf latest cmdline-tools && unpack "$ZIP" && chmod -R u+x cmdline-tools/bin && mv cmdline-tools latest)',
-    '    rm -f "$ZIP"',
-    "  fi",
-    "fi",
-    'export ANDROID_HOME="$SDK" ANDROID_SDK_ROOT="$SDK"',
-    'if [ -x "$SDK/cmdline-tools/latest/bin/sdkmanager" ]; then',
-    '  yes | "$SDK/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null 2>&1 || true',
-    "fi",
+    ...ANDROID_SDK_LINES,
     "[ -d android ] || CI=1 EXPO_NO_TELEMETRY=1 npx expo prebuild --platform android --no-install",
     'KS="$(mktemp -d)"',
     'trap \'rm -rf "$KS"; [ -f android/gradle.properties ] && sed -i.zelyq "/^android\\.injected\\.signing/d" android/gradle.properties && rm -f android/gradle.properties.zelyq\' EXIT',
@@ -620,6 +665,26 @@ export function androidStoreScript(): string {
     'echo "Signed bundle: store-build/android/app-release.aab ($(du -h store-build/android/app-release.aab | cut -f1))"',
   ].join("\n");
 }
+
+/**
+ * Zelyq's own keychain on the team's Mac, made once and kept, made the user's
+ * default for the build (the caller's trap puts the old list back).
+ */
+const IOS_KEYCHAIN_LINES = [
+  'KC="$HOME/Library/Keychains/zelyq-signing.keychain-db"',
+  'KCPW_FILE="$HOME/.zelyq-signing-keychain"',
+  '[ -f "$KCPW_FILE" ] || (umask 077; openssl rand -hex 24 > "$KCPW_FILE")',
+  'KCPW="$(cat "$KCPW_FILE")"',
+  '[ -f "$KC" ] || security create-keychain -p "$KCPW" "$KC"',
+  'security unlock-keychain -p "$KCPW" "$KC"',
+  'security set-keychain-settings -lut 21600 "$KC"',
+  // A runner started as a background service has no keychain of its own yet: "security"
+  // then fails, and with pipefail the build would stop here. There is nothing to restore.
+  'OLD_LIST="$({ security list-keychains -d user 2>/dev/null || true; } | tr -d \'"\' | xargs)"',
+  'OLD_DEFAULT="$({ security default-keychain -d user 2>/dev/null || true; } | tr -d \'"\' | xargs)"',
+  'security list-keychains -d user -s "$KC" $OLD_LIST',
+  'security default-keychain -d user -s "$KC"',
+];
 
 /**
  * The iOS build, on the team's Mac: prebuild, archive, then export straight
@@ -639,19 +704,7 @@ export function iosStoreScript(upload: boolean): string {
     INSTALL_DEPENDENCIES,
     'KEYDIR="$(mktemp -d)"',
     'printf \'%s\\n\' "$ZELYQ_ASC_KEY" > "$KEYDIR/AuthKey_$ZELYQ_KEY_ID.p8"',
-    'KC="$HOME/Library/Keychains/zelyq-signing.keychain-db"',
-    'KCPW_FILE="$HOME/.zelyq-signing-keychain"',
-    '[ -f "$KCPW_FILE" ] || (umask 077; openssl rand -hex 24 > "$KCPW_FILE")',
-    'KCPW="$(cat "$KCPW_FILE")"',
-    '[ -f "$KC" ] || security create-keychain -p "$KCPW" "$KC"',
-    'security unlock-keychain -p "$KCPW" "$KC"',
-    'security set-keychain-settings -lut 21600 "$KC"',
-    // A runner started as a background service has no keychain of its own yet: "security"
-    // then fails, and with pipefail the build would stop here. There is nothing to restore.
-    'OLD_LIST="$({ security list-keychains -d user 2>/dev/null || true; } | tr -d \'"\' | xargs)"',
-    'OLD_DEFAULT="$({ security default-keychain -d user 2>/dev/null || true; } | tr -d \'"\' | xargs)"',
-    'security list-keychains -d user -s "$KC" $OLD_LIST',
-    'security default-keychain -d user -s "$KC"',
+    ...IOS_KEYCHAIN_LINES,
     'trap \'security list-keychains -d user -s $OLD_LIST; [ -n "$OLD_DEFAULT" ] && security default-keychain -d user -s "$OLD_DEFAULT"; rm -rf "$KEYDIR"\' EXIT',
     "[ -d ios ] || CI=1 EXPO_NO_TELEMETRY=1 npx expo prebuild --platform ios --no-install",
     "(cd ios && pod install)",
@@ -734,6 +787,541 @@ async function storeBuild(context: StepContext): Promise<StepResult> {
     ZELYQ_KEY_ALIAS: spec["key-alias"] ?? "upload",
     ZELYQ_KEY_PASSWORD: secret(spec["key-password"]),
   });
+}
+
+// -------------------------------------------------------------------- expo-build
+
+/** Whether the stages a machine serves build an Android app: they get the Android image. */
+export function buildsAndroid(file: PipelineFile, lane: number | null): boolean {
+  const stages = lane === null ? file.stages : file.stages.slice(lane, lane + 1);
+  return stages.some((stage) =>
+    stage.steps.some(
+      (step) =>
+        step["expo-build"]?.platform === "android" || step["store-build"]?.platform === "android",
+    ),
+  );
+}
+
+/**
+ * The app's fingerprint, as Expo computes it (@expo/fingerprint, which comes
+ * with expo), for one platform: the same native parts give the same hash.
+ * Without that package, a hash of the files that decide the native project.
+ */
+export const EXPO_FINGERPRINT_JS = [
+  "const fs = require('fs'), path = require('path'), crypto = require('crypto');",
+  "const root = process.cwd();",
+  "(async () => {",
+  "  try {",
+  "    const expo = path.dirname(require.resolve('expo/package.json', { paths: [root] }));",
+  "    const fp = require(require.resolve('@expo/fingerprint', { paths: [root, expo] }));",
+  "    const made = await fp.createFingerprintAsync(root, { platforms: [process.env.ZELYQ_PLATFORM] });",
+  "    console.log(made.hash);",
+  "    return;",
+  "  } catch {}",
+  "  const h = crypto.createHash('sha1');",
+  "  for (const f of ['package.json', 'package-lock.json', 'yarn.lock', 'pnpm-lock.yaml', 'bun.lockb', 'app.json', 'app.config.js', 'app.config.ts']) {",
+  "    try { h.update(f); h.update(fs.readFileSync(path.join(root, f))); } catch {}",
+  "  }",
+  "  console.log(h.digest('hex'));",
+  "})();",
+].join("\n");
+
+/** Android: the version and build number (and an application id given by the step) into the native project. */
+export const EXPO_ANDROID_VERSION_JS = [
+  "const fs = require('fs');",
+  "const file = ['android/app/build.gradle', 'android/app/build.gradle.kts'].find((f) => fs.existsSync(f));",
+  "if (!file) { console.error('There is no android/app/build.gradle after prebuild.'); process.exit(1); }",
+  "const n = process.env.ZELYQ_BUILD_NUMBER, v = process.env.ZELYQ_VERSION, id = process.env.ZELYQ_SET_APP_ID || '';",
+  "let s = fs.readFileSync(file, 'utf8'), found = 0;",
+  "s = s.replace(/(versionCode\\s*=?\\s*)\\d+/, (m, a) => { found++; return a + n; });",
+  "s = s.replace(/(versionName\\s*=?\\s*)([\"'])[^\"']*\\2/, (m, a, q) => { found++; return a + q + v + q; });",
+  "if (id) s = s.replace(/(applicationId\\s*=?\\s*)([\"'])[^\"']*\\2/, (m, a, q) => a + q + id + q);",
+  "if (found < 2) { console.error('versionCode or versionName is not in ' + file + '.'); process.exit(1); }",
+  "fs.writeFileSync(file, s);",
+  "console.log('Version ' + v + ' (' + n + ') in ' + file + (id ? ', application id ' + id : '') + '.');",
+].join("\n");
+
+/** Android: expo-updates' channel, as `eas build` writes it, into the manifest. */
+export const EXPO_ANDROID_CHANNEL_JS = [
+  "const fs = require('fs');",
+  "const file = 'android/app/src/main/AndroidManifest.xml';",
+  "if (!fs.existsSync(file)) { console.error('There is no ' + file + '.'); process.exit(1); }",
+  "const name = 'expo.modules.updates.UPDATES_CONFIGURATION_REQUEST_HEADERS_KEY';",
+  "const value = JSON.stringify({ 'expo-channel-name': process.env.ZELYQ_CHANNEL }).replace(/\"/g, '&quot;');",
+  "const tag = '<meta-data android:name=\"' + name + '\" android:value=\"' + value + '\"/>';",
+  "const existing = new RegExp('<meta-data[^>]*android:name=\"' + name.replace(/\\./g, '\\\\.') + '\"[^>]*/>');",
+  "let s = fs.readFileSync(file, 'utf8');",
+  "s = existing.test(s) ? s.replace(existing, tag) : s.replace('</application>', '  ' + tag + '\\n    </application>');",
+  "fs.writeFileSync(file, s);",
+  "console.log('Update channel: ' + process.env.ZELYQ_CHANNEL + '.');",
+].join("\n");
+
+/**
+ * Android: the upload key into the run's copy of gradle.properties (the
+ * script's trap takes it out again), from Vault or the repository's
+ * credentials.json (eas.json credentialsSource: local).
+ */
+export const EXPO_ANDROID_SIGNING_JS = [
+  "const fs = require('fs'), path = require('path');",
+  "let file, storePassword, alias, keyPassword, from;",
+  "if (process.env.ZELYQ_SIGNING === 'local') {",
+  "  let k;",
+  "  try { k = JSON.parse(fs.readFileSync('credentials.json', 'utf8')).android.keystore; } catch {}",
+  "  if (!k || !k.keystorePath) { console.error('credentials.json has no android.keystore.keystorePath.'); process.exit(1); }",
+  "  file = path.resolve(k.keystorePath); storePassword = k.keystorePassword; alias = k.keyAlias; keyPassword = k.keyPassword; from = 'credentials.json';",
+  "} else {",
+  "  file = process.env.ZELYQ_KS_FILE; storePassword = process.env.ZELYQ_KEYSTORE_PASSWORD; alias = process.env.ZELYQ_KEY_ALIAS; keyPassword = process.env.ZELYQ_KEY_PASSWORD; from = 'the upload key in Vault';",
+  "}",
+  "if (!file || !fs.existsSync(file)) { console.error('The keystore is not there: ' + file); process.exit(1); }",
+  "const clean = (v) => String(v == null ? '' : v).replace(/\\\\/g, '\\\\\\\\').replace(/[\\r\\n]/g, '');",
+  "const lines = [['store.file', file], ['store.password', storePassword], ['key.alias', alias], ['key.password', keyPassword]];",
+  "fs.appendFileSync('android/gradle.properties', '\\n' + lines.map(([k, v]) => 'android.injected.signing.' + k + '=' + clean(v)).join('\\n') + '\\n');",
+  "console.log('Signing with ' + from + ' (key ' + alias + ').');",
+].join("\n");
+
+/** iOS: credentials.json's provisioning profile and certificate, as files the script reads. */
+export const EXPO_IOS_CREDENTIALS_JS = [
+  "const fs = require('fs'), path = require('path');",
+  "let ios;",
+  "try { ios = JSON.parse(fs.readFileSync('credentials.json', 'utf8')).ios; } catch {}",
+  "if (ios && !ios.provisioningProfilePath && typeof ios === 'object') ios = Object.values(ios)[0];",
+  "if (!ios || !ios.provisioningProfilePath || !ios.distributionCertificate || !ios.distributionCertificate.path) {",
+  "  console.error('credentials.json has no ios.provisioningProfilePath and ios.distributionCertificate.path.'); process.exit(1);",
+  "}",
+  "const dir = process.env.KEYDIR;",
+  "fs.writeFileSync(path.join(dir, 'profile.path'), path.resolve(ios.provisioningProfilePath));",
+  "fs.writeFileSync(path.join(dir, 'p12.path'), path.resolve(ios.distributionCertificate.path));",
+  "fs.writeFileSync(path.join(dir, 'p12.password'), String(ios.distributionCertificate.password || ''), { mode: 0o600 });",
+  "console.log('Signing with credentials.json.');",
+].join("\n");
+
+/** Tools, dependencies, the app config and its fingerprint, into .zelyq-expo/. */
+export function expoPrepareScript(): string {
+  return [
+    "set -e",
+    'command -v node >/dev/null 2>&1 || { echo "Node is not installed: put setup: node@22 before this step." >&2; exit 1; }',
+    '[ -f package.json ] || { echo "There is no package.json here: run expo-build in the app\'s folder (working-directory)." >&2; exit 1; }',
+    "mkdir -p .zelyq-expo",
+    INSTALL_DEPENDENCIES,
+    'node -e "require.resolve(\'expo/package.json\', { paths: [process.cwd()] })" 2>/dev/null || { echo "expo is not among this app\'s dependencies: expo-build builds Expo apps." >&2; exit 1; }',
+    'echo "Reading the app config (npx expo config)."',
+    'if ! CI=1 EXPO_NO_TELEMETRY=1 npx expo config --json --type public > .zelyq-expo/config.json 2> .zelyq-expo/config.err; then cat .zelyq-expo/config.err >&2; echo "The app config could not be read." >&2; exit 1; fi',
+    'node -e "$ZELYQ_FINGERPRINT_JS" > .zelyq-expo/fingerprint.txt 2>/dev/null || true',
+  ].join("\n");
+}
+
+/** expo doctor's advice, in the log; the build goes on whatever it says. */
+const EXPO_DOCTOR_LINES = [
+  'echo "expo doctor (advice only: the build goes on whatever it says):"',
+  "CI=1 EXPO_NO_TELEMETRY=1 npx --yes expo-doctor 2>&1 | tail -n 60 || true",
+];
+
+/** prebuild, as eas build does it: skipped when the native folder is in the repository. */
+function expoPrebuildLines(platform: "android" | "ios"): string[] {
+  return [
+    `if [ -d ${platform} ]; then`,
+    `  echo "${platform}/ is in the repository: prebuild is skipped, as eas build does."`,
+    'elif [ -n "$ZELYQ_PREBUILD" ]; then',
+    '  case "$ZELYQ_PREBUILD" in prebuild*) P="npx expo $ZELYQ_PREBUILD";; *) P="$ZELYQ_PREBUILD";; esac',
+    '  echo "Prebuild (eas.json prebuildCommand): $P"',
+    '  CI=1 EXPO_NO_TELEMETRY=1 sh -c "$P"',
+    "else",
+    `  CI=1 EXPO_NO_TELEMETRY=1 npx expo prebuild --platform ${platform} --no-install`,
+    "fi",
+  ];
+}
+
+/** The step's outputs, for later steps: steps.ID.outputs.artifact and the rest. */
+const EXPO_OUTPUT_LINES = [
+  'if [ -n "$ZELYQ_OUTPUT" ]; then',
+  '  { echo "artifact=$ARTIFACT"; echo "version=$ZELYQ_VERSION"; echo "build_number=$ZELYQ_BUILD_NUMBER"; echo "fingerprint=$ZELYQ_FINGERPRINT"; echo "profile=$ZELYQ_PROFILE"; } >> "$ZELYQ_OUTPUT"',
+  "fi",
+];
+
+/** The Android build: SDK, expo doctor, prebuild, versions, signing, Gradle, the built file. */
+export function androidExpoScript(): string {
+  return [
+    "set -e",
+    'command -v java >/dev/null 2>&1 || { echo "Java is not installed: put setup: java@17 before this step, or build on the local runner (its Android image has it)." >&2; exit 1; }',
+    ...ANDROID_SDK_LINES,
+    ...EXPO_DOCTOR_LINES,
+    ...expoPrebuildLines("android"),
+    'node -e "$ZELYQ_ANDROID_VERSION_JS"',
+    '[ -z "$ZELYQ_CHANNEL" ] || node -e "$ZELYQ_ANDROID_CHANNEL_JS"',
+    'KS="$(mktemp -d)"',
+    'trap \'rm -rf "$KS"; [ -f android/gradle.properties ] && sed -i.zelyq "/^android\\.injected\\.signing/d" android/gradle.properties && rm -f android/gradle.properties.zelyq\' EXIT',
+    'case "$ZELYQ_SIGNING" in',
+    "  vault)",
+    "    printf '%s' \"$ZELYQ_KEYSTORE_B64\" | tr -d '\\r\\n ' | base64 -d > \"$KS/upload.keystore\" 2>/dev/null || printf '%s' \"$ZELYQ_KEYSTORE_B64\" | tr -d '\\r\\n ' | base64 -D > \"$KS/upload.keystore\"",
+    '    ZELYQ_KS_FILE="$KS/upload.keystore" node -e "$ZELYQ_ANDROID_SIGNING_JS"',
+    "    ;;",
+    '  local) node -e "$ZELYQ_ANDROID_SIGNING_JS" ;;',
+    '  *) echo "Signed with the debug key: a test build (withoutCredentials or a development build)." ;;',
+    "esac",
+    'ARCH=""',
+    '[ -z "$ZELYQ_ARCHITECTURES" ] || ARCH="-PreactNativeArchitectures=$ZELYQ_ARCHITECTURES"',
+    'echo "Gradle: $ZELYQ_GRADLE_COMMAND $ARCH"',
+    "(cd android && chmod +x gradlew && ./gradlew --no-daemon $ZELYQ_GRADLE_COMMAND $ARCH)",
+    'if [ "$ZELYQ_BUILD_TYPE" = app-bundle ]; then EXT=aab; OUTS=android/app/build/outputs/bundle; else EXT=apk; OUTS=android/app/build/outputs/apk; fi',
+    'OUT="$({ find "$OUTS" -type f -name "*.$EXT" ! -name "*unsigned*" -exec ls -t {} + 2>/dev/null || true; } | head -n 1)"',
+    '[ -n "$OUT" ] || { echo "Gradle made no .$EXT under $OUTS: look at gradleCommand in eas.json." >&2; exit 1; }',
+    "mkdir -p expo-build/android",
+    'ARTIFACT="expo-build/android/$ZELYQ_FILE.$EXT"',
+    'cp "$OUT" "$ARTIFACT"',
+    'echo "Built: $ARTIFACT ($(du -h "$ARTIFACT" | cut -f1))"',
+    ...EXPO_OUTPUT_LINES,
+  ].join("\n");
+}
+
+/**
+ * The iOS build, on the team's Mac: expo doctor, prebuild, pods, versions;
+ * then a simulator .app, or an archive signed with the App Store Connect key
+ * (Xcode's automatic signing) or credentials.json, exported as an .ipa or
+ * uploaded to App Store Connect.
+ */
+export function iosExpoScript(): string {
+  return [
+    "set -e",
+    '[ "$(uname -s)" = Darwin ] || { echo "iOS builds need a Mac: run this stage on the team\'s Mac (runs-on: [macos])." >&2; exit 1; }',
+    'command -v xcodebuild >/dev/null 2>&1 || { echo "Xcode is not installed on this Mac. Install it, open it once, then run: sudo xcodebuild -license accept" >&2; exit 1; }',
+    ...EXPO_DOCTOR_LINES,
+    ...expoPrebuildLines("ios"),
+    "if [ -f ios/Podfile ]; then",
+    '  command -v pod >/dev/null 2>&1 || { echo "CocoaPods is not installed on this Mac: brew install cocoapods" >&2; exit 1; }',
+    "  (cd ios && pod install)",
+    "fi",
+    'XPATH="$({ ls -d ios/*.xcworkspace 2>/dev/null || true; } | head -n 1)"',
+    'if [ -n "$XPATH" ]; then FLAG=-workspace; NAME="$(basename "$XPATH" .xcworkspace)"; else',
+    '  XPATH="$({ ls -d ios/*.xcodeproj 2>/dev/null || true; } | head -n 1)"',
+    '  [ -n "$XPATH" ] || { echo "There is no Xcode project in ios/." >&2; exit 1; }',
+    '  FLAG=-project; NAME="$(basename "$XPATH" .xcodeproj)"',
+    "fi",
+    'SCHEME="$ZELYQ_SCHEME"; [ -n "$SCHEME" ] || SCHEME="$NAME"',
+    'CONF="$ZELYQ_CONFIGURATION"',
+    'INFO="$({ xcodebuild $FLAG "$XPATH" -scheme "$SCHEME" -configuration "$CONF" -showBuildSettings 2>/dev/null || true; } | awk -F\' = \' \'/^ *INFOPLIST_FILE = /{print $2; exit}\')"',
+    '[ -n "$INFO" ] && [ -f "ios/$INFO" ] || { echo "Could not find the Info.plist of the scheme $SCHEME." >&2; exit 1; }',
+    '/usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString $ZELYQ_VERSION" -c "Set :CFBundleVersion $ZELYQ_BUILD_NUMBER" "ios/$INFO"',
+    'echo "Version $ZELYQ_VERSION ($ZELYQ_BUILD_NUMBER) in ios/$INFO."',
+    'if [ -n "$ZELYQ_CHANNEL" ]; then',
+    '  EXPO_PLIST="$({ find ios -name Expo.plist -not -path "*/Pods/*" 2>/dev/null || true; } | head -n 1)"',
+    '  if [ -n "$EXPO_PLIST" ]; then',
+    '    /usr/libexec/PlistBuddy -c "Delete :EXUpdatesRequestHeaders" "$EXPO_PLIST" 2>/dev/null || true',
+    '    /usr/libexec/PlistBuddy -c "Add :EXUpdatesRequestHeaders dict" -c "Add :EXUpdatesRequestHeaders:expo-channel-name string $ZELYQ_CHANNEL" "$EXPO_PLIST"',
+    '    echo "Update channel: $ZELYQ_CHANNEL."',
+    '  else echo "There is no Expo.plist: the channel is not written (expo-updates is not set up)."; fi',
+    "fi",
+    'DD="$(mktemp -d)"',
+    "mkdir -p expo-build/ios",
+    'if [ "$ZELYQ_DISTRIBUTION" = simulator ]; then',
+    "  trap 'rm -rf \"$DD\"' EXIT",
+    "  set -- CODE_SIGNING_ALLOWED=NO",
+    '  [ -z "$ZELYQ_BUNDLE_ID" ] || set -- "$@" PRODUCT_BUNDLE_IDENTIFIER="$ZELYQ_BUNDLE_ID"',
+    '  xcodebuild -quiet $FLAG "$XPATH" -scheme "$SCHEME" -configuration "$CONF" -sdk iphonesimulator -destination "generic/platform=iOS Simulator" -derivedDataPath "$DD" "$@" build',
+    '  APP="$({ find "$DD/Build/Products" -maxdepth 2 -type d -name "*.app" -path "*iphonesimulator*" 2>/dev/null || true; } | head -n 1)"',
+    '  [ -n "$APP" ] || { echo "The build made no .app." >&2; exit 1; }',
+    '  ARTIFACT="expo-build/ios/$ZELYQ_FILE.tar.gz"',
+    '  tar -czf "$ARTIFACT" -C "$(dirname "$APP")" "$(basename "$APP")"',
+    '  echo "Built: $ARTIFACT, for the simulator ($(du -h "$ARTIFACT" | cut -f1))"',
+    "else",
+    '  KEYDIR="$(mktemp -d)"',
+    ...IOS_KEYCHAIN_LINES.map((line) => `  ${line}`),
+    '  trap \'security list-keychains -d user -s $OLD_LIST; [ -n "$OLD_DEFAULT" ] && security default-keychain -d user -s "$OLD_DEFAULT"; rm -rf "$KEYDIR" "$DD"\' EXIT',
+    '  if [ "$ZELYQ_SIGNING" = local ]; then',
+    '    KEYDIR="$KEYDIR" node -e "$ZELYQ_IOS_CREDENTIALS_JS"',
+    '    PROFILE="$(cat "$KEYDIR/profile.path")"',
+    '    security import "$(cat "$KEYDIR/p12.path")" -k "$KC" -P "$(cat "$KEYDIR/p12.password")" -T /usr/bin/codesign -T /usr/bin/security >/dev/null',
+    '    security set-key-partition-list -S apple-tool:,apple: -s -k "$KCPW" "$KC" >/dev/null',
+    '    security cms -D -i "$PROFILE" > "$KEYDIR/profile.plist"',
+    '    UUID="$(/usr/libexec/PlistBuddy -c "Print :UUID" "$KEYDIR/profile.plist")"',
+    '    TEAM="$(/usr/libexec/PlistBuddy -c "Print :TeamIdentifier:0" "$KEYDIR/profile.plist")"',
+    '    mkdir -p "$HOME/Library/MobileDevice/Provisioning Profiles"',
+    '    cp "$PROFILE" "$HOME/Library/MobileDevice/Provisioning Profiles/$UUID.mobileprovision"',
+    '    IDENTITY="iPhone Distribution"; [ "$ZELYQ_METHOD" = debugging ] && IDENTITY="iPhone Developer"',
+    '    set -- DEVELOPMENT_TEAM="$TEAM" CODE_SIGN_STYLE=Manual PROVISIONING_PROFILE_SPECIFIER="$UUID" CODE_SIGN_IDENTITY="$IDENTITY"',
+    '    SIGNING="<key>signingStyle</key><string>manual</string><key>provisioningProfiles</key><dict><key>$ZELYQ_APP_ID</key><string>$UUID</string></dict>"',
+    "  else",
+    '    printf \'%s\\n\' "$ZELYQ_ASC_KEY" > "$KEYDIR/AuthKey_$ZELYQ_KEY_ID.p8"',
+    '    TEAM="$ZELYQ_TEAM_ID"',
+    '    set -- DEVELOPMENT_TEAM="$TEAM" CODE_SIGN_STYLE=Automatic -allowProvisioningUpdates -authenticationKeyPath "$KEYDIR/AuthKey_$ZELYQ_KEY_ID.p8" -authenticationKeyID "$ZELYQ_KEY_ID" -authenticationKeyIssuerID "$ZELYQ_ISSUER_ID"',
+    '    SIGNING="<key>signingStyle</key><string>automatic</string>"',
+    "  fi",
+    '  [ -z "$ZELYQ_BUNDLE_ID" ] || set -- "$@" PRODUCT_BUNDLE_IDENTIFIER="$ZELYQ_BUNDLE_ID"',
+    '  xcodebuild -quiet $FLAG "$XPATH" -scheme "$SCHEME" -configuration "$CONF" -destination generic/platform=iOS -archivePath "$DD/App.xcarchive" "$@" archive',
+    '  STORE=""',
+    '  [ "$ZELYQ_METHOD" = app-store-connect ] && STORE="<key>uploadSymbols</key><true/><key>manageAppVersionAndBuildNumber</key><false/>"',
+    '  cat > "$KEYDIR/ExportOptions.plist" <<PLIST',
+    '<?xml version="1.0" encoding="UTF-8"?>',
+    '<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">',
+    '<plist version="1.0"><dict>',
+    "<key>method</key><string>$ZELYQ_METHOD</string>",
+    "<key>destination</key><string>$ZELYQ_DESTINATION</string>",
+    "<key>teamID</key><string>$TEAM</string>",
+    "$SIGNING",
+    "$STORE",
+    "</dict></plist>",
+    "PLIST",
+    '  if [ "$ZELYQ_SIGNING" = local ]; then',
+    '    xcodebuild -quiet -exportArchive -archivePath "$DD/App.xcarchive" -exportPath "$DD/export" -exportOptionsPlist "$KEYDIR/ExportOptions.plist"',
+    "  else",
+    '    xcodebuild -quiet -exportArchive -archivePath "$DD/App.xcarchive" -exportPath "$DD/export" -exportOptionsPlist "$KEYDIR/ExportOptions.plist" -allowProvisioningUpdates -authenticationKeyPath "$KEYDIR/AuthKey_$ZELYQ_KEY_ID.p8" -authenticationKeyID "$ZELYQ_KEY_ID" -authenticationKeyIssuerID "$ZELYQ_ISSUER_ID"',
+    "  fi",
+    '  if [ "$ZELYQ_DESTINATION" = upload ]; then',
+    '    ARTIFACT=""',
+    '    echo "Uploaded to App Store Connect. Apple now processes the build (usually 5 to 30 minutes)."',
+    "  else",
+    '    IPA="$({ find "$DD/export" -maxdepth 1 -name "*.ipa" 2>/dev/null || true; } | head -n 1)"',
+    '    [ -n "$IPA" ] || { echo "The export made no .ipa." >&2; exit 1; }',
+    '    ARTIFACT="expo-build/ios/$ZELYQ_FILE.ipa"',
+    '    cp "$IPA" "$ARTIFACT"',
+    '    echo "Built: $ARTIFACT ($(du -h "$ARTIFACT" | cut -f1))"',
+    "  fi",
+    "fi",
+    ...EXPO_OUTPUT_LINES,
+  ].join("\n");
+}
+
+/** Hashes of the files that are there, as "file hash" lines: a cache key. */
+async function fileHashes(context: StepContext, files: string[]): Promise<string[]> {
+  const hashed = await context.exec(
+    shellCommand("sh"),
+    [
+      `cd ${sq(context.dir)} || exit 1`,
+      ...files.map(
+        (f) =>
+          `[ -f ${sq(f)} ] && printf '%s %s\\n' ${sq(f)} "$( (sha256sum ${sq(f)} 2>/dev/null || shasum -a 256 ${sq(f)}) | cut -d' ' -f1)"`,
+      ),
+      "true",
+      "",
+    ].join("\n"),
+    { quiet: true },
+  );
+  return hashed.stdout.split(/\r?\n/).filter((line) => line.trim());
+}
+
+/** An app id as the stores take it: com.acme.shop. */
+const APP_ID = /^[a-zA-Z][a-zA-Z0-9_]*(\.[a-zA-Z][a-zA-Z0-9_-]*)+$/;
+
+async function expoBuild(context: StepContext): Promise<StepResult> {
+  const spec = context.step["expo-build"];
+  if (!spec) return FAILED;
+  const { machine } = context;
+  const fail = (text: string): StepResult => {
+    context.system(text);
+    return FAILED;
+  };
+  if (!isPosix(context.shell) || machine.os === "windows") {
+    return fail(
+      "expo-build runs on Linux or macOS machines (iOS only on a Mac). Run this stage on one of those.",
+    );
+  }
+  if (spec.platform === "ios" && (machine.kind === "container" || machine.os !== "macos")) {
+    return fail("iOS builds need the team's Mac: run this stage there (runs-on: [macos]).");
+  }
+  const read = async (name: string): Promise<string | null> => {
+    const result = await context.exec(`cd ${sq(context.dir)} && cat ${sq(name)}`, undefined, {
+      quiet: true,
+    });
+    return result.code === 0 ? result.stdout : null;
+  };
+
+  // eas.json, read as eas build reads it.
+  const easText = await read("eas.json");
+  let eas: unknown = null;
+  if (easText !== null) {
+    const parsed = parseEasJson(easText);
+    if (!parsed.ok) return fail(parsed.error);
+    eas = parsed.value;
+  }
+  const resolved = resolveEasProfile(eas, spec.profile);
+  if (!resolved.ok) return fail(resolved.error);
+  const planned = expoBuildPlan(resolved.profile, spec.platform, spec.profile, {
+    ...(spec["build-type"] ? { buildType: spec["build-type"] } : {}),
+    ...(spec.distribution ? { distribution: spec.distribution } : {}),
+  });
+  if (!planned.ok) return fail(planned.error);
+  const plan = planned.plan;
+  context.system(
+    resolved.noFile
+      ? `There is no eas.json: Expo's defaults, ${describeExpoPlan(plan)}.`
+      : `eas.json, profile ${resolved.chain.join(" → ")}: ${describeExpoPlan(plan)}.`,
+  );
+  if (Object.keys(plan.env).length > 0) {
+    context.system(`The profile's env: ${Object.keys(plan.env).sort().join(", ")}.`);
+  }
+  if (plan.notes.length > 0) context.system(`Done Zelyq's way: ${plan.notes.join("; ")}.`);
+
+  if (plan.node) {
+    const located = await context.tools.ensure(context, { tool: "node", version: plan.node });
+    if ("error" in located) {
+      context.system(
+        `eas.json asks for Node ${plan.node}: ${located.error} The machine's own Node is used.`,
+      );
+    } else {
+      applyTool(located, machine, context.state);
+      context.system(`Node ${located.version}, as eas.json asks.`);
+    }
+  }
+
+  // The profile's env, under the step's own (the pipeline file has the last word).
+  const own = new Set(Object.keys(context.step.env ?? {}));
+  const base: Record<string, string> = {
+    ...Object.fromEntries(Object.entries(plan.env).filter(([key]) => !own.has(key))),
+    EAS_BUILD_PROFILE: spec.profile,
+    EAS_BUILD_PLATFORM: spec.platform,
+    ZELYQ_PLATFORM: spec.platform,
+    ZELYQ_FINGERPRINT_JS: EXPO_FINGERPRINT_JS,
+  };
+  const prepared = await context.script(expoPrepareScript(), base);
+  if (prepared.code !== 0 || prepared.ended) return prepared;
+
+  const facts = expoAppFacts((await read(".zelyq-expo/config.json")) ?? "");
+  if (!facts) return fail("The app config (npx expo config) did not print JSON.");
+  const fingerprint =
+    ((await read(".zelyq-expo/fingerprint.txt")) ?? "").trim().split(/\s+/)[0] ?? "";
+  const android = spec.platform === "android";
+  const appId = android
+    ? (spec.package ?? facts.androidPackage)
+    : (spec["bundle-id"] ?? facts.iosBundleId);
+  if (!appId || !APP_ID.test(appId)) {
+    return fail(
+      android
+        ? "The app config has no android.package: add it to app.json (expo.android.package), or give the step package:."
+        : "The app config has no ios.bundleIdentifier: add it to app.json (expo.ios.bundleIdentifier), or give the step bundle-id:.",
+    );
+  }
+  const version = spec.version ?? facts.version ?? "1.0.0";
+  if (!android && !/^\d+(\.\d+){0,2}$/.test(version)) {
+    return fail(`iOS needs a version like 1.2.3; the app config says ${version}.`);
+  }
+  const written = spec["build-number"];
+  const decided = await context.count(
+    `expoBuild:${context.run.teamId}:${spec.platform}:${appId}`,
+    (stored) => {
+      const result = decideBuildNumber({
+        source: resolved.appVersionSource,
+        autoIncrement: plan.autoIncrement,
+        configured: android ? facts.androidVersionCode : facts.iosBuildNumber,
+        stored,
+        override: written === undefined ? null : written === "auto" ? "auto" : Number(written),
+      });
+      return { keep: result.keep, result };
+    },
+  );
+  context.system(
+    `${facts.name ?? appId} ${version} (${decided.build}): the build number ${decided.how}.${facts.sdkVersion ? ` Expo SDK ${facts.sdkVersion}.` : ""}${fingerprint ? ` Fingerprint ${fingerprint.slice(0, 7)}.` : ""}`,
+  );
+
+  const secret = (value: string | undefined) =>
+    value ? (context.secrets.get(vaultReferenceName(value) ?? "") ?? "") : "";
+  const env: Record<string, string> = {
+    ...base,
+    ZELYQ_VERSION: version,
+    ZELYQ_BUILD_NUMBER: String(decided.build),
+    ZELYQ_APP_ID: appId,
+    ZELYQ_FILE: `${(facts.slug ?? appId).replace(/[^A-Za-z0-9._-]+/g, "-")}-${version}-${decided.build}`,
+    ZELYQ_FINGERPRINT: fingerprint,
+    ZELYQ_PROFILE: spec.profile,
+    ZELYQ_PREBUILD: plan.prebuildCommand ?? "",
+    ZELYQ_CHANNEL: plan.channel ?? "",
+  };
+
+  if (android) {
+    // The key the step names wins; then the profile's say.
+    let signing: "debug" | "vault" | "local";
+    if (spec.keystore) signing = "vault";
+    else if (plan.developmentClient || plan.withoutCredentials) signing = "debug";
+    else if (plan.credentialsSource === "local") signing = "local";
+    else {
+      return fail(
+        "This profile builds a signed release. Give the step the upload key from Vault (keystore, keystore-password, key-alias, key-password; the Store page makes them), or set credentialsSource: local in eas.json with a credentials.json, or withoutCredentials: true for a test build signed with the debug key.",
+      );
+    }
+    if (signing === "vault") {
+      const keystore = secret(spec.keystore);
+      if (!keystore) {
+        return fail(
+          `${spec.keystore} is empty or missing in Vault: add the upload keystore (base64) there.`,
+        );
+      }
+      Object.assign(env, {
+        ZELYQ_KEYSTORE_B64: keystore,
+        ZELYQ_KEYSTORE_PASSWORD: secret(spec["keystore-password"]),
+        ZELYQ_KEY_ALIAS: spec["key-alias"] ?? "upload",
+        ZELYQ_KEY_PASSWORD: secret(spec["key-password"]),
+      });
+    }
+    Object.assign(env, {
+      ZELYQ_SIGNING: signing,
+      ZELYQ_GRADLE_COMMAND: plan.gradleCommand,
+      ZELYQ_BUILD_TYPE: plan.buildType,
+      ZELYQ_ARCHITECTURES: (spec.architectures ?? []).join(","),
+      ZELYQ_SET_APP_ID: spec.package ?? "",
+      ZELYQ_ANDROID_VERSION_JS: EXPO_ANDROID_VERSION_JS,
+      ZELYQ_ANDROID_CHANNEL_JS: EXPO_ANDROID_CHANNEL_JS,
+      ZELYQ_ANDROID_SIGNING_JS: EXPO_ANDROID_SIGNING_JS,
+    });
+    // A fresh container keeps nothing: Gradle's downloads are kept for the next run.
+    if (machine.kind === "container") {
+      const lines = await fileHashes(context, [
+        "package-lock.json",
+        "yarn.lock",
+        "pnpm-lock.yaml",
+        "bun.lockb",
+      ]);
+      for (const folder of ["~/.gradle/caches/modules-2", "~/.gradle/wrapper"]) {
+        const kept = await keepFolder(context, folder, ["expo-build gradle 1", ...lines]);
+        if (kept.ended) return kept;
+      }
+    }
+    return context.script(androidExpoScript(), env);
+  }
+
+  const method = plan.developmentClient
+    ? "debugging"
+    : plan.distribution === "store"
+      ? "app-store-connect"
+      : "release-testing";
+  let signing: "none" | "automatic" | "local" = "none";
+  if (plan.distribution !== "simulator") {
+    if (spec["api-key"]) signing = "automatic";
+    else if (plan.credentialsSource === "local") signing = "local";
+    else {
+      return fail(
+        "A build for a device is signed. Give the step the App Store Connect key (team-id, key-id, issuer-id, api-key from Vault; the Store page makes them), or set credentialsSource: local in eas.json with a credentials.json.",
+      );
+    }
+  }
+  if (signing === "automatic") {
+    const key = secret(spec["api-key"]);
+    if (!key) {
+      return fail(
+        `${spec["api-key"]} is empty or missing in Vault: add the App Store Connect key (.p8) there.`,
+      );
+    }
+    Object.assign(env, {
+      ZELYQ_ASC_KEY: key,
+      ZELYQ_KEY_ID: spec["key-id"] ?? "",
+      ZELYQ_ISSUER_ID: spec["issuer-id"] ?? "",
+      ZELYQ_TEAM_ID: spec["team-id"] ?? "",
+    });
+  }
+  const upload = method === "app-store-connect" && signing === "automatic" && spec.upload !== false;
+  if (method === "app-store-connect" && signing === "local" && spec.upload !== false) {
+    context.system(
+      "Signed with credentials.json: the .ipa is kept. To upload it to App Store Connect too, give the step the App Store Connect key.",
+    );
+  }
+  Object.assign(env, {
+    ZELYQ_SIGNING: signing,
+    ZELYQ_DISTRIBUTION: plan.distribution,
+    ZELYQ_CONFIGURATION: plan.buildConfiguration,
+    ZELYQ_SCHEME: plan.scheme ?? "",
+    ZELYQ_BUNDLE_ID: spec["bundle-id"] ?? "",
+    ZELYQ_METHOD: method,
+    ZELYQ_DESTINATION: upload ? "upload" : "export",
+    ZELYQ_IOS_CREDENTIALS_JS: EXPO_IOS_CREDENTIALS_JS,
+  });
+  return context.script(iosExpoScript(), env);
 }
 
 /** A cache folder as the shell writes it: `$HOME/…`/`$env:USERPROFILE\…` stay unquoted for the shell to fill in. */

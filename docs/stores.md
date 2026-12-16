@@ -106,13 +106,17 @@ language, so an app that follows the phone's language shows it.
 ## Building: the Mac, and Android
 
 Ops writes a pipeline for each store from building blocks only (no free commands). It runs on
-your machines like any pipeline, and you can open it in Pipelines.
+your machines like any pipeline, and you can open it in Pipelines. Its build step is
+[`expo-build`](./pipelines.md#expo-build-an-expo-app-from-its-own-easjson): it reads the app's own
+`eas.json` (the `production` profile) and app config, as `eas build` does, with the store's ids,
+version and build number from the Store page. Nothing is sent to Expo's servers.
 
 - **App Store**: runs on the Mac (a machine with the label `macos`). Expo prepares the native
   project, then Xcode archives, signs (automatic signing, with the API key) and uploads the build
   to App Store Connect. Apple processes it for a few minutes; Ops then puts it in TestFlight.
-- **Google Play**: builds a signed `.aab` with the upload key from Vault. The Android command-line
-  tools are installed the first time on that machine. Ops uploads the build to internal testing.
+- **Google Play**: builds a signed `.aab` with the upload key from Vault. On this server it runs in
+  Zelyq's Android image (Java and the Android SDK ready, 8 GB of memory); on another machine the
+  Android command-line tools are installed the first time. Ops uploads the build to internal testing.
   **For a brand-new app, Google requires the first upload by hand**: download the `.aab` from the
   Store page and upload it in Play Console → Testing → Internal testing.
 

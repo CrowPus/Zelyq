@@ -29,6 +29,7 @@ import {
   Rocket,
   Settings2,
   Smartphone,
+  TabletSmartphone,
   TerminalSquare,
   Trash2,
   Wrench,
@@ -81,6 +82,7 @@ const KIND_LABEL: Record<StepKind, string> = {
   pipeline: t("Run another pipeline"),
   download: t("Download an artifact"),
   "store-build": t("Build for a store"),
+  "expo-build": t("Build an Expo app"),
   plugin: t("Plugin"),
 };
 
@@ -100,6 +102,9 @@ const KIND_HELP: Record<StepKind, string> = {
   "store-build": t(
     "Builds a mobile app signed for the App Store (on a Mac) or Google Play, and can upload it.",
   ),
+  "expo-build": t(
+    "Builds an Expo app from its own eas.json and app config, as eas build does: an APK or bundle for Android, an .ipa for iOS (on a Mac).",
+  ),
   plugin: t("A ready-made step your team installed in Pipelines → Plugins."),
 };
 
@@ -114,6 +119,7 @@ const KIND_ICON: Record<StepKind, typeof Box> = {
   pipeline: Link2,
   download: Download,
   "store-build": Smartphone,
+  "expo-build": TabletSmartphone,
   plugin: Package,
 };
 
@@ -142,6 +148,8 @@ function newStep(kind: StepKind, plugin: string | null): Raw {
       return { plugin: plugin ?? "publisher/name@1.0.0" };
     case "store-build":
       return { "store-build": { platform: "android", version: "1.0.0", build: "1" } };
+    case "expo-build":
+      return { "expo-build": { platform: "android", profile: "preview" } };
   }
 }
 
@@ -182,6 +190,11 @@ function stepLabel(step: Raw): string {
       return (value as Raw)?.platform === "ios"
         ? t("Build for the App Store")
         : t("Build for Google Play");
+    case "expo-build":
+      return t("Build {platform} with eas.json ({profile})", {
+        platform: (value as Raw)?.platform === "ios" ? "iOS" : "Android",
+        profile: text((value as Raw)?.profile) || "production",
+      });
     case "approval":
       return typeof value === "string" ? value : text((value as Raw)?.message) || t("Approval");
     default:
@@ -2303,6 +2316,61 @@ function StepForm({
             <>
               {line("package", t("Package name"))}
               {line("keystore", t("Upload key"), t("From Vault: vault://ANDROID_UPLOAD_KEYSTORE"))}
+              {line("keystore-password", t("Upload key password"))}
+              {line("key-alias", t("Key alias"))}
+              {line("key-password", t("Key password"))}
+            </>
+          )}
+        </>
+      );
+      break;
+    }
+    case "expo-build": {
+      const ios = object.platform === "ios";
+      const line = (key: string, label: string, hint?: string) => (
+        <Field key={key} label={label} hint={hint}>
+          <TextInput
+            mono
+            value={text(object[key])}
+            disabled={off}
+            onChange={(v) => set(["expo-build", key], v || undefined)}
+          />
+        </Field>
+      );
+      fields = (
+        <>
+          <Field label={t("Platform")}>
+            <Select
+              value={ios ? "ios" : "android"}
+              disabled={off}
+              options={[
+                ["android", t("Android")],
+                ["ios", t("iOS (on a Mac)")],
+              ]}
+              onChange={(v) => set(["expo-build", "platform"], v)}
+            />
+          </Field>
+          {line(
+            "profile",
+            t("Profile"),
+            t("A build profile in the app’s eas.json, such as preview or production"),
+          )}
+          {line("build-number", t("Build number"), t("Empty: as eas.json says. A number, or auto"))}
+          {line("version", t("Version"), t("Empty: the app config’s version"))}
+          {ios ? (
+            <>
+              {line("team-id", t("Apple team id"))}
+              {line("key-id", t("API key id"))}
+              {line("issuer-id", t("Issuer id"))}
+              {line("api-key", t("API key"), t("From Vault: vault://APPSTORE_CONNECT_API_KEY"))}
+            </>
+          ) : (
+            <>
+              {line(
+                "keystore",
+                t("Upload key"),
+                t("From Vault: vault://ANDROID_UPLOAD_KEYSTORE. Empty: as eas.json says"),
+              )}
               {line("keystore-password", t("Upload key password"))}
               {line("key-alias", t("Key alias"))}
               {line("key-password", t("Key password"))}

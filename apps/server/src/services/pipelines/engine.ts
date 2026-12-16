@@ -28,7 +28,10 @@ import {
 } from "@zelyq/core";
 import type { PipelineLogRow, PipelineRunRow, PipelineStepRow, RunnerRow, Store } from "@zelyq/db";
 import {
+  ANDROID_BUILD_DOCKERFILE,
+  ANDROID_BUILD_IMAGE,
   containerEngineAvailable,
+  ensurePipelineImage,
   hostPipelineMachine,
   type PipelineExecOptions,
   type PipelineMachine,
@@ -71,6 +74,7 @@ import { probeMachine } from "./ssh.js";
 import { type ReportState, reportStatus, type StatusTarget } from "./status.js";
 import {
   applyTool,
+  buildsAndroid,
   type Machine,
   REPO_TOKEN,
   type RunState,
@@ -1048,11 +1052,17 @@ export class PipelineEngine {
             : `Connecting to ${runner.username}@${runner.host}:${runner.port}.`,
         );
       } else if ((await this.deps.settings.value("pipelineLocalRunner")) !== "host") {
-        const image = (await this.deps.settings.value("pipelineLocalImage")) || "node:22-bookworm";
-        log.add(null, "system", `Starting a container from ${image} (the first run downloads it).`);
+        const local = await this.localImage(file, null);
+        log.add(
+          null,
+          "system",
+          local.android
+            ? `Starting a container from ${local.image}, with ${local.memory} of memory for the Android build${local.image === ANDROID_BUILD_IMAGE ? " (the first Android build on this server prepares it: about 10 to 15 minutes, once)" : ""}.`
+            : `Starting a container from ${local.image} (the first run downloads it).`,
+        );
       }
       await log.flush();
-      const opened = await this.openMachine(run, runner);
+      const opened = await this.openMachine(run, runner, null, file);
       const prepared = await opened.exec(prepareCommand(opened.os, opened.workspace));
       if (prepared.code !== 0) {
         await opened.close().catch(() => undefined);
@@ -1315,7 +1325,7 @@ export class PipelineEngine {
             `${stage.name} on ${place.runner ? place.runner.name : "the local runner"}.`,
           );
           await log.flush();
-          const opened = await this.openMachine(run, place.runner, stageIndex);
+          const opened = await this.openMachine(run, place.runner, stageIndex, file);
           laneMachine = opened;
           const prepared = await opened.exec(prepareCommand(opened.os, opened.workspace));
           if (prepared.code !== 0) {
@@ -1950,6 +1960,7 @@ export class PipelineEngine {
       findArtifact: (from, name) => this.findArtifact(run, from, name),
       findPlugin: async (pluginId, version) =>
         (await this.deps.plugins?.find(run.teamId, pluginId, version)) ?? null,
+      count: (key, decide) => this.count(key, decide),
     };
 
     const leftovers = async (read: boolean) =>
@@ -2297,11 +2308,56 @@ export class PipelineEngine {
     return values;
   }
 
+  /** The counts runs keep (build numbers), one change at a time per key. */
+  private counting = new Map<string, Promise<unknown>>();
+
+  private count<T>(
+    key: string,
+    decide: (stored: number | null) => { keep: number | null; result: T },
+  ): Promise<T> {
+    const before = this.counting.get(key) ?? Promise.resolve();
+    const work = before
+      .catch(() => undefined)
+      .then(async () => {
+        const raw = await this.deps.store.settings.get(key);
+        const stored = raw !== null && /^\d{1,10}$/.test(raw) ? Number(raw) : null;
+        const { keep, result } = decide(stored);
+        if (keep !== null && keep !== stored) await this.deps.store.settings.set(key, String(keep));
+        return result;
+      });
+    this.counting.set(key, work);
+    const forget = () => {
+      if (this.counting.get(key) === work) this.counting.delete(key);
+    };
+    work.then(forget, forget);
+    return work;
+  }
+
+  /**
+   * The local runner's image for the stages a machine serves: an Android build
+   * gets the Android image (Java, SDK) and more memory; anything else the
+   * instance's image.
+   */
+  private async localImage(
+    file: PipelineFile | null,
+    lane: number | null,
+  ): Promise<{ image: string; android: boolean; memory?: string; cpus?: string }> {
+    if (file && buildsAndroid(file, lane)) {
+      const image =
+        (await this.deps.settings.value("pipelineAndroidImage")).trim() || ANDROID_BUILD_IMAGE;
+      const memory = (await this.deps.settings.value("pipelineAndroidMemory")).trim() || "8g";
+      return { image, android: true, memory, cpus: "4" };
+    }
+    const image = (await this.deps.settings.value("pipelineLocalImage")) || "node:22-bookworm";
+    return { image, android: false };
+  }
+
   /** `lane`: a stage on a machine of its own gets its own folder and container. */
   private async openMachine(
     run: PipelineRunRow,
     runner: RunnerRow | null,
     lane: number | null = null,
+    file: PipelineFile | null = null,
   ): Promise<Machine> {
     const key = lane === null ? run.id : `${run.id}-s${lane}`;
     if (!runner) {
@@ -2317,11 +2373,20 @@ export class PipelineEngine {
           zelyqDir: path.join(pipelinesDir, "host"),
         };
       }
-      const image = (await this.deps.settings.value("pipelineLocalImage")) || "node:22-bookworm";
+      const local = await this.localImage(file, lane);
+      if (local.image === ANDROID_BUILD_IMAGE) {
+        await ensurePipelineImage(ANDROID_BUILD_IMAGE, ANDROID_BUILD_DOCKERFILE).catch(
+          (caught: Error) => {
+            throw new RunError(caught.message);
+          },
+        );
+      }
       return {
         ...(await startPipelineContainer({
           runId: key,
-          image,
+          image: local.image,
+          ...(local.memory ? { memory: local.memory } : {}),
+          ...(local.cpus ? { cpus: local.cpus } : {}),
           instance: this.instance,
           ...(this.deps.sandbox ? { sandbox: this.deps.sandbox } : {}),
         }).catch((caught: Error) => {

@@ -523,6 +523,98 @@ The tool is put at the front of `PATH` for every later step of the run.
 - With `notify:` on the pipeline, `on: [waiting]` sends a message when a run starts waiting.
 - Every answer is in the team's Activity.
 
+### expo-build: an Expo app, from its own eas.json
+
+Builds an Expo (React Native) app from the files `eas build` reads, its **eas.json** and its **app
+config** (`app.json`, `app.config.js` or `app.config.ts`), on your machines instead of Expo's. The
+same repository builds with `eas build` or in Zelyq, unchanged. No Expo account is used.
+
+```yaml
+- expo-build:
+    platform: android            # or ios (on the team's Mac: runs-on: [macos])
+    profile: preview             # a build profile in eas.json (default: production)
+```
+
+What the profile decides, as in `eas build`:
+
+| eas.json | In Zelyq |
+|---|---|
+| `extends` | Profiles are merged the same way; `env`, `android` and `ios` merge key by key |
+| `distribution: internal` / `store` | Android: an **APK** for internal, an **app bundle (.aab)** for the store. iOS: an ad hoc `.ipa`, or an App Store build |
+| `android.buildType`, `android.gradleCommand` | The APK or bundle, or exactly those Gradle tasks |
+| `developmentClient: true` | A development build (debug) |
+| `ios.simulator: true` | A simulator `.app` (packed as `.tar.gz`) |
+| `ios.buildConfiguration`, `ios.scheme` | Passed to Xcode |
+| `env` | Set for the whole build, the app config included. The step's own `env:` wins |
+| `node` | That Node version, when it is on Zelyq's approved list |
+| `prebuildCommand` | Run instead of `npx expo prebuild` |
+| `channel` | Written into the build for expo-updates, as `eas build` writes it |
+| `cli.appVersionSource: remote`, `autoIncrement` | Zelyq keeps the build number Expo would keep on its servers, per app and platform, and counts it up |
+| `credentialsSource: local` | Signs with the repository's `credentials.json` |
+| `withoutCredentials: true` | Android: signed with the debug key (a test build) |
+
+Settings only Expo's servers use (`image`, `resourceClass`, `environment`, `cache`…) are named in
+the log and left to Zelyq: the machine is the pipeline's `runs-on`, and Expo's hosted environment
+variables are not read. Give those as the step's `env`, from Vault.
+
+The step also runs:
+
+- **Install** with the app's lockfile (npm, pnpm, yarn), unless an earlier step did.
+- **expo doctor**: its advice is in the log; the build goes on whatever it says.
+- **Prebuild**, skipped when `android/` or `ios/` is in the repository (as `eas build` does).
+- The **version** and **build number** written into the generated native project; the app's own
+  files are never changed.
+- The **fingerprint** (Expo's own, from `@expo/fingerprint`), shown in the log and as an output.
+
+The built file lands in `expo-build/android/` or `expo-build/ios/`, named
+`<slug>-<version>-<build>.apk` (or `.aab`, `.ipa`, `.tar.gz`). Keep it with `artifacts:`:
+
+```yaml
+artifacts:
+  - name: android-build
+    path: expo-build/android
+```
+
+With an `id:`, later steps read `steps.<id>.outputs.artifact`, `version`, `build_number`,
+`fingerprint` and `profile`.
+
+Every field:
+
+```yaml
+- expo-build:
+    platform: android
+    profile: production
+    build-number: auto           # a number, or auto (one above anything built). Empty: as eas.json says
+    version: 1.2.0               # empty: the app config's
+    package: com.acme.shop       # Android, instead of the app config's (bundle-id: for iOS)
+    build-type: app-bundle       # apk or app-bundle, instead of the profile's
+    distribution: store          # store, internal or simulator, instead of the profile's
+    architectures: [arm64-v8a]   # Android CPU types; fewer builds faster (default: all four)
+    keystore: vault://ANDROID_UPLOAD_KEYSTORE            # Android upload key: the keystore file, base64
+    keystore-password: vault://ANDROID_UPLOAD_KEYSTORE_PASSWORD
+    key-alias: upload
+    key-password: vault://ANDROID_UPLOAD_KEY_PASSWORD
+    # iOS: signed with the App Store Connect key (Xcode's automatic signing)
+    # team-id: ABCDE12345
+    # key-id: ABC123DEF4
+    # issuer-id: 57246542-96fe-1a63-e053-0824d011072a
+    # api-key: vault://APPSTORE_CONNECT_API_KEY
+    # upload: true               # an App Store build is uploaded to App Store Connect (default)
+```
+
+**Signing.** Android: the upload key the step names (from Vault), else `credentials.json` when the
+profile says `credentialsSource: local`, else the debug key for a `withoutCredentials` or
+development build. A release with none of these stops and says so. iOS on a device: the App Store
+Connect key (internal builds are ad hoc, for the devices registered in your Apple account), or
+`credentials.json`. Simulator builds are not signed.
+
+**Where it runs.** Android runs on Linux or macOS. On the **local runner**, an Android build starts
+from Zelyq's Android image (Node 22, Java 17 and the Android SDK, ready), with 8 GB of memory, and
+Gradle's downloads are kept between runs. The image is built on the server the first time
+(10 to 15 minutes, once); see *Android build image* in Admin → Settings → Pipelines. On an SSH
+runner, put `setup: java@17` before the step; the SDK is installed once on that machine if it has
+none. iOS runs only on the team's Mac, with Xcode and CocoaPods installed.
+
 ### Disk on a runner
 
 On **Runners**, **Disk** shows a machine's free space and how much Zelyq's tools and caches use, with

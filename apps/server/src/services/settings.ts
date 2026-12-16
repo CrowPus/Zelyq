@@ -815,6 +815,33 @@ const DEFINITIONS: Definition[] = [
     placeholder: "node:22-bookworm",
   },
   {
+    key: "pipelineAndroidImage",
+    label: "Android build image",
+    description:
+      "The container image a local run with an Android build (expo-build, store-build) starts from. " +
+      "Empty: Zelyq's own, with Node, Java 17 and the Android SDK, built on this server the first time it is needed " +
+      "(about 10 to 15 minutes, once). Yours needs node, java 17, git and an Android SDK at $ANDROID_HOME.",
+    kind: "text",
+    group: "Pipelines",
+    envVar: "ZELYQ_PIPELINE_ANDROID_IMAGE",
+    envOverridable: true,
+    fallback: "",
+    placeholder: "zelyq/android-build (built here)",
+  },
+  {
+    key: "pipelineAndroidMemory",
+    label: "Android build memory",
+    description:
+      "The memory a local run with an Android build may use. React Native's release builds need about 6 GB; " +
+      "other local runs keep 4 GB.",
+    kind: "text",
+    group: "Pipelines",
+    envVar: "ZELYQ_PIPELINE_ANDROID_MEMORY",
+    envOverridable: true,
+    fallback: "8g",
+    placeholder: "8g",
+  },
+  {
     key: "pipelineKeepRuns",
     label: "Runs kept per pipeline",
     description:
@@ -2182,6 +2209,11 @@ export class SettingsService {
     if (definition.key === "pipelineLocalRunner" && value === "host" && this.strictSandbox) {
       throw ZelyqError.badRequest(
         "This server keeps every team's code in a sandbox, so pipelines cannot run on the server itself.",
+      );
+    }
+    if (definition.key === "pipelineAndroidMemory" && !/^\d{1,3}(\.\d)?[mg]$/i.test(value)) {
+      throw ZelyqError.badRequest(
+        `${definition.label} is an amount of memory, such as 8g or 6144m.`,
       );
     }
     if (["videoHourlyLimit", "videoConcurrency"].includes(definition.key)) {

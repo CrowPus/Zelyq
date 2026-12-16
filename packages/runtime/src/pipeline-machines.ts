@@ -106,6 +106,86 @@ export async function containerEngineAvailable(engine = "docker"): Promise<boole
   return (await capture(engine, ["version", "--format", "{{.Server.Version}}"], 10_000)).code === 0;
 }
 
+/**
+ * The image an Android build runs in on the local runner: Node, Java 17 and
+ * the Android SDK already there, so a build does not download them every run
+ * (a fresh container keeps nothing). Built on this server the first time an
+ * Android build needs it; there is no registry to pull it from. The tag's
+ * last part changes whenever the file does, so a server builds the new one.
+ * Gradle fetches any other SDK part or NDK an app asks for, into the image's
+ * SDK folder. `docker/android-build.Dockerfile` is the copy a person reads.
+ */
+export const ANDROID_BUILD_IMAGE = "zelyq/android-build:node22-jdk17-sdk36-1";
+
+export const ANDROID_BUILD_DOCKERFILE = `FROM node:22-bookworm
+RUN apt-get update \\
+    && apt-get install --no-install-recommends -y openjdk-17-jdk-headless unzip \\
+    && rm -rf /var/lib/apt/lists/* \\
+    && ln -s "$(dirname "$(dirname "$(readlink -f "$(command -v javac)")")")" /opt/java
+ENV JAVA_HOME=/opt/java \\
+    ANDROID_HOME=/opt/android-sdk \\
+    ANDROID_SDK_ROOT=/opt/android-sdk \\
+    PATH=$PATH:/opt/android-sdk/cmdline-tools/latest/bin:/opt/android-sdk/platform-tools
+RUN mkdir -p /opt/android-sdk/cmdline-tools \\
+    && curl -fsSL -o /tmp/tools.zip https://dl.google.com/android/repository/commandlinetools-linux-13114758_latest.zip \\
+    && unzip -q /tmp/tools.zip -d /opt/android-sdk/cmdline-tools \\
+    && mv /opt/android-sdk/cmdline-tools/cmdline-tools /opt/android-sdk/cmdline-tools/latest \\
+    && rm /tmp/tools.zip \\
+    && (yes | sdkmanager --licenses >/dev/null) \\
+    && sdkmanager --install "platform-tools" "platforms;android-36" "build-tools;36.0.0" "ndk;27.1.12297006" "cmake;3.22.1" >/dev/null
+# One JVM per build, room for React Native's native code, and Gradle's own task cache.
+RUN mkdir -p /root/.gradle \\
+    && printf '%s\\n' \\
+        'org.gradle.jvmargs=-Xmx4g -XX:MaxMetaspaceSize=1g -Dfile.encoding=UTF-8' \\
+        'org.gradle.daemon=false' \\
+        'org.gradle.parallel=true' \\
+        'org.gradle.caching=true' \\
+        'kotlin.daemon.jvmargs=-Xmx2g' \\
+        > /root/.gradle/gradle.properties
+`;
+
+const imageBuilds = new Map<string, Promise<void>>();
+
+/**
+ * Builds `image` from `dockerfile` unless this server already has it. One
+ * build at a time per image; a failed build is tried again next time.
+ */
+export function ensurePipelineImage(
+  image: string,
+  dockerfile: string,
+  engine = "docker",
+  timeoutMs = 45 * 60_000,
+): Promise<void> {
+  let pending = imageBuilds.get(image);
+  if (!pending) {
+    pending = (async () => {
+      if ((await capture(engine, ["image", "inspect", image], 30_000)).code === 0) return;
+      const context = await fs.mkdtemp(`${os.tmpdir()}/zelyq-image-`);
+      try {
+        await fs.writeFile(`${context}/Dockerfile`, dockerfile, "utf8");
+        const built = await capture(
+          engine,
+          ["build", "-t", image, "-f", `${context}/Dockerfile`, context],
+          timeoutMs,
+        );
+        if (built.code !== 0) {
+          throw new ZelyqError(
+            "runtime_unavailable",
+            `Could not build the image ${image}: ${commandErrorReason(built.out)}`,
+          );
+        }
+      } finally {
+        await fs.rm(context, { recursive: true, force: true }).catch(() => undefined);
+      }
+    })();
+    imageBuilds.set(image, pending);
+    // Asked again later, it looks again (the image may have been removed).
+    const forget = () => imageBuilds.delete(image);
+    pending.then(forget, forget);
+  }
+  return pending;
+}
+
 export interface PipelineContainerOptions {
   runId: string;
   /** This Zelyq's identity, so it only ever removes its own containers. */

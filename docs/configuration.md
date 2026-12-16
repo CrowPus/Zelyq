@@ -444,6 +444,8 @@ Set in **Settings → Pipelines** (or by these variables until first saved there
 | --- | --- | --- |
 | `ZELYQ_PIPELINE_LOCAL_RUNNER` | `container` | Where `runs-on: local` runs: `container` (a fresh container per run, needs Docker), `host` (directly on the server, as Zelyq's own user), or `off`. |
 | `ZELYQ_PIPELINE_LOCAL_IMAGE` | `node:22-bookworm` | The image local runs start from. Needs `sh` and `tar`. |
+| `ZELYQ_PIPELINE_ANDROID_IMAGE` | (empty: Zelyq's own, built here) | The image a local run with an Android build (`expo-build`, `store-build`) starts from. Empty: `zelyq/android-build`, with Node 22, Java 17 and the Android SDK, built on this server the first time it is needed (10–15 minutes, once) from `docker/android-build.Dockerfile`. x86_64 servers only. |
+| `ZELYQ_PIPELINE_ANDROID_MEMORY` | `8g` | The memory a local run with an Android build may use; other local runs keep 4 GB. |
 | `ZELYQ_PIPELINE_LOCAL_CONCURRENCY` | `0` | Local runs at the same time; the rest wait in line. `0` is automatic: one per two processors, with at least 2 GB of memory each, between 2 and 8. |
 
 Local run containers join the projects' network (`zelyq-projects`) when it exists, so the same

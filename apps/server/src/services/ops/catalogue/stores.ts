@@ -253,7 +253,7 @@ const pipelineInput = z
 const storePipeline: OpsAction<z.infer<typeof pipelineInput>> = {
   name: "store_pipeline",
   description:
-    "The pipeline file that builds the app for one store, from Zelyq's blocks only (checkout, setup, store-build): pass it to create_pipeline. App Store: on the team's Mac (runs-on: [macos]); Google Play: on this server (local) or a Linux machine.",
+    "The pipeline file that builds the app for one store, from Zelyq's blocks only (checkout, setup, expo-build, which reads the app's own eas.json production profile): pass it to create_pipeline. App Store: on the team's Mac (runs-on: [macos]); Google Play: on this server (local, Zelyq's Android image) or a Linux machine.",
   input: pipelineInput,
   risk: "read",
   touches: storeTouch("see"),

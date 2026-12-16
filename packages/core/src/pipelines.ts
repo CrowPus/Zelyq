@@ -1,5 +1,12 @@
 import { isMap, parseDocument, stringify } from "yaml";
 import { z } from "zod";
+import {
+  ANDROID_ARCHITECTURES,
+  ANDROID_BUILD_TYPES,
+  EAS_PROFILE_NAME,
+  EXPO_DISTRIBUTIONS,
+  EXPO_PLATFORMS,
+} from "./eas.js";
 import { APPLE_ISSUER_ID } from "./stores.js";
 
 /**
@@ -302,6 +309,143 @@ const storeBuildSchema = z
     else need(["package", "keystore", "keystore-password", "key-alias", "key-password"]);
   });
 export type StoreBuildSpec = z.output<typeof storeBuildSchema>;
+
+/**
+ * `expo-build: {platform: android, profile: preview}` — an Expo app built from
+ * its own eas.json and app config, the files `eas build` reads, on Zelyq's
+ * machines instead of Expo's: the profile decides APK or bundle, debug or
+ * release, store or internal, and its env; Zelyq keeps the build number when
+ * eas.json says so. The built file lands in expo-build/<platform>. iOS runs on
+ * the team's Mac. The app's own files are never changed.
+ */
+const expoBuildSchema = z
+  .object({
+    platform: z.enum(EXPO_PLATFORMS, { message: "Use android or ios." }),
+    /** The build profile in eas.json. */
+    profile: z
+      .string()
+      .trim()
+      .regex(EAS_PROFILE_NAME, "Use a profile name from eas.json, such as preview.")
+      .default("production"),
+    /** A whole number, or auto: one above anything built before. Unset: as eas.json says. */
+    "build-number": z
+      .union([z.number(), z.string()])
+      .transform(String)
+      .refine(
+        (value) =>
+          value.trim() === "auto" || (/^\d{1,9}$/.test(value.trim()) && Number(value) >= 1),
+        { message: "Use a whole number from 1, or auto." },
+      )
+      .optional(),
+    /** Instead of the app config's version. */
+    version: z
+      .string()
+      .trim()
+      .regex(/^\d+(\.\d+){0,2}$/, "Use a version like 1.0 or 1.2.3.")
+      .optional(),
+    /** Instead of the app config's ids. */
+    "bundle-id": z
+      .string()
+      .trim()
+      .regex(/^[a-zA-Z][a-zA-Z0-9_]*(\.[a-zA-Z][a-zA-Z0-9_-]*)+$/, "Use com.acme.shop.")
+      .optional(),
+    package: z
+      .string()
+      .trim()
+      .regex(/^[a-zA-Z][a-zA-Z0-9_]*(\.[a-zA-Z][a-zA-Z0-9_]*)+$/, "Use com.acme.shop.")
+      .optional(),
+    /** Instead of the profile's: Google Play needs an app-bundle. */
+    "build-type": z.enum(ANDROID_BUILD_TYPES, { message: "Use apk or app-bundle." }).optional(),
+    distribution: z
+      .enum(EXPO_DISTRIBUTIONS, { message: "Use store, internal or simulator." })
+      .optional(),
+    /** Android: only these CPU types (faster); unset, all four as Expo builds. */
+    architectures: z
+      .array(z.enum(ANDROID_ARCHITECTURES, { message: `Use ${ANDROID_ARCHITECTURES.join(", ")}.` }))
+      .min(1)
+      .max(4)
+      .optional(),
+    /** iOS: Apple's team and the App Store Connect key that signs (and uploads). */
+    "team-id": z
+      .string()
+      .trim()
+      .regex(/^[A-Z0-9]{10}$/, "Apple's team id is 10 letters and digits.")
+      .optional(),
+    "key-id": z
+      .string()
+      .trim()
+      .regex(/^[A-Z0-9]{10}$/, "The key id is 10 letters and digits.")
+      .optional(),
+    "issuer-id": z
+      .string()
+      .trim()
+      .regex(APPLE_ISSUER_ID, "The issuer id looks like a UUID.")
+      .optional(),
+    "api-key": fromVault("The App Store Connect key").optional(),
+    /** iOS store builds: upload to App Store Connect (default). */
+    upload: z.boolean().optional(),
+    /** Android: the upload keystore (base64 of the file) and its passwords, from Vault. */
+    keystore: fromVault("The keystore").optional(),
+    "keystore-password": fromVault("The keystore password").optional(),
+    "key-alias": z.string().trim().min(1).max(100).optional(),
+    "key-password": fromVault("The key password").optional(),
+  })
+  .strict()
+  .superRefine((spec, ctx) => {
+    const only = (keys: (keyof typeof spec)[], platform: string) => {
+      for (const key of keys) {
+        if (spec[key] !== undefined)
+          ctx.addIssue({
+            code: "custom",
+            path: [key],
+            message: `${String(key)} is for ${platform} builds.`,
+          });
+      }
+    };
+    if (spec.platform === "ios") {
+      only(
+        [
+          "package",
+          "build-type",
+          "architectures",
+          "keystore",
+          "keystore-password",
+          "key-alias",
+          "key-password",
+        ],
+        "Android",
+      );
+      const apple = ["team-id", "key-id", "issuer-id", "api-key"] as const;
+      const given = apple.filter((key) => spec[key] !== undefined);
+      if (given.length > 0 && given.length < apple.length) {
+        for (const key of apple.filter((k) => spec[k] === undefined))
+          ctx.addIssue({
+            code: "custom",
+            path: [key],
+            message: `Signing with the App Store Connect key needs ${apple.join(", ")}.`,
+          });
+      }
+    } else {
+      only(["bundle-id", "team-id", "key-id", "issuer-id", "api-key", "upload"], "iOS");
+      if (spec.distribution === "simulator")
+        ctx.addIssue({
+          code: "custom",
+          path: ["distribution"],
+          message: "Android has no simulator builds: use internal or store.",
+        });
+      const keys = ["keystore", "keystore-password", "key-password"] as const;
+      const given = keys.filter((key) => spec[key] !== undefined);
+      if (given.length > 0 && given.length < keys.length) {
+        for (const key of keys.filter((k) => spec[k] === undefined))
+          ctx.addIssue({
+            code: "custom",
+            path: [key],
+            message: `Signing with an upload key needs ${keys.join(", ")}.`,
+          });
+      }
+    }
+  });
+export type ExpoBuildSpec = z.output<typeof expoBuildSchema>;
 
 export const APPROVERS = ["admins", "editors"] as const;
 export type Approvers = (typeof APPROVERS)[number];
@@ -752,6 +896,7 @@ export const STEP_KINDS = [
   "download",
   "plugin",
   "store-build",
+  "expo-build",
 ] as const;
 export type StepKind = (typeof STEP_KINDS)[number];
 
@@ -783,6 +928,7 @@ const stepSchema = z
     pipeline: pipelineStepSchema.optional(),
     download: downloadSchema.optional(),
     "store-build": storeBuildSchema.optional(),
+    "expo-build": expoBuildSchema.optional(),
     /** An installed plugin, at an exact version: acme/slack-notify@1.2.0. */
     plugin: z
       .string()
@@ -817,7 +963,8 @@ const stepSchema = z
         step.pipeline ||
         step.download ||
         step.plugin ||
-        step["store-build"])
+        step["store-build"] ||
+        step["expo-build"])
     ) {
       ctx.addIssue({
         code: "custom",
@@ -871,6 +1018,8 @@ export function stepLabel(step: PipelineStep): string {
       return step["store-build"]?.platform === "ios"
         ? `Build for the App Store (${step["store-build"].version} (${step["store-build"].build}))`
         : `Build for Google Play (${step["store-build"]?.version ?? ""} (${step["store-build"]?.build ?? ""}))`;
+    case "expo-build":
+      return `Build ${step["expo-build"]?.platform === "ios" ? "iOS" : "Android"} with eas.json (${step["expo-build"]?.profile ?? "production"})`;
     default: {
       const first = (step.run ?? "").trim().split("\n")[0] ?? "";
       return first.length > 60 ? `${first.slice(0, 57)}…` : first || "Run";
@@ -1435,6 +1584,11 @@ export function pipelineVaultNames(file: PipelineFile): string[] {
       add(store?.keystore);
       add(store?.["keystore-password"]);
       add(store?.["key-password"]);
+      const expo = step["expo-build"];
+      add(expo?.["api-key"]);
+      add(expo?.keystore);
+      add(expo?.["keystore-password"]);
+      add(expo?.["key-password"]);
     }
   }
   for (const service of Object.values(file.services ?? {})) {
@@ -1549,6 +1703,26 @@ stages:
     if: failure()
     steps:
       - run: echo "The deploy did not go through."
+`,
+  },
+  {
+    id: "expo",
+    label: "Expo app",
+    source: `name: Android test build
+runs-on: local
+source:
+  app: My app
+stages:
+  - name: Build
+    steps:
+      - checkout: true
+      # Reads the app's own eas.json and app config, as eas build does.
+      - expo-build:
+          platform: android
+          profile: preview
+artifacts:
+  - name: android-build
+    path: expo-build/android
 `,
   },
   {
