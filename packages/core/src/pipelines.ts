@@ -2007,7 +2007,13 @@ export interface PipelineRunDetail extends PipelineRunSummary {
   stageGroups: number[][];
   /** Per stage, the stages it waits for by index, when the file says so with needs:; else null. */
   stageNeeds: number[][] | null;
-  artifacts: { id: string; name: string; sizeBytes: number }[];
+  artifacts: {
+    id: string;
+    name: string;
+    sizeBytes: number;
+    /** The apps (`.apk` files) in it a phone can install from an install link. */
+    installable: string[];
+  }[];
   approvals: RunApproval[];
 }
 

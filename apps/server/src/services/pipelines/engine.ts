@@ -46,6 +46,7 @@ import { refusedAddress } from "../net-guard.js";
 import type { SettingsService } from "../settings.js";
 import type { VaultService } from "../vault.js";
 import { automaticLocalConcurrency } from "./capacity.js";
+import { forgetUnpacked, installableFiles } from "./installs.js";
 import { addJunit, emptySummary } from "./junit.js";
 import { Masker } from "./mask.js";
 import { sendNotification } from "./notify.js";
@@ -1662,6 +1663,7 @@ export class PipelineEngine {
       const doomed = beyond.filter((candidate) => !liveRuns.has(candidate.id));
       for (const artifact of await store.pipelines.artifacts.listForRuns(doomed.map((r) => r.id))) {
         await fs.rm(artifact.storagePath, { force: true }).catch(() => undefined);
+        await forgetUnpacked(artifact.storagePath).catch(() => undefined);
       }
       for (const old of doomed) {
         await fs
@@ -1680,6 +1682,7 @@ export class PipelineEngine {
       const limit = (run && artifactLimit.get(run.pipelineId)) ?? defaultDays * 86_400_000;
       if (now.getTime() - Date.parse(artifact.createdAt) < limit) continue;
       await fs.rm(artifact.storagePath, { force: true }).catch(() => undefined);
+      await forgetUnpacked(artifact.storagePath).catch(() => undefined);
       await store.pipelines.artifacts.remove(artifact.id);
       removedArtifacts += 1;
     }
@@ -2478,6 +2481,14 @@ export class PipelineEngine {
         createdAt: new Date().toISOString(),
       });
       log.add(null, "system", `Kept artifact ${artifact.name} (${formatBytes(size)}).`);
+      // An app in it can be installed on a phone from the run's page, by a QR code.
+      const apps = await installableFiles(target).catch(() => []);
+      if (apps.length > 0)
+        log.add(
+          null,
+          "system",
+          `${artifact.name} holds an app a phone can install: press Install on a phone beside it.`,
+        );
     }
   }
 

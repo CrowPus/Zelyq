@@ -1,3 +1,5 @@
+import fs from "node:fs/promises";
+import path from "node:path";
 import {
   type Approvers,
   expandTemplates,
@@ -42,15 +44,19 @@ import {
 } from "@zelyq/core";
 import type { PipelineRow, PipelineRunRow, PipelineStepRow, Store } from "@zelyq/db";
 import type { AccessControl } from "../access.js";
+import type { SecretBox } from "../secrets.js";
 import type { UsageService } from "../usage.js";
 import type { VaultService } from "../vault.js";
 import type { PipelineEngine } from "./engine.js";
+import { installableFiles, type PackedFile } from "./installs.js";
 import type { PipelinePluginService } from "./plugins.js";
 import { RepoFiles } from "./repo-files.js";
 import { appSlug } from "./steps.js";
 
 /** A run that has not ended yet. */
 const ACTIVE = new Set(["queued", "running", "waiting"]);
+/** How long an install link (a phone installing a built app without signing in) works. */
+export const INSTALL_LINK_DAYS = 7;
 
 export interface PipelineCheck {
   ok: boolean;
@@ -944,11 +950,17 @@ export class PipelineService {
         startedAt: step.startedAt,
         finishedAt: step.finishedAt,
       })),
-      artifacts: artifacts.map((artifact) => ({
-        id: artifact.id,
-        name: artifact.name,
-        sizeBytes: artifact.sizeBytes,
-      })),
+      artifacts: await Promise.all(
+        artifacts.map(async (artifact) => ({
+          id: artifact.id,
+          name: artifact.name,
+          sizeBytes: artifact.sizeBytes,
+          // Apps a phone can install from it (read once, then noted beside it).
+          installable: (await installableFiles(artifact.storagePath).catch(() => [])).map((file) =>
+            path.posix.basename(file.name),
+          ),
+        })),
+      ),
       approvals: await this.presentApprovals(user, teamId, run),
     };
   }
@@ -1114,6 +1126,85 @@ export class PipelineService {
       name: `${artifact.name}.tar.gz`,
       path: artifact.storagePath,
       size: artifact.sizeBytes,
+    };
+  }
+
+  /** Signs install links; without it (tests), there are none. */
+  signer: Pick<SecretBox, "sign" | "verify"> | null = null;
+
+  /**
+   * An address a phone opens without signing in, to install the apps (`.apk`) in an artifact:
+   * good for INSTALL_LINK_DAYS, or until the artifact is cleaned up. Anyone in the team who can
+   * download the artifact can make one; whoever has the address can install the app.
+   */
+  async installLink(
+    user: User,
+    teamId: string,
+    artifactId: string,
+    now = new Date(),
+  ): Promise<{ path: string; expiresAt: string; files: string[] }> {
+    const found = await this.artifact(user, teamId, artifactId);
+    const files = await installableFiles(found.path).catch(() => []);
+    if (files.length === 0)
+      throw new ZelyqError(
+        "bad_request",
+        "This artifact holds no app a phone can install (an .apk file).",
+      );
+    if (!this.signer)
+      throw new ZelyqError("internal", "Install links are not set up on this server.");
+    const expires = now.getTime() + INSTALL_LINK_DAYS * 86_400_000;
+    const data = `${artifactId}.${Math.floor(expires / 1000).toString(36)}`;
+    return {
+      path: `/api/install/${data}.${this.signer.sign("install-link", data)}`,
+      expiresAt: new Date(expires).toISOString(),
+      files: files.map((file) => path.posix.basename(file.name)),
+    };
+  }
+
+  /** What an install link opens, or why it opens nothing. No sign-in: the signature is the access. */
+  async installTarget(
+    token: string,
+    now = new Date(),
+  ): Promise<
+    | {
+        ok: true;
+        /** The link's token again, made from what is stored (for the page's own links). */
+        token: string;
+        title: string;
+        artifactPath: string;
+        files: PackedFile[];
+        expiresAt: string;
+        finishedAt: string | null;
+      }
+    | { ok: false; reason: "invalid" | "expired" | "gone" }
+  > {
+    const signer = this.signer;
+    const parts = token.split(".");
+    const [artifactId, expiry, signature] = parts;
+    if (parts.length !== 3 || !artifactId || !expiry || !signature || !signer)
+      return { ok: false, reason: "invalid" };
+    if (!signer.verify("install-link", `${artifactId}.${expiry}`, signature))
+      return { ok: false, reason: "invalid" };
+    const expires = Number.parseInt(expiry, 36) * 1000;
+    if (!Number.isFinite(expires) || expires < now.getTime())
+      return { ok: false, reason: "expired" };
+    const artifact = await this.store.pipelines.artifacts.findById(artifactId);
+    const run = artifact ? await this.store.pipelines.runs.findById(artifact.runId) : null;
+    if (!artifact || !run) return { ok: false, reason: "gone" };
+    const exists = await fs.stat(artifact.storagePath).catch(() => null);
+    if (!exists) return { ok: false, reason: "gone" };
+    if (this.teamStatus && (await this.teamStatus.whyNotRunnable(run.teamId)))
+      return { ok: false, reason: "gone" };
+    const pipeline = await this.store.pipelines.pipelines.findById(run.pipelineId);
+    const data = `${artifact.id}.${Math.floor(expires / 1000).toString(36)}`;
+    return {
+      ok: true,
+      token: `${data}.${signer.sign("install-link", data)}`,
+      title: `${pipeline?.name ?? "Pipeline"} #${run.number}`,
+      artifactPath: artifact.storagePath,
+      files: await installableFiles(artifact.storagePath).catch(() => []),
+      expiresAt: new Date(expires).toISOString(),
+      finishedAt: run.finishedAt ?? null,
     };
   }
 

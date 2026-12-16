@@ -708,6 +708,12 @@ export const api = {
       }),
     artifactUrl: (teamId: string, artifactId: string) =>
       `/api/teams/${teamId}/pipeline-artifacts/${artifactId}`,
+    /** A link a phone opens without signing in, to install the apps in an artifact. */
+    installLink: (teamId: string, artifactId: string) =>
+      request<{ path: string; expiresAt: string; files: string[] }>(
+        `/teams/${teamId}/pipeline-artifacts/${artifactId}/install-link`,
+        { method: "POST" },
+      ),
     triggers: (teamId: string, id: string) =>
       request<{ triggers: PipelineTriggerSummary[] }>(`/teams/${teamId}/pipelines/${id}/triggers`),
     addTrigger: (teamId: string, id: string, input: TriggerInput) =>

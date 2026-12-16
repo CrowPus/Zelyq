@@ -6,9 +6,10 @@ import {
   sshRunnerUpdateSchema,
   triggerInputSchema,
 } from "@zelyq/core";
-import type { FastifyInstance } from "fastify";
+import type { FastifyInstance, FastifyReply } from "fastify";
 import { z } from "zod";
 import type { AccessControl } from "../services/access.js";
+import { unpackedFile } from "../services/pipelines/installs.js";
 import type { TeamSshKeyService } from "../services/pipelines/keys.js";
 import {
   MAX_PLUGIN_PACKAGE_BYTES,
@@ -288,6 +289,75 @@ export function registerPipelineRoutes(
     },
   );
 
+  app.post<{ Params: { teamId: string; artifactId: string } }>(
+    "/api/teams/:teamId/pipeline-artifacts/:artifactId/install-link",
+    async (request, reply) => {
+      reply.header("cache-control", "no-store");
+      return pipelines.installLink(
+        access.requireUser(request),
+        request.params.teamId,
+        request.params.artifactId,
+      );
+    },
+  );
+
+  // An install link: a phone opens it without signing in (the signature in it is the access).
+  app.get<{ Params: { token: string } }>(
+    "/api/install/:token",
+    { config: { rateLimit: { max: 60, timeWindow: "1 minute" } } },
+    async (request, reply) => {
+      const target = await pipelines.installTarget(request.params.token);
+      if (!target.ok)
+        return installPage(reply, "This link does not open", installProblem(target.reason), 404);
+      if (target.files.length === 0)
+        return installPage(
+          reply,
+          "Nothing to install",
+          "<p>This build holds no app a phone can install.</p>",
+          404,
+        );
+      const items = target.files
+        .map((file, index) => {
+          const name = file.name.split("/").pop() ?? file.name;
+          return `<a class="install" href="/api/install/${target.token}/${index}/${encodeURIComponent(name)}" download="${escapeHtml(name)}"><strong>Install ${escapeHtml(name)}</strong><span>${formatSize(file.size)}</span></a>`;
+        })
+        .join("");
+      return installPage(
+        reply,
+        target.title,
+        `<p class="muted">Android app${target.files.length > 1 ? "s" : ""}, built by Zelyq.</p>${items}
+<ol class="muted"><li>Tap <strong>Install</strong>; the file downloads.</li><li>Open it from the download message. The first time, Android asks to allow installs from your browser: allow it, then go back.</li><li>If Android says the app is not compatible with one already installed, that one was signed with another key: uninstall it first.</li></ol>
+<p class="muted">This link works until ${escapeHtml(target.expiresAt.slice(0, 10))}.</p>`,
+      );
+    },
+  );
+  app.get<{ Params: { token: string; index: string; file: string } }>(
+    "/api/install/:token/:index/:file",
+    { config: { rateLimit: { max: 20, timeWindow: "1 minute" } } },
+    async (request, reply) => {
+      const target = await pipelines.installTarget(request.params.token);
+      if (!target.ok)
+        return installPage(reply, "This link does not open", installProblem(target.reason), 404);
+      const file = target.files[Number.parseInt(request.params.index, 10)];
+      if (!file)
+        return installPage(
+          reply,
+          "Nothing to install",
+          "<p>That file is not in this build.</p>",
+          404,
+        );
+      const unpacked = await unpackedFile(target.artifactPath, file);
+      const name = (file.name.split("/").pop() ?? "app.apk").replace(/[^A-Za-z0-9._-]+/g, "-");
+      reply.header("content-type", "application/vnd.android.package-archive");
+      reply.header("content-length", String(file.size));
+      reply.header("content-disposition", `attachment; filename="${name}"`);
+      reply.header("cache-control", "private, no-store");
+      reply.header("referrer-policy", "no-referrer");
+      reply.header("x-robots-tag", "noindex");
+      return reply.send(createReadStream(unpacked));
+    },
+  );
+
   // --------------------------------------------------------------- triggers
 
   app.get<Pipe>("/api/teams/:teamId/pipelines/:pipelineId/triggers", async (request) => ({
@@ -540,4 +610,49 @@ function requestOrigin(request: {
   const origin = request.headers.origin;
   if (typeof origin === "string" && /^https?:\/\/[^/]+$/.test(origin)) return origin;
   return null;
+}
+
+const escapeHtml = (text: string) =>
+  text
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;")
+    .replaceAll("'", "&#39;");
+
+function formatSize(bytes: number): string {
+  return bytes >= 1024 * 1024
+    ? `${(bytes / (1024 * 1024)).toFixed(1)} MB`
+    : `${Math.max(1, Math.round(bytes / 1024))} KB`;
+}
+
+function installProblem(reason: "invalid" | "expired" | "gone"): string {
+  return {
+    invalid: "<p>The address is not complete. Scan the QR code on the run's page again.</p>",
+    expired:
+      "<p>This link has expired. On the run's page, press <strong>Install on a phone</strong> for a new one.</p>",
+    gone: "<p>This build is no longer kept. Run the pipeline again for a new one.</p>",
+  }[reason];
+}
+
+/** The page a phone sees: no scripts, nothing from elsewhere, not indexed. */
+function installPage(reply: FastifyReply, title: string, body: string, status = 200): string {
+  reply
+    .code(status)
+    .type("text/html; charset=utf-8")
+    .header(
+      "content-security-policy",
+      "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; form-action 'none'",
+    )
+    .header("cache-control", "no-store")
+    .header("referrer-policy", "no-referrer")
+    .header("x-robots-tag", "noindex");
+  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex"><title>${escapeHtml(title)}</title><style>
+:root{color-scheme:light dark}body{font:16px/1.55 system-ui,-apple-system,sans-serif;margin:0;padding:20px;background:#f6f6f5;color:#1a1a19}
+main{max-width:460px;margin:6vh auto;background:#fff;border:1px solid #e4e4e1;border-radius:14px;padding:24px}
+h1{font-size:21px;margin:0 0 6px}p{margin:0 0 14px}.muted{color:#55554f;font-size:14px}ol{padding-left:20px;margin:18px 0}li{margin-bottom:6px}
+.install{display:flex;flex-direction:column;gap:2px;margin:10px 0;padding:14px 16px;border-radius:10px;background:#1a1a19;color:#fbfbfa;text-decoration:none}
+.install span{font-size:13px;opacity:.75}
+@media (prefers-color-scheme:dark){body{background:#0e0e0e;color:#ededec}main{background:#161616;border-color:#2a2a28}.muted{color:#a1a19c}.install{background:#ededec;color:#0e0e0e}}
+</style></head><body><main><h1>${escapeHtml(title)}</h1>${body}</main></body></html>`;
 }

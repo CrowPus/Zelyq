@@ -26,6 +26,7 @@ import {
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { AppShell } from "../components/AppShell";
+import { InstallOnPhone } from "../components/pipelines/InstallOnPhone";
 import { QueueNotice } from "../components/pipelines/QueueNotice";
 import { RunDiagram } from "../components/pipelines/RunDiagram";
 import { StatusIcon } from "../components/pipelines/Stages";
@@ -410,14 +411,18 @@ export function PipelineRunPage() {
           <section className="mb-4 flex flex-wrap items-center gap-2 text-xs">
             <span className="font-medium">{t("Artifacts")}</span>
             {detail.artifacts.map((artifact) => (
-              <a
-                key={artifact.id}
-                href={api.pipelines.artifactUrl(teamId, artifact.id)}
-                className="flex items-center gap-1 rounded border border-border-default px-2 py-1 hover:bg-surface-hover"
-              >
-                <Download size={12} /> {artifact.name}
-                <span className="text-fg-muted">{formatBytes(artifact.sizeBytes)}</span>
-              </a>
+              <span key={artifact.id} className="flex items-center gap-1">
+                <a
+                  href={api.pipelines.artifactUrl(teamId, artifact.id)}
+                  className="flex items-center gap-1 rounded border border-border-default px-2 py-1 hover:bg-surface-hover"
+                >
+                  <Download size={12} /> {artifact.name}
+                  <span className="text-fg-muted">{formatBytes(artifact.sizeBytes)}</span>
+                </a>
+                {(artifact.installable?.length ?? 0) > 0 && (
+                  <InstallOnPhone teamId={teamId} artifact={artifact} />
+                )}
+              </span>
             ))}
           </section>
         )}
