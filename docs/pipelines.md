@@ -589,10 +589,15 @@ a signature, made with the server's own key, for that one artifact.
 - Anyone with the link can install the app, so share it as you would the file. It works for
   **7 days**, or until the artifact is cleaned up ([keep](#keeping-runs)); press the
   button again for a new one.
+- The QR code holds the address Zelyq is open at in your browser. Open Zelyq at an address the
+  phone reaches too (its public address, not `localhost` or a VM's private address), or the phone
+  cannot load the link.
 - The first time, Android asks to allow installs from the browser. An app signed with another key
   (Expo's, say) must be uninstalled first.
-- Store bundles (`.aab`) and iOS builds are not offered: Google Play installs bundles, and an iOS
-  build installs through TestFlight or Xcode.
+- Store bundles (`.aab`) and iOS builds are not offered: Google Play installs bundles. An iOS
+  build reaches iPhones through TestFlight: build with `distribution: store` and the App Store
+  Connect key, and the build is uploaded (`upload: true`); testers install it from the TestFlight
+  app once Apple has processed it.
 
 Every field:
 
@@ -627,9 +632,44 @@ Connect key (internal builds are ad hoc, for the devices registered in your Appl
 **Where it runs.** Android runs on Linux or macOS. On the **local runner**, an Android build starts
 from Zelyq's Android image (Node 22, Java 17 and the Android SDK, ready), with 8 GB of memory, and
 Gradle's downloads are kept between runs. The image is built on the server the first time
-(10 to 15 minutes, once); see *Android build image* in Admin → Settings → Pipelines. On an SSH
-runner, put `setup: java@17` before the step; the SDK is installed once on that machine if it has
-none. iOS runs only on the team's Mac, with Xcode and CocoaPods installed.
+(10 to 15 minutes, once); see *Android build image* in Admin → Settings → Pipelines. iOS runs only
+on the team's Mac, with Xcode and CocoaPods installed.
+
+On an **SSH runner** (or when this server's local runner is turned off), the machine brings its own
+tools:
+
+- Linux or macOS, with about **8 GB of memory** and **15 GB of free disk** for the first build
+  (the Android SDK and Gradle's downloads stay there for the next ones).
+- `curl`, and `unzip` (or Python, or Java's `jar`) to fetch the Android SDK the first time.
+- Node and Java, from `setup:` steps before the build. Without them the step stops and names the
+  line to add.
+
+```yaml
+name: Android preview
+runs-on: build-01                # your SSH runner
+source:
+  repo: https://github.com/you/shop
+  token: vault://GITHUB_TOKEN
+stages:
+  - name: Build
+    steps:
+      - checkout: true
+      - setup: node@22
+      - setup: java@17
+      - expo-build:
+          platform: android
+          profile: preview       # an APK, which installs on a phone from a QR code
+          keystore: vault://ANDROID_UPLOAD_KEYSTORE
+          keystore-password: vault://ANDROID_UPLOAD_KEYSTORE_PASSWORD
+          key-alias: upload
+          key-password: vault://ANDROID_UPLOAD_KEY_PASSWORD
+artifacts:
+  - name: android-build
+    path: expo-build/android
+```
+
+For Google Play, the same pipeline with `profile: production` (or `distribution: store` and
+`build-type: app-bundle`) makes the signed `.aab` to upload.
 
 ### Disk on a runner
 
