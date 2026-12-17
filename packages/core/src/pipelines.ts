@@ -382,6 +382,13 @@ const expoBuildSchema = z
       .regex(APPLE_ISSUER_ID, "The issuer id looks like a UUID.")
       .optional(),
     "api-key": fromVault("The App Store Connect key").optional(),
+    /**
+     * iOS: the team's Apple Distribution certificate (the .p12 file, base64) and its password,
+     * from Vault. With the App Store Connect key, Zelyq makes the app's profile at Apple and signs
+     * with them: nothing is created on the Mac, and the team's own certificate signs every build.
+     */
+    certificate: fromVault("The certificate").optional(),
+    "certificate-password": fromVault("The certificate password").optional(),
     /** iOS store builds: upload to App Store Connect (default). */
     upload: z.boolean().optional(),
     /** Android: the upload keystore (base64 of the file) and its passwords, from Vault. */
@@ -415,18 +422,48 @@ const expoBuildSchema = z
         ],
         "Android",
       );
-      const apple = ["team-id", "key-id", "issuer-id", "api-key"] as const;
-      const given = apple.filter((key) => spec[key] !== undefined);
-      if (given.length > 0 && given.length < apple.length) {
-        for (const key of apple.filter((k) => spec[k] === undefined))
+      if (spec.certificate !== undefined || spec["certificate-password"] !== undefined) {
+        // The team's certificate signs; the key makes the profile (and uploads). The team is the
+        // certificate's own.
+        const needed = [
+          "certificate",
+          "certificate-password",
+          "key-id",
+          "issuer-id",
+          "api-key",
+        ] as const;
+        for (const key of needed.filter((k) => spec[k] === undefined))
           ctx.addIssue({
             code: "custom",
             path: [key],
-            message: `Signing with the App Store Connect key needs ${apple.join(", ")}.`,
+            message: `Signing with the team's certificate needs ${needed.join(", ")}.`,
           });
+      } else {
+        const apple = ["team-id", "key-id", "issuer-id", "api-key"] as const;
+        const given = apple.filter((key) => spec[key] !== undefined);
+        if (given.length > 0 && given.length < apple.length) {
+          for (const key of apple.filter((k) => spec[k] === undefined))
+            ctx.addIssue({
+              code: "custom",
+              path: [key],
+              message: `Signing with the App Store Connect key needs ${apple.join(", ")}.`,
+            });
+        }
       }
     } else {
-      only(["bundle-id", "team-id", "key-id", "issuer-id", "api-key", "upload"], "iOS");
+      only(
+        [
+          "bundle-id",
+          "team-id",
+          "key-id",
+          "issuer-id",
+          "api-key",
+          "certificate",
+          "certificate-password",
+          "upload",
+        ],
+        "iOS",
+      );
       if (spec.distribution === "simulator")
         ctx.addIssue({
           code: "custom",
@@ -1586,6 +1623,8 @@ export function pipelineVaultNames(file: PipelineFile): string[] {
       add(store?.["key-password"]);
       const expo = step["expo-build"];
       add(expo?.["api-key"]);
+      add(expo?.certificate);
+      add(expo?.["certificate-password"]);
       add(expo?.keystore);
       add(expo?.["keystore-password"]);
       add(expo?.["key-password"]);

@@ -285,7 +285,26 @@ test("an expo-build step: a profile, keys from Vault only, and each platform's o
       "ANDROID_UPLOAD_KEY_PASSWORD",
     ]);
 
+  // iOS with the team's certificate: no team-id (it is the certificate's).
+  const IOS = ANDROID.replace("platform: android", "platform: ios");
+  const certificate = parsePipelineFile(
+    `${IOS}          certificate: vault://IOS_CERT_P12_BASE64\n          certificate-password: vault://IOS_CERT_PASSWORD\n          api-key: vault://APPSTORE_CONNECT_API_KEY\n          key-id: 88N6ZCRFUT\n          issuer-id: 5704760b-6103-4572-84ff-2b019747b8f2\n`,
+  );
+  assert.ok(certificate.ok, JSON.stringify(certificate.issues));
+  if (certificate.ok && certificate.file)
+    assert.deepEqual(pipelineVaultNames(certificate.file), [
+      "APPSTORE_CONNECT_API_KEY",
+      "IOS_CERT_P12_BASE64",
+      "IOS_CERT_PASSWORD",
+    ]);
+
   for (const [bad, why] of [
+    [`${IOS}          certificate: vault://IOS_CERT_P12_BASE64\n`, "a certificate without its key"],
+    [`${IOS}          certificate: plain-text\n`, "a certificate written into the file"],
+    [
+      `${ANDROID}          certificate: vault://IOS_CERT_P12_BASE64\n`,
+      "an iOS certificate on Android",
+    ],
     [`${ANDROID}          keystore: plain-text-key\n`, "a key written into the file"],
     [`${ANDROID}          keystore: vault://KS\n`, "half an upload key"],
     [`${ANDROID}          bundle-id: com.acme.shop\n`, "an iOS field on Android"],

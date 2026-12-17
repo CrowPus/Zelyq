@@ -687,6 +687,38 @@ const IOS_KEYCHAIN_LINES = [
 ];
 
 /**
+ * A keychain of the run's own, in its temporary folder: made empty, made the user's default for
+ * the build, and deleted with the run. A certificate from Vault goes in here, so nothing of it
+ * stays on the Mac, and no keychain from an earlier run (perhaps made by another user) is written.
+ */
+const IOS_RUN_KEYCHAIN_LINES = [
+  'KC="$KEYDIR/signing.keychain-db"',
+  'KCPW="$(openssl rand -hex 24)"',
+  'security create-keychain -p "$KCPW" "$KC" || { echo "This Mac would not make a keychain for the build (as $(id -un), in $KEYDIR)." >&2; exit 1; }',
+  'security unlock-keychain -p "$KCPW" "$KC"',
+  'security set-keychain-settings -lut 21600 "$KC"',
+  ...IOS_KEYCHAIN_LINES.slice(-4),
+];
+
+/**
+ * The team's certificate (from Vault, or credentials.json) into the run's keychain. macOS reads
+ * only the older .p12 format, so one written by OpenSSL 3 is first written again in it, with
+ * macOS's own openssl (LibreSSL).
+ */
+const IOS_TEAM_CERTIFICATE_LINES = [
+  'P12="$(cat "$KEYDIR/p12.path")"',
+  'P12PW="$(cat "$KEYDIR/p12.password")"',
+  'REPW="$(openssl rand -hex 16)"',
+  'if P12PW="$P12PW" /usr/bin/openssl pkcs12 -in "$P12" -passin env:P12PW -nodes -out "$KEYDIR/team.pem" 2>/dev/null \\',
+  '  && REPW="$REPW" /usr/bin/openssl pkcs12 -export -in "$KEYDIR/team.pem" -out "$KEYDIR/legacy.p12" -passout env:REPW -keypbe PBE-SHA1-3DES -certpbe PBE-SHA1-3DES -macalg sha1 2>/dev/null; then',
+  '  P12="$KEYDIR/legacy.p12"; P12PW="$REPW"',
+  "fi",
+  'rm -f "$KEYDIR/team.pem"',
+  'security import "$P12" -k "$KC" -P "$P12PW" -T /usr/bin/codesign -T /usr/bin/security >/dev/null || { echo "The certificate could not be added to the build\'s keychain. Check its password in Vault, and that the .p12 holds the private key (export it from Keychain Access with its key)." >&2; exit 1; }',
+  'security set-key-partition-list -S apple-tool:,apple: -s -k "$KCPW" "$KC" >/dev/null',
+];
+
+/**
  * The iOS build, on the team's Mac: prebuild, archive, then export straight
  * to App Store Connect. Signing is Xcode's own, with the team's API key: the
  * certificates live in a keychain of Zelyq's own on that Mac, made once and
@@ -895,6 +927,62 @@ export const EXPO_IOS_CREDENTIALS_JS = [
   "console.log('Signing with credentials.json.');",
 ].join("\n");
 
+/**
+ * iOS, signed with the team's certificate: the App Store Connect key (as the file xcodebuild
+ * reads, for the upload), then the app's profile for that certificate, made fresh at Apple: App
+ * Store, or ad hoc for the iPhones registered. The certificate is the one the run's keychain
+ * holds, in KEYDIR/certs.pem.
+ */
+export const IOS_PROFILE_JS = [
+  "const crypto = require('crypto'), fs = require('fs'), path = require('path');",
+  "const dir = process.env.KEYDIR;",
+  "const raw = String(process.env.ZELYQ_ASC_KEY || '').trim();",
+  "const pem = raw.includes('BEGIN') ? raw : Buffer.from(raw, 'base64').toString('utf8');",
+  "if (!pem.includes('PRIVATE KEY')) { console.error('The App Store Connect key in Vault is not a .p8 key (its text starts with -----BEGIN PRIVATE KEY-----).'); process.exit(1); }",
+  "fs.writeFileSync(path.join(dir, 'AuthKey_' + process.env.ZELYQ_KEY_ID + '.p8'), pem.endsWith('\\n') ? pem : pem + '\\n', { mode: 0o600 });",
+  "const norm = (s) => String(s || '').toUpperCase().replace(/^0+/, '');",
+  "const held = (fs.readFileSync(path.join(dir, 'certs.pem'), 'utf8').match(/-----BEGIN CERTIFICATE-----[\\s\\S]+?-----END CERTIFICATE-----/g) || [])",
+  "  .map((text) => new crypto.X509Certificate(text)).filter((cert) => /Distribution/.test(cert.subject));",
+  "if (held.length === 0) { console.error('The certificate in Vault is not an Apple Distribution certificate.'); process.exit(1); }",
+  "const b64u = (s) => Buffer.from(s).toString('base64url');",
+  "function token() {",
+  "  const now = Math.floor(Date.now() / 1000);",
+  "  const head = b64u(JSON.stringify({ alg: 'ES256', kid: process.env.ZELYQ_KEY_ID, typ: 'JWT' }));",
+  "  const body = b64u(JSON.stringify({ iss: process.env.ZELYQ_ISSUER_ID, iat: now, exp: now + 900, aud: 'appstoreconnect-v1' }));",
+  "  const sig = crypto.sign('sha256', Buffer.from(head + '.' + body), { key: pem, dsaEncoding: 'ieee-p1363' });",
+  "  return head + '.' + body + '.' + sig.toString('base64url');",
+  "}",
+  "async function api(method, p, body) {",
+  "  const res = await fetch('https://api.appstoreconnect.apple.com' + p, { method, headers: { Authorization: 'Bearer ' + token(), 'Content-Type': 'application/json' }, body: body ? JSON.stringify(body) : undefined });",
+  "  const text = await res.text();",
+  "  if (res.status === 401) throw new Error('Apple did not accept the App Store Connect key: check key-id, issuer-id and the key in Vault.');",
+  "  if (!res.ok) { let why = text; try { why = JSON.parse(text).errors.map((e) => e.detail || e.title).join(' '); } catch {} throw new Error('Apple answered ' + res.status + ': ' + why); }",
+  "  return text ? JSON.parse(text) : {};",
+  "}",
+  "(async () => {",
+  "  const id = process.env.ZELYQ_APP_ID;",
+  "  const type = process.env.ZELYQ_PROFILE_TYPE;",
+  "  const bundle = (await api('GET', '/v1/bundleIds?limit=200&filter[identifier]=' + encodeURIComponent(id))).data.find((b) => b.attributes.identifier === id);",
+  "  if (!bundle) throw new Error(id + ' is not registered in your Apple Developer account: add it under Identifiers, or create the app in App Store Connect.');",
+  "  const serials = held.map((cert) => norm(cert.serialNumber));",
+  "  const cert = (await api('GET', '/v1/certificates?limit=200')).data.find((c) => serials.includes(norm(c.attributes.serialNumber)));",
+  "  if (!cert) throw new Error('The certificate in Vault is not one of this team: it was revoked, or is another team. Export the current Apple Distribution certificate with its key as a .p12, and replace it in Vault.');",
+  "  const relationships = { bundleId: { data: { type: 'bundleIds', id: bundle.id } }, certificates: { data: [{ type: 'certificates', id: cert.id }] } };",
+  "  if (type === 'IOS_APP_ADHOC') {",
+  "    const devices = (await api('GET', '/v1/devices?limit=200&filter[platform]=IOS&filter[status]=ENABLED')).data;",
+  "    if (devices.length === 0) throw new Error('An internal build installs only on registered iPhones, and this team has none: add them under Devices in your Apple Developer account.');",
+  "    relationships.devices = { data: devices.map((d) => ({ type: 'devices', id: d.id })) };",
+  "    console.log('For the ' + devices.length + ' registered device' + (devices.length === 1 ? '' : 's') + '.');",
+  "  }",
+  "  const name = 'Zelyq ' + id + (type === 'IOS_APP_STORE' ? ' App Store' : ' Ad Hoc');",
+  "  for (const old of (await api('GET', '/v1/profiles?limit=200&filter[name]=' + encodeURIComponent(name))).data)",
+  "    if (old.attributes.name === name) await api('DELETE', '/v1/profiles/' + old.id);",
+  "  const profile = (await api('POST', '/v1/profiles', { data: { type: 'profiles', attributes: { name, profileType: type }, relationships } })).data;",
+  "  fs.writeFileSync(path.join(dir, 'profile.mobileprovision'), Buffer.from(profile.attributes.profileContent, 'base64'));",
+  "  console.log('Signing with ' + cert.attributes.name + ' (valid until ' + String(cert.attributes.expirationDate).slice(0, 10) + '), profile ' + name + '.');",
+  "})().catch((error) => { console.error(error.message); process.exit(1); });",
+].join("\n");
+
 /** Tools, dependencies, the app config and its fingerprint, into .zelyq-expo/. */
 export function expoPrepareScript(): string {
   return [
@@ -975,7 +1063,8 @@ export function androidExpoScript(): string {
 
 /**
  * The iOS build, on the team's Mac: expo doctor, prebuild, pods, versions;
- * then a simulator .app, or an archive signed with the App Store Connect key
+ * then a simulator .app, or an archive signed with the team's certificate (its profile made
+ * with the App Store Connect key), with the key alone
  * (Xcode's automatic signing) or credentials.json, exported as an .ipa or
  * uploaded to App Store Connect.
  */
@@ -984,6 +1073,9 @@ export function iosExpoScript(): string {
     "set -e",
     '[ "$(uname -s)" = Darwin ] || { echo "iOS builds need a Mac: run this stage on the team\'s Mac (runs-on: [macos])." >&2; exit 1; }',
     'command -v xcodebuild >/dev/null 2>&1 || { echo "Xcode is not installed on this Mac. Install it, open it once, then run: sudo xcodebuild -license accept" >&2; exit 1; }',
+    // CocoaPods stops without a UTF-8 language, which an SSH session often lacks.
+    // biome-ignore lint/suspicious/noTemplateCurlyInString: shell syntax, run as written.
+    'case "${LC_ALL:-${LANG:-}}" in *UTF-8* | *utf8* | *UTF8*) ;; *) export LANG=en_US.UTF-8 LC_ALL=en_US.UTF-8 ;; esac',
     ...EXPO_DOCTOR_LINES,
     ...expoPrebuildLines("ios"),
     "if [ -f ios/Podfile ]; then",
@@ -1024,19 +1116,39 @@ export function iosExpoScript(): string {
     '  echo "Built: $ARTIFACT, for the simulator ($(du -h "$ARTIFACT" | cut -f1))"',
     "else",
     '  KEYDIR="$(mktemp -d)"',
-    ...IOS_KEYCHAIN_LINES.map((line) => `  ${line}`),
-    '  trap \'security list-keychains -d user -s $OLD_LIST; [ -n "$OLD_DEFAULT" ] && security default-keychain -d user -s "$OLD_DEFAULT"; rm -rf "$KEYDIR" "$DD"\' EXIT',
-    '  if [ "$ZELYQ_SIGNING" = local ]; then',
-    '    KEYDIR="$KEYDIR" node -e "$ZELYQ_IOS_CREDENTIALS_JS"',
-    '    PROFILE="$(cat "$KEYDIR/profile.path")"',
-    '    security import "$(cat "$KEYDIR/p12.path")" -k "$KC" -P "$(cat "$KEYDIR/p12.password")" -T /usr/bin/codesign -T /usr/bin/security >/dev/null',
-    '    security set-key-partition-list -S apple-tool:,apple: -s -k "$KCPW" "$KC" >/dev/null',
+    // Xcode's automatic signing keeps what it makes in Zelyq's lasting keychain; a certificate
+    // from Vault or credentials.json goes into one of the run's own.
+    '  if [ "$ZELYQ_SIGNING" = automatic ]; then',
+    ...IOS_KEYCHAIN_LINES.map((line) => `    ${line}`),
+    "  else",
+    ...IOS_RUN_KEYCHAIN_LINES.map((line) => `    ${line}`),
+    "  fi",
+    // biome-ignore lint/suspicious/noTemplateCurlyInString: shell syntax (stop, never remove "/", when unset).
+    '  trap \'security list-keychains -d user -s $OLD_LIST; [ -n "$OLD_DEFAULT" ] && security default-keychain -d user -s "$OLD_DEFAULT"; [ "$ZELYQ_SIGNING" = automatic ] || security delete-keychain "$KC" 2>/dev/null; rm -rf "${KEYDIR:?}" "${DD:?}"\' EXIT',
+    '  if [ "$ZELYQ_SIGNING" = local ] || [ "$ZELYQ_SIGNING" = certificate ]; then',
+    '    if [ "$ZELYQ_SIGNING" = certificate ]; then',
+    "      printf '%s' \"$ZELYQ_P12\" | tr -d '\\r\\n ' | base64 -D > \"$KEYDIR/team.p12\" 2>/dev/null || printf '%s' \"$ZELYQ_P12\" | tr -d '\\r\\n ' | base64 -d > \"$KEYDIR/team.p12\"",
+    '      printf \'%s\' "$KEYDIR/team.p12" > "$KEYDIR/p12.path"',
+    '      (umask 077; printf \'%s\' "$ZELYQ_P12_PASSWORD" > "$KEYDIR/p12.password")',
+    "    else",
+    '      KEYDIR="$KEYDIR" node -e "$ZELYQ_IOS_CREDENTIALS_JS"',
+    "    fi",
+    ...IOS_TEAM_CERTIFICATE_LINES.map((line) => `    ${line}`),
+    '    if [ "$ZELYQ_SIGNING" = certificate ]; then',
+    '      security find-certificate -a -p "$KC" > "$KEYDIR/certs.pem"',
+    '      KEYDIR="$KEYDIR" node -e "$ZELYQ_IOS_PROFILE_JS"',
+    '      PROFILE="$KEYDIR/profile.mobileprovision"',
+    "    else",
+    '      PROFILE="$(cat "$KEYDIR/profile.path")"',
+    "    fi",
     '    security cms -D -i "$PROFILE" > "$KEYDIR/profile.plist"',
     '    UUID="$(/usr/libexec/PlistBuddy -c "Print :UUID" "$KEYDIR/profile.plist")"',
     '    TEAM="$(/usr/libexec/PlistBuddy -c "Print :TeamIdentifier:0" "$KEYDIR/profile.plist")"',
     '    mkdir -p "$HOME/Library/MobileDevice/Provisioning Profiles"',
     '    cp "$PROFILE" "$HOME/Library/MobileDevice/Provisioning Profiles/$UUID.mobileprovision"',
-    '    IDENTITY="iPhone Distribution"; [ "$ZELYQ_METHOD" = debugging ] && IDENTITY="iPhone Developer"',
+    // The one identity in the run's keychain, by its fingerprint: no name to match.
+    '    IDENTITY="$(security find-identity -v -p codesigning "$KC" | awk \'NR==1 && $2 ~ /^[0-9A-F]+$/ {print $2}\')"',
+    '    [ -n "$IDENTITY" ] || { IDENTITY="iPhone Distribution"; [ "$ZELYQ_METHOD" = debugging ] && IDENTITY="iPhone Developer"; }',
     '    set -- DEVELOPMENT_TEAM="$TEAM" CODE_SIGN_STYLE=Manual PROVISIONING_PROFILE_SPECIFIER="$UUID" CODE_SIGN_IDENTITY="$IDENTITY"',
     '    SIGNING="<key>signingStyle</key><string>manual</string><key>provisioningProfiles</key><dict><key>$ZELYQ_APP_ID</key><string>$UUID</string></dict>"',
     "  else",
@@ -1281,15 +1393,41 @@ async function expoBuild(context: StepContext): Promise<StepResult> {
     : plan.distribution === "store"
       ? "app-store-connect"
       : "release-testing";
-  let signing: "none" | "automatic" | "local" = "none";
+  let signing: "none" | "automatic" | "local" | "certificate" = "none";
   if (plan.distribution !== "simulator") {
-    if (spec["api-key"]) signing = "automatic";
+    if (spec.certificate) signing = "certificate";
+    else if (spec["api-key"]) signing = "automatic";
     else if (plan.credentialsSource === "local") signing = "local";
     else {
       return fail(
-        "A build for a device is signed. Give the step the App Store Connect key (team-id, key-id, issuer-id, api-key from Vault; the Store page makes them), or set credentialsSource: local in eas.json with a credentials.json.",
+        "A build for a device is signed. Give the step the team's certificate and the App Store Connect key (certificate, certificate-password, api-key, key-id, issuer-id, from Vault), or the key alone for Xcode's automatic signing (with team-id), or set credentialsSource: local in eas.json with a credentials.json.",
       );
     }
+  }
+  if (signing === "certificate") {
+    if (method === "debugging")
+      return fail(
+        "A development build is signed with a development certificate, not the team's distribution certificate: build it with the App Store Connect key alone (team-id, key-id, issuer-id, api-key), or a credentials.json.",
+      );
+    const p12 = secret(spec.certificate);
+    if (!p12)
+      return fail(
+        `${spec.certificate} is empty or missing in Vault: add the Apple Distribution certificate there (the .p12 file, as base64).`,
+      );
+    const key = secret(spec["api-key"]);
+    if (!key)
+      return fail(
+        `${spec["api-key"]} is empty or missing in Vault: add the App Store Connect key (.p8) there.`,
+      );
+    Object.assign(env, {
+      ZELYQ_P12: p12,
+      ZELYQ_P12_PASSWORD: secret(spec["certificate-password"]),
+      ZELYQ_ASC_KEY: key,
+      ZELYQ_KEY_ID: spec["key-id"] ?? "",
+      ZELYQ_ISSUER_ID: spec["issuer-id"] ?? "",
+      ZELYQ_PROFILE_TYPE: method === "app-store-connect" ? "IOS_APP_STORE" : "IOS_APP_ADHOC",
+      ZELYQ_IOS_PROFILE_JS: IOS_PROFILE_JS,
+    });
   }
   if (signing === "automatic") {
     const key = secret(spec["api-key"]);
@@ -1305,7 +1443,10 @@ async function expoBuild(context: StepContext): Promise<StepResult> {
       ZELYQ_TEAM_ID: spec["team-id"] ?? "",
     });
   }
-  const upload = method === "app-store-connect" && signing === "automatic" && spec.upload !== false;
+  const upload =
+    method === "app-store-connect" &&
+    (signing === "automatic" || signing === "certificate") &&
+    spec.upload !== false;
   if (method === "app-store-connect" && signing === "local" && spec.upload !== false) {
     context.system(
       "Signed with credentials.json: the .ipa is kept. To upload it to App Store Connect too, give the step the App Store Connect key.",

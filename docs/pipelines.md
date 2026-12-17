@@ -627,19 +627,53 @@ Every field:
     keystore-password: vault://ANDROID_UPLOAD_KEYSTORE_PASSWORD
     key-alias: upload
     key-password: vault://ANDROID_UPLOAD_KEY_PASSWORD
-    # iOS: signed with the App Store Connect key (Xcode's automatic signing)
-    # team-id: ABCDE12345
+    # iOS: the team's Apple Distribution certificate, and the App Store Connect key
+    # certificate: vault://IOS_CERT_P12_BASE64           # the .p12 file, base64
+    # certificate-password: vault://IOS_CERT_PASSWORD
+    # api-key: vault://APPSTORE_CONNECT_API_KEY          # the .p8 file
     # key-id: ABC123DEF4
     # issuer-id: 57246542-96fe-1a63-e053-0824d011072a
-    # api-key: vault://APPSTORE_CONNECT_API_KEY
+    # team-id: ABCDE12345        # only without a certificate (Xcode's automatic signing)
     # upload: true               # an App Store build is uploaded to App Store Connect (default)
 ```
 
 **Signing.** Android: the upload key the step names (from Vault), else `credentials.json` when the
 profile says `credentialsSource: local`, else the debug key for a `withoutCredentials` or
-development build. A release with none of these stops and says so. iOS on a device: the App Store
-Connect key (internal builds are ad hoc, for the devices registered in your Apple account), or
-`credentials.json`. Simulator builds are not signed.
+development build. A release with none of these stops and says so. Simulator builds are not signed.
+
+iOS on a device, best first:
+
+- **The team's certificate and the App Store Connect key** (`certificate`, `certificate-password`,
+  `api-key`, `key-id`, `issuer-id`). Each build, Zelyq makes the app's profile at Apple for that
+  certificate (App Store, or ad hoc for the iPhones registered in your Apple account), signs with
+  it, and uploads with the key. The certificate goes into a keychain of the run's own, deleted with
+  it: nothing is made or left on the Mac, and every build is signed by the same certificate. A
+  `.p12` exported by a newer OpenSSL is read too.
+- **The App Store Connect key alone** (with `team-id`): Xcode's automatic signing, which makes a
+  certificate of its own on the Mac and keeps it there. The key needs the Admin role, and a Mac
+  reached only over SSH may refuse to keep a certificate; use the team's certificate there.
+- **`credentials.json`**, when the profile says `credentialsSource: local`.
+
+The whole App Store build, on the team's Mac:
+
+```yaml
+name: App Store build
+runs-on: [macos]
+source: {app: Shop}
+stages:
+  - name: Build
+    steps:
+      - checkout: true
+      - setup: node@22
+      - expo-build:
+          platform: ios
+          profile: production
+          certificate: vault://IOS_CERT_P12_BASE64
+          certificate-password: vault://IOS_CERT_PASSWORD
+          api-key: vault://APPSTORE_CONNECT_API_KEY
+          key-id: ABC123DEF4
+          issuer-id: 57246542-96fe-1a63-e053-0824d011072a
+```
 
 **Where it runs.** Android runs on Linux or macOS. On the **local runner**, an Android build starts
 from Zelyq's Android image (Node 22, Java 17 and the Android SDK, ready), with 8 GB of memory, and
