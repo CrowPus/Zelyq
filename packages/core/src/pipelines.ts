@@ -2736,6 +2736,10 @@ function macAgentScript(input: CheckedAgentInstall): string {
     '<plist version="1.0"><dict>',
     "  <key>Label</key><string>$L</string>",
     "  <key>UserName</key><string>$U</string>",
+    // A daemon runs in the system's security session, where macOS ignores the user's keychain
+    // list: a build's keychain is then invisible to Xcode and codesign. A session of its own
+    // makes the user's list count, as it does for someone signed in.
+    "  <key>SessionCreate</key><true/>",
     "  <key>ProgramArguments</key><array>",
     "    <string>$D/node/bin/node</string><string>$D/zelyq-runner.mjs</string><string>run</string>",
     "    <string>--log</string><string>$H/.zelyq-runner/runner.log</string>",

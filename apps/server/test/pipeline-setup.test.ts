@@ -182,6 +182,8 @@ test("the install command for a runner that connects to Zelyq fits each system",
   assert.match(mac, /shasum -a 256 -c/);
   assert.match(mac, /launchctl bootstrap system/);
   assert.match(mac, /<key>UserName<\/key><string>\$U<\/string>/);
+  // Without a session of its own, the user's keychain list is ignored and Xcode cannot sign.
+  assert.match(mac, /<key>SessionCreate<\/key><true\/>/);
   assert.match(mac, /URL='https:\/\/zelyq\.example\.com'/);
   assert.doesNotMatch(mac, /sudoers/);
   assert.match(

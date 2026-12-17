@@ -684,6 +684,11 @@ const IOS_KEYCHAIN_LINES = [
   'OLD_DEFAULT="$({ security default-keychain -d user 2>/dev/null || true; } | tr -d \'"\' | xargs)"',
   'security list-keychains -d user -s "$KC" $OLD_LIST',
   'security default-keychain -d user -s "$KC"',
+  // Xcode looks only in the keychain list macOS is using. In the system's session (a launchd
+  // daemon started without a session of its own) that list ignores the user's, and the build
+  // would fail much later, at signing. macOS may show a temporary folder under /private.
+  // biome-ignore lint/suspicious/noTemplateCurlyInString: shell syntax (the path without "/private").
+  'security list-keychains | grep -qF "${KC#/private}" || { echo "Xcode cannot see the build\'s keychain: this runner runs in macOS\'s system session, where the user\'s keychains are ignored. Update the runner: install it again from Pipelines → Runners, or on the Mac run: sudo /usr/libexec/PlistBuddy -c \\"Add :SessionCreate bool true\\" /Library/LaunchDaemons/dev.zelyq.runner.plist, then restart it (sudo launchctl bootout system/dev.zelyq.runner; sudo launchctl bootstrap system /Library/LaunchDaemons/dev.zelyq.runner.plist)." >&2; exit 1; }',
 ];
 
 /**
@@ -697,7 +702,7 @@ const IOS_RUN_KEYCHAIN_LINES = [
   'security create-keychain -p "$KCPW" "$KC" || { echo "This Mac would not make a keychain for the build (as $(id -un), in $KEYDIR)." >&2; exit 1; }',
   'security unlock-keychain -p "$KCPW" "$KC"',
   'security set-keychain-settings -lut 21600 "$KC"',
-  ...IOS_KEYCHAIN_LINES.slice(-4),
+  ...IOS_KEYCHAIN_LINES.slice(-5),
 ];
 
 /**
@@ -737,7 +742,9 @@ export function iosStoreScript(upload: boolean): string {
     'KEYDIR="$(mktemp -d)"',
     'printf \'%s\\n\' "$ZELYQ_ASC_KEY" > "$KEYDIR/AuthKey_$ZELYQ_KEY_ID.p8"',
     ...IOS_KEYCHAIN_LINES,
-    'trap \'security list-keychains -d user -s $OLD_LIST; [ -n "$OLD_DEFAULT" ] && security default-keychain -d user -s "$OLD_DEFAULT"; rm -rf "$KEYDIR"\' EXIT',
+    // Putting the Mac's keychains back is best effort: under set -e a failure here (an old default
+    // keychain since deleted) would stop the clean-up and fail a build that worked.
+    'trap \'security list-keychains -d user -s $OLD_LIST 2>/dev/null || true; [ -f "$OLD_DEFAULT" ] && security default-keychain -d user -s "$OLD_DEFAULT" 2>/dev/null || true; rm -rf "$KEYDIR"\' EXIT',
     "[ -d ios ] || CI=1 EXPO_NO_TELEMETRY=1 npx expo prebuild --platform ios --no-install",
     "(cd ios && pod install)",
     'WS="$(ls -d ios/*.xcworkspace | head -n 1)"',
@@ -1136,8 +1143,10 @@ export function iosExpoScript(): string {
     "  else",
     ...IOS_RUN_KEYCHAIN_LINES.map((line) => `    ${line}`),
     "  fi",
+    // Best effort, every part: under set -e one failure (an old default keychain since deleted)
+    // would skip the rest, leaving the certificate and key on the Mac, and fail a build that worked.
     // biome-ignore lint/suspicious/noTemplateCurlyInString: shell syntax (stop, never remove "/", when unset).
-    '  trap \'security list-keychains -d user -s $OLD_LIST; [ -n "$OLD_DEFAULT" ] && security default-keychain -d user -s "$OLD_DEFAULT"; [ "$ZELYQ_SIGNING" = automatic ] || security delete-keychain "$KC" 2>/dev/null; rm -rf "${KEYDIR:?}" "${DD:?}"\' EXIT',
+    '  trap \'security list-keychains -d user -s $OLD_LIST 2>/dev/null || true; [ -f "$OLD_DEFAULT" ] && security default-keychain -d user -s "$OLD_DEFAULT" 2>/dev/null || true; [ "$ZELYQ_SIGNING" = automatic ] || security delete-keychain "$KC" 2>/dev/null || true; rm -rf "${KEYDIR:?}" "${DD:?}"\' EXIT',
     '  if [ "$ZELYQ_SIGNING" = local ] || [ "$ZELYQ_SIGNING" = certificate ]; then',
     '    if [ "$ZELYQ_SIGNING" = certificate ]; then',
     "      printf '%s' \"$ZELYQ_P12\" | tr -d '\\r\\n ' | base64 -D > \"$KEYDIR/team.p12\" 2>/dev/null || printf '%s' \"$ZELYQ_P12\" | tr -d '\\r\\n ' | base64 -d > \"$KEYDIR/team.p12\"",

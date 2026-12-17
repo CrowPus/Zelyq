@@ -457,6 +457,48 @@ test("the build scripts are valid shell", { skip: !hasBash }, () => {
   }
 });
 
+test("iOS: the clean-up after a build never fails it, and always removes the certificate", {
+  skip: !hasBash,
+}, async () => {
+  const trap = iosExpoScript()
+    .split("\n")
+    .map((line) => line.trim())
+    .find((line) => line.startsWith("trap ") && line.includes("OLD_DEFAULT"));
+  assert.ok(trap, "the iOS script has its clean-up");
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), "zelyq-ios-trap-"));
+  // The Mac's old default keychain exists but cannot be set back, and every "security" fails.
+  const oldDefault = path.join(dir, "old.keychain-db");
+  await fs.writeFile(oldDefault, "");
+  for (const [work, status] of [
+    ["true", 0],
+    ["exit 3", 3],
+  ] as const) {
+    const keydir = await fs.mkdtemp(path.join(dir, "keys-"));
+    await fs.writeFile(path.join(keydir, "team.p12"), "certificate");
+    const dd = await fs.mkdtemp(path.join(dir, "dd-"));
+    const run = spawnSync(
+      "bash",
+      ["-c", `set -euo pipefail\nsecurity() { return 1; }\n${trap}\n${work}`],
+      {
+        encoding: "utf8",
+        env: {
+          ...process.env,
+          OLD_LIST: "",
+          OLD_DEFAULT: oldDefault,
+          ZELYQ_SIGNING: "certificate",
+          KC: path.join(keydir, "signing.keychain-db"),
+          KEYDIR: keydir,
+          DD: dd,
+        },
+      },
+    );
+    assert.equal(run.status, status, `the build's own result stands (${work}): ${run.stderr}`);
+    await assert.rejects(fs.stat(keydir), "the certificate's folder is removed");
+    await assert.rejects(fs.stat(dd));
+  }
+  await fs.rm(dir, { recursive: true, force: true });
+});
+
 test("a run with an Android build gets the Android image; other runs, and iOS, do not", () => {
   const file = (steps: string) => {
     const parsed = parsePipelineFile(
