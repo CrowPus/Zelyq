@@ -3901,5 +3901,15 @@
   "Who makes the screenshots": "Quién hace las capturas",
   "Ops draws them": "Ops las dibuja",
   "I bring my own": "Traigo las mías",
-  "None yet: add yours.": "Ninguna todavía: añade las tuyas."
+  "None yet: add yours.": "Ninguna todavía: añade las tuyas.",
+  "Distribution certificate": "Certificado de distribución",
+  "From Vault: the .p12 file with its key, in base64. Signs every build the same": "Desde Vault: el archivo .p12 con su clave, en base64. Firma cada build igual",
+  "Certificate password": "Contraseña del certificado",
+  "From Vault: vault://GOOGLE_PLAY_SERVICE_ACCOUNT. Given, the build goes to Google Play": "Desde Vault: vault://GOOGLE_PLAY_SERVICE_ACCOUNT. Si se indica, el build va a Google Play",
+  "Google Play track": "Canal de Google Play",
+  "As eas.json’s submit profile says": "Según el perfil submit de eas.json",
+  "Internal testing": "Pruebas internas",
+  "Closed testing": "Pruebas cerradas",
+  "Open testing": "Pruebas abiertas",
+  "Production": "Producción"
 }

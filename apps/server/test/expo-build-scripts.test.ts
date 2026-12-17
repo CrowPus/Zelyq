@@ -398,7 +398,7 @@ test("iOS: a profile's plist is read out of its signed envelope, with no keychai
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), "zelyq-plist-"));
   try {
     const plist = `<?xml version="1.0" encoding="UTF-8"?>
-<plist version="1.0"><dict><key>UUID</key><string>1F2E-3D4C</string><key>TeamIdentifier</key><array><string>BX5TLPCT43</string></array></dict></plist>`;
+<plist version="1.0"><dict><key>UUID</key><string>1F2E-3D4C</string><key>TeamIdentifier</key><array><string>ABCDE12345</string></array></dict></plist>`;
     // As Apple signs it: binary before and after the plain plist.
     await fs.writeFile(
       path.join(dir, "app.mobileprovision"),

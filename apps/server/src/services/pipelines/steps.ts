@@ -4,6 +4,8 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { PassThrough, type Readable } from "node:stream";
 import {
+  type AndroidSubmitPlan,
+  androidSubmitPlan,
   decideBuildNumber,
   deployOptionsFrom,
   describeExpoPlan,
@@ -24,6 +26,14 @@ import {
 import type { PipelineRunRow } from "@zelyq/db";
 import type { PipelineMachine } from "@zelyq/runtime";
 import type { DeployService } from "../deploy.js";
+import {
+  bundleRefusal,
+  GooglePlay,
+  PLAY_TRACK_WORDS,
+  type PlayServiceAccount,
+  readServiceAccount,
+  sendBundle,
+} from "../stores/play.js";
 import {
   checkoutCommands,
   isPosix,
@@ -1237,6 +1247,99 @@ async function fileHashes(context: StepContext, files: string[]): Promise<string
 /** An app id as the stores take it: com.acme.shop. */
 const APP_ID = /^[a-zA-Z][a-zA-Z0-9_]*(\.[a-zA-Z][a-zA-Z0-9_-]*)+$/;
 
+/** The largest app bundle read from a machine to send to Google Play. */
+const MAX_BUNDLE_BYTES = 1_500_000_000;
+
+/** A file on the run's machine, read whole onto this server; null when missing or too large. */
+async function readFromMachine(
+  context: StepContext,
+  file: string,
+  maxBytes: number,
+): Promise<Buffer | null> {
+  const chunks: Buffer[] = [];
+  let size = 0;
+  const stop = new AbortController();
+  const onAbort = () => stop.abort();
+  context.signal.addEventListener("abort", onAbort, { once: true });
+  try {
+    const result = await context.machine
+      .exec(`cat ${sq(file)}`, {
+        signal: stop.signal,
+        onStdout: (chunk) => {
+          size += chunk.length;
+          if (size > maxBytes) stop.abort();
+          else chunks.push(chunk);
+        },
+      })
+      .catch(() => ({ code: null }));
+    return result.code === 0 && !stop.signal.aborted ? Buffer.concat(chunks) : null;
+  } finally {
+    context.signal.removeEventListener("abort", onAbort);
+  }
+}
+
+/** How a Google Play release goes out, in words. */
+export function describeRelease(plan: AndroidSubmitPlan): string {
+  const how =
+    plan.releaseStatus === "draft"
+      ? "as a draft, for a person to release in Play Console"
+      : plan.releaseStatus === "inProgress"
+        ? `to ${Math.round((plan.rollout ?? 0) * 1000) / 10}% of people (a staged rollout)`
+        : plan.releaseStatus === "halted"
+          ? "halted"
+          : "released";
+  return `${how}${plan.changesNotSentForReview ? ", changes not sent for review" : ""}`;
+}
+
+/**
+ * The built .aab, read from the machine onto this server and sent to Google
+ * Play with the service account. The account's key never goes to the machine.
+ */
+async function sendToPlay(
+  context: StepContext,
+  input: {
+    account: PlayServiceAccount;
+    plan: AndroidSubmitPlan;
+    file: string;
+    packageName: string;
+    version: string;
+  },
+): Promise<StepResult> {
+  const bytes = await readFromMachine(context, `${context.dir}/${input.file}`, MAX_BUNDLE_BYTES);
+  if (context.signal.aborted) return FAILED;
+  if (!bytes || bytes.length === 0) {
+    context.system(
+      `${input.file} could not be read from the machine (or is over 1.5 GB): it was not sent to Google Play.`,
+    );
+    return FAILED;
+  }
+  const track = PLAY_TRACK_WORDS[input.plan.track] ?? input.plan.track;
+  context.system(
+    `Sending ${path.posix.basename(input.file)} (${formatBytes(bytes.length)}) to Google Play.`,
+  );
+  try {
+    const sent = await sendBundle(new GooglePlay(input.account, input.packageName), bytes, {
+      track: input.plan.track,
+      status: input.plan.releaseStatus,
+      userFraction: input.plan.rollout,
+      name: (code) => `${input.version} (${code})`,
+      changesNotSentForReview: input.plan.changesNotSentForReview,
+    });
+    context.system(
+      sent.draft && input.plan.releaseStatus !== "draft"
+        ? `Version code ${sent.versionCode} is in ${track} as a draft: the app was never published on Google Play, so a person releases this first one in Play Console.`
+        : `Version code ${sent.versionCode} is on Google Play: ${track}, ${describeRelease(input.plan)}.`,
+    );
+    return OK;
+  } catch (error) {
+    context.system(
+      bundleRefusal(error, input.packageName) ??
+        `Google Play did not take the build: ${(error as Error).message}`,
+    );
+    return FAILED;
+  }
+}
+
 async function expoBuild(context: StepContext): Promise<StepResult> {
   const spec = context.step["expo-build"];
   if (!spec) return FAILED;
@@ -1285,6 +1388,45 @@ async function expoBuild(context: StepContext): Promise<StepResult> {
     context.system(`The profile's env: ${Object.keys(plan.env).sort().join(", ")}.`);
   }
   if (plan.notes.length > 0) context.system(`Done Zelyq's way: ${plan.notes.join("; ")}.`);
+  // To Google Play after the build, as eas submit sends it. Checked first, before anything long.
+  let submit: {
+    account: PlayServiceAccount;
+    plan: AndroidSubmitPlan;
+  } | null = null;
+  if (spec.platform === "android" && spec["service-account"] && spec.upload !== false) {
+    if (plan.distribution !== "store" || plan.buildType !== "app-bundle") {
+      return fail(
+        `Google Play takes store builds as an app bundle (.aab); this profile makes ${describeExpoPlan(plan)}. Use a store profile, or give the step distribution: store and build-type: app-bundle.`,
+      );
+    }
+    if (!spec.keystore && (plan.developmentClient || plan.withoutCredentials)) {
+      return fail(
+        "Google Play refuses a build signed with the debug key: give the step the upload key from Vault (keystore, keystore-password, key-alias, key-password).",
+      );
+    }
+    let account: PlayServiceAccount;
+    try {
+      account = readServiceAccount(
+        context.secrets.get(vaultReferenceName(spec["service-account"]) ?? "") ?? "",
+      );
+    } catch (error) {
+      return fail(
+        `${spec["service-account"]}: ${(error as Error).message.replace("GOOGLE_PLAY_SERVICE_ACCOUNT", "This")}`,
+      );
+    }
+    const submitted = androidSubmitPlan(eas, spec.profile);
+    if (!submitted.ok) return fail(submitted.error);
+    const sendPlan = { ...submitted.plan, ...(spec.track ? { track: spec.track } : {}) };
+    submit = { account, plan: sendPlan };
+    context.system(
+      `Once built, it goes to Google Play: ${PLAY_TRACK_WORDS[sendPlan.track] ?? sendPlan.track}, ${describeRelease(sendPlan)}${submitted.plan.chain.length ? ` (eas.json, submit profile ${submitted.plan.chain.join(" → ")})` : ""}.`,
+    );
+    if (sendPlan.keyFile) {
+      context.system(
+        `eas.json names a key file (${sendPlan.keyFile}): Zelyq never reads keys from the repository, and uses ${spec["service-account"]} instead.`,
+      );
+    }
+  }
 
   if (plan.node) {
     const located = await context.tools.ensure(context, { tool: "node", version: plan.node });
@@ -1409,7 +1551,14 @@ async function expoBuild(context: StepContext): Promise<StepResult> {
         if (kept.ended) return kept;
       }
     }
-    return context.script(androidExpoScript(), env);
+    const built = await context.script(androidExpoScript(), env);
+    if (built.code !== 0 || built.ended || !submit) return built;
+    return sendToPlay(context, {
+      ...submit,
+      file: `expo-build/android/${env.ZELYQ_FILE}.aab`,
+      packageName: appId,
+      version,
+    });
   }
 
   const method = plan.developmentClient

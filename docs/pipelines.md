@@ -636,6 +636,9 @@ Every field:
     keystore-password: vault://ANDROID_UPLOAD_KEYSTORE_PASSWORD
     key-alias: upload
     key-password: vault://ANDROID_UPLOAD_KEY_PASSWORD
+    service-account: vault://GOOGLE_PLAY_SERVICE_ACCOUNT  # Android: send the .aab to Google Play
+    track: internal              # internal, alpha, beta or production, instead of eas.json's submit profile
+    # upload: false              # only build and keep it, even with service-account
     # iOS: the team's Apple Distribution certificate, and the App Store Connect key
     # certificate: vault://IOS_CERT_P12_BASE64           # the .p12 file, base64
     # certificate-password: vault://IOS_CERT_PASSWORD
@@ -682,6 +685,54 @@ stages:
           key-id: ABC123DEF4
           issuer-id: 57246542-96fe-1a63-e053-0824d011072a
 ```
+
+#### Send it to Google Play
+
+With `service-account`, an Android store build goes to Google Play once it is built, as
+`eas build --auto-submit` sends it:
+
+```yaml
+name: Google Play build
+runs-on: local
+source: {app: Shop}
+stages:
+  - name: Build
+    steps:
+      - checkout: true
+      - expo-build:
+          platform: android
+          profile: production
+          build-number: auto
+          keystore: vault://ANDROID_UPLOAD_KEYSTORE
+          keystore-password: vault://ANDROID_UPLOAD_KEYSTORE_PASSWORD
+          key-alias: upload
+          key-password: vault://ANDROID_UPLOAD_KEY_PASSWORD
+          service-account: vault://GOOGLE_PLAY_SERVICE_ACCOUNT
+artifacts:
+  - name: android-build
+    path: expo-build/android
+```
+
+- **Where it goes** is eas.json's `submit` profile of the same name, read as `eas submit` reads it
+  (`extends` too): `android.track` (`internal`, `alpha`, `beta`, `production`; default
+  `internal`), `releaseStatus` (`completed`, `draft`, `inProgress` with `rollout`, `halted`) and
+  `changesNotSentForReview`. The step's `track:` wins over the file. No submit profile: Internal
+  testing, released.
+- **The service account** is the JSON key of a Google Cloud service account, invited in Play
+  Console → **Users and permissions** with the release permissions for the app. Put the whole file
+  in Vault; the Store page keeps it as `GOOGLE_PLAY_SERVICE_ACCOUNT`, so one entry serves both.
+  The key is used on the Zelyq server only: the `.aab` is read from the machine onto the server and
+  sent from there, and the key never goes to the machine. A `serviceAccountKeyPath` in eas.json is
+  not read: Zelyq never takes keys from the repository.
+- **What Google Play takes** is a signed store build, as an app bundle. A profile that makes an APK
+  or an internal build, or a release signed with the debug key, stops before the build and says so.
+- **An app never published** on Google Play takes releases only as drafts: Zelyq sends it as a draft,
+  and a person releases that first one in Play Console. **An app Google Play does not have yet**
+  needs its first `.aab` uploaded by hand (Testing → Internal testing → Create release): Google lets
+  no tool make an app's first upload. The step stops and says so; download the `.aab` from the run.
+- **A build number Google Play already has** is refused: build again with a higher
+  `build-number`, or `build-number: auto`.
+- `upload: false` builds and keeps the bundle without sending it.
 
 **Where it runs.** Android runs on Linux or macOS. On the **local runner**, an Android build starts
 from Zelyq's Android image (Node 22, Java 17 and the Android SDK, ready), with 8 GB of memory, and

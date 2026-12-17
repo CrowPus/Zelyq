@@ -26,9 +26,12 @@ import { makeUploadKeystore } from "../src/services/stores/keystore.js";
 import { StoreKitFiles } from "../src/services/stores/kit-files.js";
 import { storePipelineName, storePipelineSource } from "../src/services/stores/pipelines.js";
 import {
+  bundleRefusal,
   GooglePlay,
   isDraftAppRefusal,
+  PlayCallError,
   readServiceAccount,
+  sendBundle,
   serviceAccountAssertion,
 } from "../src/services/stores/play.js";
 import {
@@ -215,7 +218,7 @@ test("Apple: the account's apps and the app's names are read as App Store Connec
           {
             id: "1",
             type: "apps",
-            attributes: { name: "Proddy App", bundleId: "de.proddy.app", primaryLocale: "en-GB" },
+            attributes: { name: "Shop App", bundleId: "com.acme.shop", primaryLocale: "en-GB" },
           },
           { id: "2", type: "apps", attributes: { name: "Other", bundleId: "de.other" } },
         ],
@@ -227,12 +230,12 @@ test("Apple: the account's apps and the app's names are read as App Store Connec
           {
             id: "L1",
             type: "appInfoLocalizations",
-            attributes: { locale: "de-DE", name: "Proddy App" },
+            attributes: { locale: "de-DE", name: "Shop App" },
           },
           {
             id: "L2",
             type: "appInfoLocalizations",
-            attributes: { locale: "en-US", name: "Proddy App" },
+            attributes: { locale: "en-US", name: "Shop App" },
           },
         ],
       },
@@ -240,10 +243,10 @@ test("Apple: the account's apps and the app's names are read as App Store Connec
   });
   const apple = new AppStoreConnect(appleKey, fetch);
   assert.deepEqual(await apple.listApps(), [
-    { id: "1", name: "Proddy App", bundleId: "de.proddy.app", primaryLocale: "en-GB" },
+    { id: "1", name: "Shop App", bundleId: "com.acme.shop", primaryLocale: "en-GB" },
     { id: "2", name: "Other", bundleId: "de.other", primaryLocale: null },
   ]);
-  assert.deepEqual(await apple.appNames("I1"), { "de-DE": "Proddy App", "en-US": "Proddy App" });
+  assert.deepEqual(await apple.appNames("I1"), { "de-DE": "Shop App", "en-US": "Shop App" });
 });
 
 test("Apple: screenshots are reserved, sent to Apple's host in parts, committed with their checksum, in order", async () => {
@@ -524,6 +527,86 @@ test("Google Play: work happens inside an edit, committed when it succeeds and t
   );
 });
 
+test("Google Play: a bundle goes to its track in one edit; a never-published app takes it as a draft", async () => {
+  const base =
+    "https://androidpublisher.googleapis.com/androidpublisher/v3/applications/com.acme.shop";
+  let published = true;
+  const { fetch, calls } = fakeFetch({
+    "POST https://oauth2.googleapis.com/token": () => ({
+      json: { access_token: "T", expires_in: 3600 },
+    }),
+    [`POST ${base}/edits`]: (call) =>
+      call.url.includes(":commit") ? { json: {} } : { json: { id: "E1" } },
+    "POST https://androidpublisher.googleapis.com/upload/androidpublisher/v3/applications/com.acme.shop/edits/E1/bundles":
+      () => ({ json: { versionCode: 96 } }),
+    [`PUT ${base}/edits/E1/tracks/production`]: (call) =>
+      published || (call.body as { releases: { status: string }[] }).releases[0]?.status === "draft"
+        ? { json: {} }
+        : {
+            status: 400,
+            json: {
+              error: { message: "Only releases with status draft may be created on draft app." },
+            },
+          },
+    [`DELETE ${base}/edits/E1`]: () => ({ status: 204 }),
+  });
+  const play = new GooglePlay(account, "com.acme.shop", fetch);
+  const release = {
+    track: "production",
+    status: "inProgress" as const,
+    userFraction: 0.1,
+    name: (code: number) => `1.2.0 (${code})`,
+    changesNotSentForReview: true,
+  };
+
+  assert.deepEqual(await sendBundle(play, Buffer.from("aab"), release), {
+    versionCode: 96,
+    draft: false,
+  });
+  const track = calls.find((call) => call.url.endsWith("/tracks/production"));
+  assert.deepEqual(track?.body, {
+    track: "production",
+    releases: [
+      { name: "1.2.0 (96)", versionCodes: ["96"], status: "inProgress", userFraction: 0.1 },
+    ],
+  });
+  assert.ok(
+    calls.some((call) => call.url.endsWith("/edits/E1:commit?changesNotSentForReview=true")),
+    "Play's own option goes with the commit",
+  );
+
+  published = false;
+  calls.length = 0;
+  assert.deepEqual(await sendBundle(play, Buffer.from("aab"), release), {
+    versionCode: 96,
+    draft: true,
+  });
+  assert.ok(
+    calls.some((call) => call.method === "DELETE"),
+    "the refused edit is thrown away before the draft",
+  );
+
+  // What a person does about Google's refusals, in plain words.
+  assert.match(
+    bundleRefusal(new PlayCallError("Google Play answered 404: not found", 404), "com.acme.shop") ??
+      "",
+    /first \.aab by hand/,
+  );
+  assert.match(
+    bundleRefusal(new PlayCallError("Google Play answered 403: denied", 403), "com.acme.shop") ??
+      "",
+    /Users and permissions/,
+  );
+  assert.match(
+    bundleRefusal(
+      new PlayCallError("Google Play answered 403: Version code 96 has already been used.", 403),
+      "com.acme.shop",
+    ) ?? "",
+    /higher build-number/,
+  );
+  assert.equal(bundleRefusal(new Error("socket hang up"), "com.acme.shop"), null);
+});
+
 test("the Android upload key: a PKCS#12 that opens with its password, holding the key and its certificate", () => {
   const made = makeUploadKeystore(
     { commonName: "com.acme.shop", organization: "Acme" },
@@ -719,7 +802,7 @@ test("make_screenshots: signs in with the password from Vault, says when screens
               topColor: "#ffffff",
               topDark: false,
               problems: [],
-              text: "Proddy",
+              text: "Shop",
             })),
           };
         },
@@ -745,7 +828,7 @@ test("make_screenshots: signs in with the password from Vault, says when screens
     });
     const project = {
       id: "prj_shots",
-      name: "Proddy",
+      name: "Shop",
       teamId: "team_1",
       template: "expo-react-native",
     };
@@ -787,7 +870,7 @@ test("make_screenshots: signs in with the password from Vault, says when screens
       screen: "home",
       on: result.seen[0]?.on,
       locale: "en-US",
-      words: "Proddy",
+      words: "Shop",
     });
     const kit = await stores.kit(project.id);
     assert.deepEqual(
@@ -856,7 +939,7 @@ test("a person's own screenshots are used as they are; a set with theirs is neve
     });
     const project = {
       id: "prj_own",
-      name: "Proddy",
+      name: "Shop",
       teamId: "team_1",
       template: "expo-react-native",
     };

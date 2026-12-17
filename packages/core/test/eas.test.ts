@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
+  androidSubmitPlan,
   decideBuildNumber,
   describeExpoPlan,
   expoAppFacts,
@@ -288,7 +289,7 @@ test("an expo-build step: a profile, keys from Vault only, and each platform's o
   // iOS with the team's certificate: no team-id (it is the certificate's).
   const IOS = ANDROID.replace("platform: android", "platform: ios");
   const certificate = parsePipelineFile(
-    `${IOS}          certificate: vault://IOS_CERT_P12_BASE64\n          certificate-password: vault://IOS_CERT_PASSWORD\n          api-key: vault://APPSTORE_CONNECT_API_KEY\n          key-id: 88N6ZCRFUT\n          issuer-id: 5704760b-6103-4572-84ff-2b019747b8f2\n`,
+    `${IOS}          certificate: vault://IOS_CERT_P12_BASE64\n          certificate-password: vault://IOS_CERT_PASSWORD\n          api-key: vault://APPSTORE_CONNECT_API_KEY\n          key-id: ABC123DEF4\n          issuer-id: 6a1b2c3d-1234-4abc-8def-0123456789ab\n`,
   );
   assert.ok(certificate.ok, JSON.stringify(certificate.issues));
   if (certificate.ok && certificate.file)
@@ -321,6 +322,86 @@ test("an expo-build step: a profile, keys from Vault only, and each platform's o
       ),
       "half an App Store Connect key",
     ],
+  ] as const) {
+    assert.equal(parsePipelineFile(bad).ok, false, why);
+  }
+});
+
+test("eas.json's submit profile says where Google Play puts the build, as eas submit reads it", () => {
+  // No eas.json, or no submit profile: Internal testing, released.
+  for (const eas of [null, EAS, { ...EAS, submit: { other: {} } }]) {
+    const read = androidSubmitPlan(eas, "production");
+    assert.ok(read.ok);
+    if (read.ok) {
+      assert.equal(read.plan.track, "internal");
+      assert.equal(read.plan.releaseStatus, "completed");
+      assert.deepEqual(read.plan.chain, []);
+    }
+  }
+
+  const submit = {
+    base: { android: { track: "beta", changesNotSentForReview: true } },
+    production: {
+      extends: "base",
+      android: {
+        track: "production",
+        releaseStatus: "inProgress",
+        rollout: 0.1,
+        serviceAccountKeyPath: "./play.json",
+      },
+    },
+    staged: { android: { releaseStatus: "inProgress" } },
+    loop: { extends: "loop" },
+  };
+  const read = androidSubmitPlan({ ...EAS, submit }, "production");
+  assert.ok(read.ok, read.ok ? "" : read.error);
+  if (read.ok) {
+    assert.deepEqual(read.plan, {
+      track: "production",
+      releaseStatus: "inProgress",
+      rollout: 0.1,
+      changesNotSentForReview: true,
+      chain: ["production", "base"],
+      keyFile: "./play.json",
+    });
+  }
+  // A staged rollout needs its share; a circle, a wrong track or share, say so.
+  for (const [eas, name] of [
+    [{ submit }, "staged"],
+    [{ submit }, "loop"],
+    [{ submit: { production: { android: { track: "everyone" } } } }, "production"],
+    [
+      { submit: { production: { android: { releaseStatus: "inProgress", rollout: 2 } } } },
+      "production",
+    ],
+  ] as const) {
+    assert.equal(androidSubmitPlan(eas, name).ok, false, name);
+  }
+});
+
+test("an Android expo-build sends to Google Play with a service account from Vault", () => {
+  const sending = parsePipelineFile(
+    `${ANDROID}          service-account: vault://GOOGLE_PLAY_SERVICE_ACCOUNT\n          track: beta\n          upload: false\n`,
+  );
+  assert.ok(sending.ok, JSON.stringify(sending.issues));
+  if (sending.ok && sending.file) {
+    const step = sending.file.stages[0]?.steps[1]?.["expo-build"];
+    assert.equal(step?.track, "beta");
+    assert.equal(step?.upload, false);
+    assert.deepEqual(pipelineVaultNames(sending.file), ["GOOGLE_PLAY_SERVICE_ACCOUNT"]);
+  }
+  const IOS = ANDROID.replace("platform: android", "platform: ios");
+  for (const [bad, why] of [
+    [
+      `${ANDROID}          service-account: '{"private_key": "..."}'\n`,
+      "a key written into the file",
+    ],
+    [`${ANDROID}          track: beta\n`, "a track with nothing to send it"],
+    [
+      `${ANDROID}          service-account: vault://PLAY\n          track: everyone\n`,
+      "a track Google Play does not have",
+    ],
+    [`${IOS}          service-account: vault://PLAY\n`, "a Google Play account on iOS"],
   ] as const) {
     assert.equal(parsePipelineFile(bad).ok, false, why);
   }
