@@ -179,7 +179,7 @@ const neededInput = z
 const neededSecrets: OpsAction<z.infer<typeof neededInput>> = {
   name: "needed_secrets",
   description:
-    "The variables an app reads (in its code and its .env.example) that an environment does not give it yet, and which are already in Vault, under that name or with a prefix (PRODDY_ADMIN_ORIGIN for ADMIN_ORIGIN). For an app in a folder of a bigger repo, pass folder. Report exactly this list: never guess other names.",
+    "The variables an app reads (in its code and its .env.example) that an environment does not give it yet, and which are already in Vault, under that name or with a prefix (SHOP_ADMIN_ORIGIN for ADMIN_ORIGIN). For an app in a folder of a bigger repo, pass folder. Report exactly this list: never guess other names.",
   input: neededInput,
   risk: "read",
   touches: async (_ctx, inputs) => [
@@ -198,7 +198,7 @@ const neededSecrets: OpsAction<z.infer<typeof neededInput>> = {
         (entry) => entry.name,
       ),
     );
-    // A team often keeps one app's settings with its name in front: PRODDY_ADMIN_ORIGIN.
+    // A team often keeps one app's settings with its name in front: SHOP_ADMIN_ORIGIN.
     const vaultNameOf = (name: string): string | null =>
       inVault.has(name)
         ? name

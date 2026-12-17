@@ -650,8 +650,8 @@ iOS on a device, best first:
   it: nothing is made or left on the Mac, and every build is signed by the same certificate. A
   `.p12` exported by a newer OpenSSL is read too.
 - **The App Store Connect key alone** (with `team-id`): Xcode's automatic signing, which makes a
-  certificate of its own on the Mac and keeps it there. The key needs the Admin role, and a Mac
-  reached only over SSH may refuse to keep a certificate; use the team's certificate there.
+  certificate of its own on the Mac and keeps it there. The key needs the Admin role. On a Mac
+  where Xcode cannot keep a certificate in the keychain, this fails: use the team's certificate.
 - **`credentials.json`**, when the profile says `credentialsSource: local`.
 
 The whole App Store build, on the team's Mac:
