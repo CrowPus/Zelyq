@@ -684,6 +684,11 @@ const IOS_KEYCHAIN_LINES = [
   'OLD_DEFAULT="$({ security default-keychain -d user 2>/dev/null || true; } | tr -d \'"\' | xargs)"',
   'security list-keychains -d user -s "$KC" $OLD_LIST',
   'security default-keychain -d user -s "$KC"',
+  // Xcode looks only in the keychain list macOS is using. In the system's session (a launchd
+  // daemon started without a session of its own) that list ignores the user's, and the build
+  // would fail much later, at signing. macOS may show a temporary folder under /private.
+  // biome-ignore lint/suspicious/noTemplateCurlyInString: shell syntax (the path without "/private").
+  'security list-keychains | grep -qF "${KC#/private}" || { echo "Xcode cannot see the build\'s keychain: this runner runs in macOS\'s system session, where the user\'s keychains are ignored. Update the runner: install it again from Pipelines → Runners, or on the Mac run: sudo /usr/libexec/PlistBuddy -c \\"Add :SessionCreate bool true\\" /Library/LaunchDaemons/dev.zelyq.runner.plist, then restart it (sudo launchctl bootout system/dev.zelyq.runner; sudo launchctl bootstrap system /Library/LaunchDaemons/dev.zelyq.runner.plist)." >&2; exit 1; }',
 ];
 
 /**
@@ -697,7 +702,7 @@ const IOS_RUN_KEYCHAIN_LINES = [
   'security create-keychain -p "$KCPW" "$KC" || { echo "This Mac would not make a keychain for the build (as $(id -un), in $KEYDIR)." >&2; exit 1; }',
   'security unlock-keychain -p "$KCPW" "$KC"',
   'security set-keychain-settings -lut 21600 "$KC"',
-  ...IOS_KEYCHAIN_LINES.slice(-4),
+  ...IOS_KEYCHAIN_LINES.slice(-5),
 ];
 
 /**

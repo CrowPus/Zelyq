@@ -141,7 +141,16 @@ admin.
      key never leaves the machine;
    - starts the runner as that user and keeps it running, also after every restart: the systemd
      service `zelyq-runner` on Linux, the launchd service `dev.zelyq.runner` on macOS, the scheduled
-     task **Zelyq runner** on Windows.
+     task **Zelyq runner** on Windows. On macOS the service gets a login session of its own
+     (`SessionCreate`). Without one, macOS ignores the user's keychains, and an iOS build cannot
+     sign. A Mac runner installed before this needs installing again. Or add the setting by hand,
+     then restart the runner:
+
+     ```sh
+     sudo /usr/libexec/PlistBuddy -c "Add :SessionCreate bool true" /Library/LaunchDaemons/dev.zelyq.runner.plist
+     sudo launchctl bootout system/dev.zelyq.runner
+     sudo launchctl bootstrap system /Library/LaunchDaemons/dev.zelyq.runner.plist
+     ```
 
 3. Within seconds the runner shows **Online**. **Test connection** shows what the machine has.
 
@@ -650,8 +659,7 @@ iOS on a device, best first:
   it: nothing is made or left on the Mac, and every build is signed by the same certificate. A
   `.p12` exported by a newer OpenSSL is read too.
 - **The App Store Connect key alone** (with `team-id`): Xcode's automatic signing, which makes a
-  certificate of its own on the Mac and keeps it there. The key needs the Admin role. On a Mac
-  where Xcode cannot keep a certificate in the keychain, this fails: use the team's certificate.
+  certificate of its own on the Mac and keeps it there. The key needs the Admin role.
 - **`credentials.json`**, when the profile says `credentialsSource: local`.
 
 The whole App Store build, on the team's Mac:
