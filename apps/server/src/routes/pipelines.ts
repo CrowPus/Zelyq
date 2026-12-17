@@ -1,6 +1,7 @@
 import { createReadStream } from "node:fs";
 import {
   approvalDecisionSchema,
+  PLAY_SUBMIT_TRACKS,
   runStartSchema,
   sshRunnerInputSchema,
   sshRunnerUpdateSchema,
@@ -28,6 +29,7 @@ import { type AppApiDeps, isAppToken, startRunForApp } from "./api-v1.js";
 
 const sourceBody = z.object({ source: z.string().max(200_000) }).strict();
 const rerunBody = z.object({ fromStage: z.number().int().min(0).nullable().optional() }).strict();
+const submitBody = z.object({ track: z.enum(PLAY_SUBMIT_TRACKS).optional() }).strict();
 const confirmBody = z.object({ fingerprint: z.string().trim().min(8).max(200) }).strict();
 const rotateBody = z.object({ algorithm: z.enum(["ed25519", "rsa"]).default("ed25519") }).strict();
 const enabledBody = z.object({ enabled: z.boolean() }).strict();
@@ -259,6 +261,21 @@ export function registerPipelineRoutes(
         ),
       };
     },
+  );
+  /** Submit on the run's page: a store build of a passed run, sent to its store. */
+  app.post<{ Params: { teamId: string; buildId: string } }>(
+    "/api/teams/:teamId/pipeline-store-builds/:buildId/submit",
+    {
+      config: { rateLimit: { max: 10, timeWindow: "1 minute" } },
+    },
+    async (request) => ({
+      build: await pipelines.submitStoreBuild(
+        access.requireUser(request),
+        request.params.teamId,
+        request.params.buildId,
+        submitBody.parse(request.body ?? {}),
+      ),
+    }),
   );
   app.post<Run>("/api/teams/:teamId/pipeline-runs/:runId/cancel", async (request) => ({
     run: await pipelines.cancel(

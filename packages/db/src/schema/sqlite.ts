@@ -682,6 +682,41 @@ export const pipelineArtifacts = sqliteTable(
   (table) => ({ runIdx: index("pipeline_artifacts_run_idx").on(table.runId) }),
 );
 
+/**
+ * An app a run built for a store (Google Play), and whether it was sent: by the
+ * pipeline itself, or later by a person from the run's page (Submit).
+ */
+export const pipelineStoreBuilds = sqliteTable(
+  "pipeline_store_builds",
+  {
+    id: text("id").primaryKey(),
+    runId: text("run_id")
+      .notNull()
+      .references(() => pipelineRuns.id, { onDelete: "cascade" }),
+    /** The step that built it (a pipeline_steps row). */
+    stepId: text("step_id"),
+    /** googleplay. */
+    store: text("store").notNull(),
+    /** The built file's name, as it is in the run's artifacts. */
+    file: text("file").notNull(),
+    /** The Android package (or iOS bundle id). */
+    appId: text("app_id").notNull(),
+    version: text("version").notNull(),
+    buildNumber: text("build_number").notNull(),
+    /** Where it goes, as the step and eas.json's submit profile said (JSON). */
+    plan: text("plan").notNull(),
+    /** The Vault name of the store's key the step named; null: none named. */
+    keyName: text("key_name"),
+    sentAt: text("sent_at"),
+    /** Who sent it; null with sentAt: the pipeline itself. */
+    sentBy: text("sent_by"),
+    /** Where it went (track), the version code the store read, and whether as a draft (JSON). */
+    sent: text("sent"),
+    createdAt: text("created_at").notNull(),
+  },
+  (table) => ({ runIdx: index("pipeline_store_builds_run_idx").on(table.runId) }),
+);
+
 /** A named place a team's apps run (staging, production), on one of its runners. */
 export const deployEnvironments = sqliteTable(
   "deploy_environments",

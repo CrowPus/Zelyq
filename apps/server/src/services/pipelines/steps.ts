@@ -135,6 +135,32 @@ export interface StepContext {
     pluginId: string,
     version: string,
   ): Promise<{ manifest: PluginManifest; path: string } | null>;
+  /**
+   * An app this step built for a store, noted with the run: the run's page offers Submit for it
+   * until it is sent. Returns its id.
+   */
+  storeBuild(build: StoreBuildNote): Promise<string>;
+  /** The pipeline sent it itself: Submit is not offered. */
+  storeBuildSent(id: string, sent: StoreBuildSent): Promise<void>;
+}
+
+export interface StoreBuildNote {
+  store: "googleplay";
+  /** The built file's name, as the run's artifact holds it. */
+  file: string;
+  appId: string;
+  version: string;
+  buildNumber: string;
+  plan: AndroidSubmitPlan;
+  /** The Vault name of the store key the step named; null: none named. */
+  keyName: string | null;
+}
+
+/** Where a store build went, as the store answered. */
+export interface StoreBuildSent {
+  track: string;
+  versionCode: number;
+  draft: boolean;
 }
 
 const OK: StepResult = { code: 0, ended: null };
@@ -1278,6 +1304,13 @@ async function readFromMachine(
   }
 }
 
+/** Where a build goes with no submit profile: Internal testing, released. */
+function androidDefaultSubmitPlan(): AndroidSubmitPlan {
+  const read = androidSubmitPlan(null, "production");
+  if (!read.ok) throw new Error(read.error);
+  return read.plan;
+}
+
 /** How a Google Play release goes out, in words. */
 export function describeRelease(plan: AndroidSubmitPlan): string {
   const how =
@@ -1303,6 +1336,8 @@ async function sendToPlay(
     file: string;
     packageName: string;
     version: string;
+    /** The run's note of this build (storeBuild), marked sent once Google Play takes it. */
+    noteId: string | null;
   },
 ): Promise<StepResult> {
   const bytes = await readFromMachine(context, `${context.dir}/${input.file}`, MAX_BUNDLE_BYTES);
@@ -1330,6 +1365,14 @@ async function sendToPlay(
         ? `Version code ${sent.versionCode} is in ${track} as a draft: the app was never published on Google Play, so a person releases this first one in Play Console.`
         : `Version code ${sent.versionCode} is on Google Play: ${track}, ${describeRelease(input.plan)}.`,
     );
+    if (input.noteId)
+      await context
+        .storeBuildSent(input.noteId, {
+          track: input.plan.track,
+          versionCode: sent.versionCode,
+          draft: sent.draft,
+        })
+        .catch(() => undefined);
     return OK;
   } catch (error) {
     context.system(
@@ -1552,13 +1595,34 @@ async function expoBuild(context: StepContext): Promise<StepResult> {
       }
     }
     const built = await context.script(androidExpoScript(), env);
-    if (built.code !== 0 || built.ended || !submit) return built;
-    return sendToPlay(context, {
-      ...submit,
-      file: `expo-build/android/${env.ZELYQ_FILE}.aab`,
-      packageName: appId,
-      version,
-    });
+    if (built.code !== 0 || built.ended) return built;
+    const file = `expo-build/android/${env.ZELYQ_FILE}.aab`;
+    // A signed store bundle is noted with the run, so its page can offer Submit until it is sent.
+    let noteId: string | null = null;
+    if (plan.distribution === "store" && plan.buildType === "app-bundle" && signing !== "debug") {
+      const fromFile = androidSubmitPlan(eas, spec.profile);
+      const notePlan = submit?.plan ?? {
+        ...(fromFile.ok ? fromFile.plan : androidDefaultSubmitPlan()),
+        ...(spec.track ? { track: spec.track } : {}),
+      };
+      noteId = await context
+        .storeBuild({
+          store: "googleplay",
+          file: path.posix.basename(file),
+          appId,
+          version,
+          buildNumber: String(decided.build),
+          plan: notePlan,
+          keyName: spec["service-account"] ? vaultReferenceName(spec["service-account"]) : null,
+        })
+        .catch(() => null);
+      if (!submit && noteId)
+        context.system(
+          "To send it to Google Play later, keep expo-build/android with artifacts: and press Submit beside it on the run's page once the run has passed.",
+        );
+    }
+    if (!submit) return built;
+    return sendToPlay(context, { ...submit, file, packageName: appId, version, noteId });
   }
 
   const method = plan.developmentClient

@@ -28,6 +28,7 @@ export const AUDIT_ACTION_LABELS: Record<AuditAction, string> = {
   "pipeline.deleted": t("deleted a pipeline"),
   "pipeline.run_started": t("started a pipeline run"),
   "pipeline.run_cancelled": t("cancelled a pipeline run"),
+  "pipeline.store_build_sent": t("sent a pipeline's build to a store"),
   "pipeline.trigger_added": t("added a pipeline trigger"),
   "pipeline.trigger_removed": t("removed a pipeline trigger"),
   "pipeline.repo_linked": t("kept a pipeline file in its repository"),

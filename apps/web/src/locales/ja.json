@@ -3911,5 +3911,20 @@
   "Internal testing": "内部テスト",
   "Closed testing": "クローズドテスト",
   "Open testing": "オープンテスト",
-  "Production": "製品版"
+  "Production": "製品版",
+  "Stores": "ストア",
+  "{app} {version} ({build})": "{app} {version}（{build}）",
+  "Being sent to Google Play": "Google Play に送信中",
+  "Sent to Google Play, {track}, by {name} {when}": "{name} が Google Play（{track}）に送信しました {when}",
+  "Sent to Google Play, {track}, by the pipeline {when}": "パイプラインが Google Play（{track}）に送信しました {when}",
+  "as a draft: release it in Play Console": "下書きとして：Play Console で公開してください",
+  "Submit is offered once the run has passed.": "実行が成功すると送信できます。",
+  "Not kept as an artifact, so it cannot be sent from here.": "成果物として保存されていないため、ここからは送信できません。",
+  "Editors and admins can send it to Google Play.": "編集者と管理者は Google Play に送信できます。",
+  "Sent to Google Play as a draft: release it in Play Console.": "下書きとして Google Play に送信しました：Play Console で公開してください。",
+  "Sent to Google Play, {track}.": "Google Play（{track}）に送信しました。",
+  "Submit to Google Play": "Google Play に送信",
+  "Sends {file} to Google Play with {key} from Vault. A build Google Play has taken cannot be taken back from here.": "Vault の {key} を使って {file} を Google Play に送信します。Google Play が受け取ったビルドはここから取り消せません。",
+  "Submit": "送信",
+  "sent a pipeline's build to a store": "パイプラインのビルドをストアに送信しました"
 }

@@ -2,7 +2,12 @@ import assert from "node:assert/strict";
 import { generateKeyPairSync } from "node:crypto";
 import { afterEach, test } from "node:test";
 import { parsePipelineFile } from "@zelyq/core";
-import { runStepKind, type StepContext } from "../src/services/pipelines/steps.js";
+import {
+  runStepKind,
+  type StepContext,
+  type StoreBuildNote,
+  type StoreBuildSent,
+} from "../src/services/pipelines/steps.js";
 
 /**
  * An Android expo-build that sends its .aab to Google Play, the whole way: eas.json read from
@@ -73,6 +78,7 @@ async function run(extra: string, secrets: Record<string, string>) {
   const log: string[] = [];
   const scripts: string[] = [];
   const read: string[] = [];
+  const notes: (StoreBuildNote & { sent: StoreBuildSent | null })[] = [];
   const context = {
     run: { id: "run_1", teamId: "team_1" },
     file: parsed.file,
@@ -121,14 +127,22 @@ async function run(extra: string, secrets: Record<string, string>) {
     signal: new AbortController().signal,
     count: async (_key: string, decide: (stored: number | null) => { result: unknown }) =>
       decide(null).result,
+    storeBuild: async (build: StoreBuildNote) => {
+      notes.push({ ...build, sent: null });
+      return `psb_${notes.length}`;
+    },
+    storeBuildSent: async (id: string, sent: StoreBuildSent) => {
+      const note = notes[Number(id.slice(4)) - 1];
+      if (note) note.sent = sent;
+    },
   } as unknown as StepContext;
   const result = await runStepKind(context);
-  return { result, log, scripts, read };
+  return { result, log, scripts, read, notes };
 }
 
 test("the built .aab goes to the track eas.json's submit profile names, and the log says where", async () => {
   const calls = fakeGoogle();
-  const { result, log, read } = await run(
+  const { result, log, read, notes } = await run(
     "          service-account: vault://GOOGLE_PLAY_SERVICE_ACCOUNT\n",
     { GOOGLE_PLAY_SERVICE_ACCOUNT: ACCOUNT },
   );
@@ -153,6 +167,12 @@ test("the built .aab goes to the track eas.json's submit profile names, and the 
   assert.ok(calls.some((call) => call.url.endsWith("/edits/E1:commit")));
   // The account's key never reaches the machine.
   assert.ok(!read.some((command) => command.includes("PRIVATE KEY")));
+  // Noted with the run as sent by the pipeline: the run's page offers no Submit.
+  assert.equal(notes.length, 1);
+  assert.equal(notes[0]?.file, "shop-1.2.0-96.aab");
+  assert.equal(notes[0]?.appId, "com.acme.shop");
+  assert.equal(notes[0]?.keyName, "GOOGLE_PLAY_SERVICE_ACCOUNT");
+  assert.deepEqual(notes[0]?.sent, { track: "beta", versionCode: 96, draft: false });
 });
 
 test("the step's track wins over eas.json; upload: false only builds", async () => {
@@ -171,6 +191,11 @@ test("the step's track wins over eas.json; upload: false only builds", async () 
   );
   assert.equal(kept.result.code, 0);
   assert.equal(calls.length, 0, "nothing is sent");
+  // Noted, not sent: the run's page offers Submit, to eas.json's track.
+  assert.equal(kept.notes.length, 1);
+  assert.equal(kept.notes[0]?.sent, null);
+  assert.equal(kept.notes[0]?.plan.track, "beta");
+  assert.ok(kept.log.some((line) => /press Submit/.test(line)));
 });
 
 test("what Google Play cannot take stops before the build; a refusal says what to do", async () => {

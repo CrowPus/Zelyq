@@ -444,6 +444,102 @@ stages:
   );
 });
 
+test("Submit sends a passed run's store build to Google Play, once, with the key from Vault", async () => {
+  const aab = Buffer.from("a signed app bundle").toString("base64");
+  const id = await createPipeline(`name: Google Play build
+runs-on: local
+artifacts:
+  - name: android-build
+    path: build
+stages:
+  - name: Build
+    steps:
+      - run: node -e "const fs = require('fs'); fs.mkdirSync('build/android', {recursive:true}); fs.writeFileSync('build/android/shop-1.2.0-96.aab', Buffer.from(process.argv[1], 'base64'))" ${aab}
+`);
+  const { run, log } = await runToEnd(id);
+  assert.equal(run.status, "passed", log);
+  // What expo-build notes when it builds a store bundle it does not send.
+  await server.store.pipelines.storeBuilds.create({
+    id: "psb_test1",
+    runId: run.id,
+    stepId: null,
+    store: "googleplay",
+    file: "shop-1.2.0-96.aab",
+    appId: "com.acme.shop",
+    version: "1.2.0",
+    buildNumber: "96",
+    plan: JSON.stringify({
+      track: "internal",
+      releaseStatus: "completed",
+      rollout: null,
+      changesNotSentForReview: false,
+      chain: [],
+      keyFile: null,
+    }),
+    keyName: null,
+    sentAt: null,
+    sentBy: null,
+    sent: null,
+    createdAt: new Date().toISOString(),
+  });
+  const shown = (await call(editor, "GET", team(`/pipeline-runs/${run.id}`))).json().run;
+  assert.equal(shown.storeBuilds[0].artifactId, shown.artifacts[0].id);
+  assert.equal(shown.storeBuilds[0].keyName, "GOOGLE_PLAY_SERVICE_ACCOUNT");
+  assert.equal(shown.storeBuilds[0].canSubmit, true);
+  assert.equal(
+    (await call(viewer, "GET", team(`/pipeline-runs/${run.id}`))).json().run.storeBuilds[0]
+      .canSubmit,
+    false,
+    "a viewer sees it, without Submit",
+  );
+
+  const submit = (cookie: string, body: object = { track: "beta" }) =>
+    call(cookie, "POST", team("/pipeline-store-builds/psb_test1/submit"), body);
+  // Not in Vault yet: refused, nothing sent.
+  assert.equal((await submit(editor)).statusCode, 400);
+  const { generateKeyPairSync } = await import("node:crypto");
+  const { privateKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
+  const stored = await call(owner, "POST", team("/vault"), {
+    name: "GOOGLE_PLAY_SERVICE_ACCOUNT",
+    value: JSON.stringify({
+      client_email: "ci@acme-shop.iam.gserviceaccount.com",
+      private_key: privateKey.export({ type: "pkcs8", format: "pem" }).toString(),
+    }),
+  });
+  assert.equal(stored.statusCode, 201, stored.body);
+  assert.equal((await submit(viewer)).statusCode, 403);
+
+  const calls: { method: string; url: string; body: unknown }[] = [];
+  server.pipelines.playFetch = async (url, init) => {
+    const body =
+      typeof init?.body === "string" && init.body.startsWith("{")
+        ? JSON.parse(init.body)
+        : init?.body;
+    calls.push({ method: init?.method ?? "GET", url, body });
+    const json = (value: unknown) =>
+      new Response(JSON.stringify(value), { headers: { "content-type": "application/json" } });
+    if (url.endsWith("/token")) return json({ access_token: "T", expires_in: 3600 });
+    if (url.includes("/bundles")) return json({ versionCode: 96 });
+    if (init?.method === "POST" && url.endsWith("/edits")) return json({ id: "E1" });
+    return json({});
+  };
+  const sent = await submit(editor);
+  assert.equal(sent.statusCode, 200, sent.body);
+  assert.equal(sent.json().build.sent.track, "beta");
+  assert.equal(sent.json().build.sent.by.name, "Editor");
+  assert.equal(sent.json().build.canSubmit, false);
+  const upload = calls.find((entry) => entry.url.includes("/upload/"));
+  assert.equal(
+    Buffer.from(upload?.body as Uint8Array).toString("base64"),
+    aab,
+    "the bundle the run kept is what goes",
+  );
+  assert.ok(calls.some((entry) => entry.url.endsWith("/tracks/beta")));
+  // Once only.
+  assert.equal((await submit(editor)).statusCode, 400);
+  assert.equal(calls.filter((entry) => entry.url.includes("/upload/")).length, 1);
+});
+
 test("a push webhook runs only with the right signature and for a listed branch", async () => {
   const id = await createPipeline(
     "name: Pushed\nruns-on: local\nstages:\n  - name: A\n    steps:\n      - run: echo pushed\n",

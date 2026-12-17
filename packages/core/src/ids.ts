@@ -58,6 +58,7 @@ export const ID_PREFIXES = {
   pipelineTrigger: "ptr",
   pipelineApproval: "pap",
   pipelinePlugin: "ppl",
+  pipelineStoreBuild: "psb",
   deployEnvironment: "env",
   deployment: "dep",
   deployApp: "dap",

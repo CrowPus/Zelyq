@@ -30,6 +30,7 @@ import { InstallOnPhone } from "../components/pipelines/InstallOnPhone";
 import { QueueNotice } from "../components/pipelines/QueueNotice";
 import { RunDiagram } from "../components/pipelines/RunDiagram";
 import { StatusIcon } from "../components/pipelines/Stages";
+import { StoreBuilds } from "../components/pipelines/StoreBuilds";
 import {
   Badge,
   Button,
@@ -426,6 +427,13 @@ export function PipelineRunPage() {
             ))}
           </section>
         )}
+
+        <StoreBuilds
+          teamId={teamId}
+          runId={detail.id}
+          runPassed={detail.status === "passed"}
+          builds={detail.storeBuilds ?? []}
+        />
 
         <RunTests steps={steps} onShow={(stageIndex) => setPicked(stageIndex)} />
 

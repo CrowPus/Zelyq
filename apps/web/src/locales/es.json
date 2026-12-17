@@ -3911,5 +3911,20 @@
   "Internal testing": "Pruebas internas",
   "Closed testing": "Pruebas cerradas",
   "Open testing": "Pruebas abiertas",
-  "Production": "Producción"
+  "Production": "Producción",
+  "Stores": "Tiendas",
+  "{app} {version} ({build})": "{app} {version} ({build})",
+  "Being sent to Google Play": "Enviándose a Google Play",
+  "Sent to Google Play, {track}, by {name} {when}": "Enviado a Google Play, {track}, por {name} {when}",
+  "Sent to Google Play, {track}, by the pipeline {when}": "Enviado a Google Play, {track}, por el pipeline {when}",
+  "as a draft: release it in Play Console": "como borrador: publícalo en Play Console",
+  "Submit is offered once the run has passed.": "Enviar aparece cuando la ejecución ha pasado.",
+  "Not kept as an artifact, so it cannot be sent from here.": "No se guardó como artefacto, así que no se puede enviar desde aquí.",
+  "Editors and admins can send it to Google Play.": "Los editores y administradores pueden enviarlo a Google Play.",
+  "Sent to Google Play as a draft: release it in Play Console.": "Enviado a Google Play como borrador: publícalo en Play Console.",
+  "Sent to Google Play, {track}.": "Enviado a Google Play, {track}.",
+  "Submit to Google Play": "Enviar a Google Play",
+  "Sends {file} to Google Play with {key} from Vault. A build Google Play has taken cannot be taken back from here.": "Envía {file} a Google Play con {key} de Vault. Un build que Google Play ya aceptó no se puede retirar desde aquí.",
+  "Submit": "Enviar",
+  "sent a pipeline's build to a store": "envió el build de un pipeline a una tienda"
 }

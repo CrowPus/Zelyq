@@ -19,8 +19,10 @@ export interface PackedFile {
 
 const BLOCK = 512;
 const INSTALLABLE = /\.(apk|ipa)$/i;
-// Renamed when what counts as installable grew (iPhone apps), so older notes are read again.
-const LISTING = "installable.json";
+/** Apps an artifact may hold: for a phone (.apk, .ipa), or for a store (.aab). */
+const APPS = /\.(apk|ipa|aab)$/i;
+// Renamed when what is listed grew (iPhone apps, then store bundles), so older notes are read again.
+const LISTING = "apps.json";
 
 const folderOf = (artifactPath: string) => `${artifactPath}.d`;
 
@@ -136,8 +138,8 @@ export async function walkTarGz(
   }
 }
 
-/** The files in an artifact a phone can install, read once and then from the note beside it. */
-export async function installableFiles(artifact: string): Promise<PackedFile[]> {
+/** The apps in an artifact, read once and then from the note beside it. */
+async function appFiles(artifact: string): Promise<PackedFile[]> {
   const listing = path.join(folderOf(artifact), LISTING);
   const noted = await fs.readFile(listing, "utf8").catch(() => null);
   if (noted !== null) {
@@ -149,7 +151,7 @@ export async function installableFiles(artifact: string): Promise<PackedFile[]> 
   }
   const found: PackedFile[] = [];
   await walkTarGz(artifact, (file) => {
-    if (INSTALLABLE.test(file.name) && file.size > 0) found.push(file);
+    if (APPS.test(file.name) && file.size > 0) found.push(file);
     return null;
   });
   await fs.mkdir(folderOf(artifact), { recursive: true });
@@ -157,12 +159,22 @@ export async function installableFiles(artifact: string): Promise<PackedFile[]> 
   return found;
 }
 
+/** The files in an artifact a phone can install. */
+export async function installableFiles(artifact: string): Promise<PackedFile[]> {
+  return (await appFiles(artifact)).filter((file) => INSTALLABLE.test(file.name));
+}
+
+/** The app bundles (.aab) in an artifact, for a store. */
+export async function storeBundles(artifact: string): Promise<PackedFile[]> {
+  return (await appFiles(artifact)).filter((file) => /\.aab$/i.test(file.name));
+}
+
 /** What the artifact is known to hold, without reading it: null when it was never read. */
 export async function knownInstallable(artifact: string): Promise<PackedFile[] | null> {
   const noted = await fs.readFile(path.join(folderOf(artifact), LISTING), "utf8").catch(() => null);
   if (noted === null) return null;
   try {
-    return JSON.parse(noted) as PackedFile[];
+    return (JSON.parse(noted) as PackedFile[]).filter((file) => INSTALLABLE.test(file.name));
   } catch {
     return null;
   }

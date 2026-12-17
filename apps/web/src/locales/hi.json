@@ -3911,5 +3911,20 @@
   "Internal testing": "आंतरिक परीक्षण",
   "Closed testing": "बंद परीक्षण",
   "Open testing": "खुला परीक्षण",
-  "Production": "प्रोडक्शन"
+  "Production": "प्रोडक्शन",
+  "Stores": "स्टोर",
+  "{app} {version} ({build})": "{app} {version} ({build})",
+  "Being sent to Google Play": "Google Play पर भेजा जा रहा है",
+  "Sent to Google Play, {track}, by {name} {when}": "{name} ने Google Play पर भेजा, {track}, {when}",
+  "Sent to Google Play, {track}, by the pipeline {when}": "पाइपलाइन ने Google Play पर भेजा, {track}, {when}",
+  "as a draft: release it in Play Console": "ड्राफ़्ट के रूप में: इसे Play Console में रिलीज़ करें",
+  "Submit is offered once the run has passed.": "रन पास होने के बाद सबमिट दिखेगा।",
+  "Not kept as an artifact, so it cannot be sent from here.": "आर्टिफ़ैक्ट के रूप में नहीं रखा गया, इसलिए इसे यहाँ से नहीं भेजा जा सकता।",
+  "Editors and admins can send it to Google Play.": "एडिटर और एडमिन इसे Google Play पर भेज सकते हैं।",
+  "Sent to Google Play as a draft: release it in Play Console.": "Google Play पर ड्राफ़्ट के रूप में भेजा गया: इसे Play Console में रिलीज़ करें।",
+  "Sent to Google Play, {track}.": "Google Play पर भेजा गया, {track}।",
+  "Submit to Google Play": "Google Play पर सबमिट करें",
+  "Sends {file} to Google Play with {key} from Vault. A build Google Play has taken cannot be taken back from here.": "Vault की {key} से {file} को Google Play पर भेजता है। Google Play द्वारा लिया गया बिल्ड यहाँ से वापस नहीं लिया जा सकता।",
+  "Submit": "सबमिट करें",
+  "sent a pipeline's build to a store": "पाइपलाइन का बिल्ड स्टोर पर भेजा"
 }

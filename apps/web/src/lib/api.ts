@@ -71,6 +71,7 @@ import type {
   PlaceStudioMediaInput,
   Plan,
   PlansSettings,
+  PlaySubmitTrack,
   Preview,
   Project,
   ProjectVariable,
@@ -87,6 +88,7 @@ import type {
   RunnerDisk,
   RunnerSummary,
   RunnerTestResult,
+  RunStoreBuild,
   SessionResponse,
   SetGitRemoteInput,
   SettingsResponse,
@@ -708,6 +710,12 @@ export const api = {
       }),
     artifactUrl: (teamId: string, artifactId: string) =>
       `/api/teams/${teamId}/pipeline-artifacts/${artifactId}`,
+    /** Sends a run's store build to its store (Submit on the run's page). */
+    submitStoreBuild: (teamId: string, buildId: string, input: { track?: PlaySubmitTrack }) =>
+      request<{ build: RunStoreBuild }>(
+        `/teams/${teamId}/pipeline-store-builds/${buildId}/submit`,
+        { method: "POST", body: JSON.stringify(input) },
+      ),
     /** A link a phone opens without signing in, to install the apps in an artifact. */
     installLink: (teamId: string, artifactId: string) =>
       request<{ path: string; expiresAt: string; files: string[] }>(

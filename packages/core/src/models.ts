@@ -662,6 +662,7 @@ export const auditActionSchema = z.enum([
   "pipeline.deleted",
   "pipeline.run_started",
   "pipeline.run_cancelled",
+  "pipeline.store_build_sent",
   "pipeline.trigger_added",
   "pipeline.trigger_removed",
   "pipeline.repo_linked",
