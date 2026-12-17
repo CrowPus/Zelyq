@@ -1964,6 +1964,35 @@ export class PipelineEngine {
       findPlugin: async (pluginId, version) =>
         (await this.deps.plugins?.find(run.teamId, pluginId, version)) ?? null,
       count: (key, decide) => this.count(key, decide),
+      storeBuild: async (build) => {
+        const id = newId("pipelineStoreBuild");
+        await this.deps.store.pipelines.storeBuilds.create({
+          id,
+          runId: run.id,
+          stepId: row.id,
+          store: build.store,
+          file: build.file,
+          appId: build.appId,
+          version: build.version,
+          buildNumber: build.buildNumber,
+          plan: JSON.stringify(build.plan),
+          keyName: build.keyName,
+          sentAt: null,
+          sentBy: null,
+          sent: null,
+          createdAt: new Date().toISOString(),
+        });
+        return id;
+      },
+      storeBuildSent: async (id, sent) => {
+        if (
+          await this.deps.store.pipelines.storeBuilds.claim(id, {
+            sentAt: new Date().toISOString(),
+            sentBy: null,
+          })
+        )
+          await this.deps.store.pipelines.storeBuilds.finish(id, JSON.stringify(sent));
+      },
     };
 
     const leftovers = async (read: boolean) =>

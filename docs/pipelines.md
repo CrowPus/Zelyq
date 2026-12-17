@@ -638,7 +638,7 @@ Every field:
     key-password: vault://ANDROID_UPLOAD_KEY_PASSWORD
     service-account: vault://GOOGLE_PLAY_SERVICE_ACCOUNT  # Android: send the .aab to Google Play
     track: internal              # internal, alpha, beta or production, instead of eas.json's submit profile
-    # upload: false              # only build and keep it, even with service-account
+    # upload: false              # only build: send it later with Submit on the run's page
     # iOS: the team's Apple Distribution certificate, and the App Store Connect key
     # certificate: vault://IOS_CERT_P12_BASE64           # the .p12 file, base64
     # certificate-password: vault://IOS_CERT_PASSWORD
@@ -732,7 +732,21 @@ artifacts:
   no tool make an app's first upload. The step stops and says so; download the `.aab` from the run.
 - **A build number Google Play already has** is refused: build again with a higher
   `build-number`, or `build-number: auto`.
-- `upload: false` builds and keeps the bundle without sending it.
+- `upload: false` builds and keeps the bundle without sending it: send it later with **Submit**.
+
+**Build first, submit later.** Every signed Android store bundle a run builds is listed under
+**Stores** on the run's page. Until it is sent, and once the run has passed, **Submit to Google
+Play** sends it: pick the track (eas.json's submit profile is the default), and Zelyq sends the
+bundle the run kept, with the service account the step named (else `GOOGLE_PLAY_SERVICE_ACCOUNT`)
+from Vault. A bundle the pipeline sent itself, or that was submitted already, shows where it went,
+who sent it and when, instead of the button.
+
+- Submit needs the **editor** role, and the right to use that Vault entry (a Protected one: admins).
+- It sends the file from the run's artifact, so keep `expo-build/android` with `artifacts:`. A
+  bundle no artifact kept says so instead of offering Submit.
+- A bundle is sent once: a second press, or two people at once, are refused. If Google Play
+  refuses it, nothing is marked, and it can be sent again.
+- Who sent what is in the team's Activity.
 
 **Where it runs.** Android runs on Linux or macOS. On the **local runner**, an Android build starts
 from Zelyq's Android image (Node 22, Java 17 and the Android SDK, ready), with 8 GB of memory, and

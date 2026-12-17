@@ -3911,5 +3911,20 @@
   "Internal testing": "内部测试",
   "Closed testing": "封闭式测试",
   "Open testing": "开放式测试",
-  "Production": "正式版"
+  "Production": "正式版",
+  "Stores": "应用商店",
+  "{app} {version} ({build})": "{app} {version}（{build}）",
+  "Being sent to Google Play": "正在发送到 Google Play",
+  "Sent to Google Play, {track}, by {name} {when}": "已由 {name} 发送到 Google Play（{track}），{when}",
+  "Sent to Google Play, {track}, by the pipeline {when}": "已由流水线发送到 Google Play（{track}），{when}",
+  "as a draft: release it in Play Console": "作为草稿：请在 Play 管理中心发布",
+  "Submit is offered once the run has passed.": "运行通过后即可提交。",
+  "Not kept as an artifact, so it cannot be sent from here.": "未作为制品保留，因此无法从这里发送。",
+  "Editors and admins can send it to Google Play.": "编辑者和管理员可以将其发送到 Google Play。",
+  "Sent to Google Play as a draft: release it in Play Console.": "已作为草稿发送到 Google Play：请在 Play 管理中心发布。",
+  "Sent to Google Play, {track}.": "已发送到 Google Play（{track}）。",
+  "Submit to Google Play": "提交到 Google Play",
+  "Sends {file} to Google Play with {key} from Vault. A build Google Play has taken cannot be taken back from here.": "使用 Vault 中的 {key} 将 {file} 发送到 Google Play。Google Play 接收后无法从这里撤回。",
+  "Submit": "提交",
+  "sent a pipeline's build to a store": "将流水线的构建发送到了应用商店"
 }

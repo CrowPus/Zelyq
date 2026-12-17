@@ -1,6 +1,7 @@
 import fs from "node:fs/promises";
 import path from "node:path";
 import {
+  type AndroidSubmitPlan,
   type Approvers,
   expandTemplates,
   type LocalRunnerStatus,
@@ -14,6 +15,7 @@ import {
   type PipelineStats,
   type PipelineSummary,
   type PipelineVersionSummary,
+  type PlaySubmitTrack,
   parsePipelineFile,
   parsePluginRef,
   pipelineTarget,
@@ -25,11 +27,13 @@ import {
   type RunPullRequest,
   type RunStatus,
   type RunStep,
+  type RunStoreBuild,
   type RunTrigger,
   repoPathSchema,
   resolveRunInputs,
   resolveToolVersion,
   roleAtLeast,
+  STORE_SECRETS,
   type StepKind,
   type StepStatus,
   stagePlan,
@@ -45,10 +49,19 @@ import {
 import type { PipelineRow, PipelineRunRow, PipelineStepRow, Store } from "@zelyq/db";
 import type { AccessControl } from "../access.js";
 import type { SecretBox } from "../secrets.js";
+import {
+  bundleRefusal,
+  type FetchLike,
+  GooglePlay,
+  PLAY_TRACK_WORDS,
+  type PlayServiceAccount,
+  readServiceAccount,
+  sendBundle,
+} from "../stores/play.js";
 import type { UsageService } from "../usage.js";
 import type { VaultService } from "../vault.js";
 import type { PipelineEngine } from "./engine.js";
-import { installableFiles, type PackedFile } from "./installs.js";
+import { installableFiles, type PackedFile, storeBundles, unpackedFile } from "./installs.js";
 import type { PipelinePluginService } from "./plugins.js";
 import { RepoFiles } from "./repo-files.js";
 import { appSlug } from "./steps.js";
@@ -962,8 +975,160 @@ export class PipelineService {
         })),
       ),
       approvals: await this.presentApprovals(user, teamId, run),
+      storeBuilds: await this.presentStoreBuilds(user, teamId, run, artifacts),
     };
   }
+
+  /** The apps the run built for a store, where each is, and whether it was sent. */
+  private async presentStoreBuilds(
+    user: User,
+    teamId: string,
+    run: PipelineRunRow,
+    artifacts: { id: string; storagePath: string }[],
+  ): Promise<RunStoreBuild[]> {
+    const rows = await this.store.pipelines.storeBuilds.listForRun(run.id);
+    if (rows.length === 0) return [];
+    const role = await this.store.teams.roleOf(teamId, user.id);
+    const actors = await this.actors(rows.map((row) => row.sentBy));
+    const holders = new Map<string, string>();
+    for (const artifact of artifacts) {
+      for (const file of await storeBundles(artifact.storagePath).catch(() => [])) {
+        const name = path.posix.basename(file.name);
+        if (!holders.has(name)) holders.set(name, artifact.id);
+      }
+    }
+    return rows.map((row) => {
+      const plan = JSON.parse(row.plan) as AndroidSubmitPlan;
+      const sent = row.sent
+        ? (JSON.parse(row.sent) as { track: string; versionCode: number; draft: boolean })
+        : null;
+      const artifactId = holders.get(row.file) ?? null;
+      return {
+        id: row.id,
+        store: "googleplay" as const,
+        file: row.file,
+        appId: row.appId,
+        version: row.version,
+        buildNumber: row.buildNumber,
+        artifactId,
+        track: plan.track,
+        keyName: row.keyName ?? STORE_SECRETS.playServiceAccount,
+        sent: row.sentAt
+          ? {
+              at: row.sentAt,
+              by: row.sentBy ? (actors.get(row.sentBy) ?? null) : null,
+              track: sent?.track ?? null,
+              versionCode: sent?.versionCode ?? null,
+              draft: sent?.draft ?? false,
+            }
+          : null,
+        canSubmit:
+          run.status === "passed" &&
+          !row.sentAt &&
+          artifactId !== null &&
+          role !== null &&
+          roleAtLeast(role, "editor"),
+      };
+    });
+  }
+
+  /**
+   * Sends a store build of a passed run to its store, on a person's say (Submit on the run's
+   * page): the bundle from the artifact that kept it, with the store key from Vault that the
+   * person may use. Once only: a build already sent, or being sent, is refused.
+   */
+  async submitStoreBuild(
+    user: User,
+    teamId: string,
+    buildId: string,
+    input: { track?: PlaySubmitTrack },
+  ): Promise<RunStoreBuild> {
+    await this.access.requireTeamRole(user, teamId, "editor");
+    const build = await this.store.pipelines.storeBuilds.findById(buildId);
+    const run = build ? await this.store.pipelines.runs.findById(build.runId) : null;
+    if (!build || !run || run.teamId !== teamId) throw ZelyqError.notFound("Store build", buildId);
+    if (run.status !== "passed")
+      throw ZelyqError.badRequest("Only a build from a run that passed can be sent to a store.");
+    if (build.sentAt) throw ZelyqError.badRequest("This build was sent to Google Play already.");
+    const keyName = build.keyName ?? STORE_SECRETS.playServiceAccount;
+    await this.vault.requireUse(user, { kind: "team", teamId }, keyName);
+
+    const artifacts = await this.store.pipelines.artifacts.list(run.id);
+    let bytes: Buffer | null = null;
+    for (const artifact of artifacts) {
+      const file = (await storeBundles(artifact.storagePath).catch(() => [])).find(
+        (entry) => path.posix.basename(entry.name) === build.file,
+      );
+      if (file) {
+        bytes = await fs.readFile(await unpackedFile(artifact.storagePath, file));
+        break;
+      }
+    }
+    if (!bytes)
+      throw ZelyqError.badRequest(
+        "No artifact of this run kept the build, so it cannot be sent. Keep expo-build/android with artifacts: and build again.",
+      );
+    let account: PlayServiceAccount;
+    try {
+      account = readServiceAccount(
+        (await this.vault.resolve(teamId, [keyName])).get(keyName) ?? "",
+      );
+    } catch {
+      throw ZelyqError.badRequest(
+        `${keyName} in Vault is not a Google Play service account's JSON key.`,
+      );
+    }
+    const plan: AndroidSubmitPlan = {
+      ...(JSON.parse(build.plan) as AndroidSubmitPlan),
+      ...(input.track ? { track: input.track } : {}),
+    };
+    if (
+      !(await this.store.pipelines.storeBuilds.claim(build.id, {
+        sentAt: new Date().toISOString(),
+        sentBy: user.id,
+      }))
+    )
+      throw ZelyqError.badRequest("This build is being sent, or was sent, already.");
+    let sent: { versionCode: number; draft: boolean };
+    try {
+      sent = await sendBundle(new GooglePlay(account, build.appId, this.playFetch), bytes, {
+        track: plan.track,
+        status: plan.releaseStatus,
+        userFraction: plan.rollout,
+        name: (code) => `${build.version} (${code})`,
+        changesNotSentForReview: plan.changesNotSentForReview,
+      });
+    } catch (error) {
+      await this.store.pipelines.storeBuilds.release(build.id);
+      throw ZelyqError.badRequest(
+        bundleRefusal(error, build.appId) ??
+          `Google Play did not take the build: ${(error as Error).message}`,
+      );
+    }
+    await this.store.pipelines.storeBuilds.finish(
+      build.id,
+      JSON.stringify({ track: plan.track, versionCode: sent.versionCode, draft: sent.draft }),
+    );
+    const pipeline = await this.store.pipelines.pipelines.findById(run.pipelineId);
+    await this.access.recordChange(user, {
+      teamId,
+      action: "pipeline.store_build_sent",
+      detail: {
+        label: pipeline?.name ?? run.pipelineId,
+        run: run.number,
+        store: "Google Play",
+        track: PLAY_TRACK_WORDS[plan.track] ?? plan.track,
+        build: sent.versionCode,
+      },
+    });
+    const presented = await this.presentStoreBuilds(user, teamId, run, artifacts);
+    const done = presented.find((entry) => entry.id === build.id);
+    if (!done) throw ZelyqError.notFound("Store build", buildId);
+    return done;
+  }
+
+  /** Google Play's address is called through this (tests answer for it). */
+  playFetch: FetchLike = (url, init) => globalThis.fetch(url, init);
 
   /** The run's approval steps, and whether this person may answer the open one. */
   private async presentApprovals(

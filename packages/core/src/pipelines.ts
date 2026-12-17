@@ -7,6 +7,7 @@ import {
   EXPO_DISTRIBUTIONS,
   EXPO_PLATFORMS,
   PLAY_SUBMIT_TRACKS,
+  type PlaySubmitTrack,
 } from "./eas.js";
 import { APPLE_ISSUER_ID } from "./stores.js";
 
@@ -2077,6 +2078,36 @@ export interface PipelineRunDetail extends PipelineRunSummary {
     installable: string[];
   }[];
   approvals: RunApproval[];
+  /** Apps the run built for a store, and whether each was sent. */
+  storeBuilds: RunStoreBuild[];
+}
+
+/** An app a run built for a store: sent by the pipeline, sent by a person, or not yet. */
+export interface RunStoreBuild {
+  id: string;
+  store: "googleplay";
+  /** The built file's name. */
+  file: string;
+  appId: string;
+  version: string;
+  buildNumber: string;
+  /** The artifact that holds the file; null: no artifact kept it, so it cannot be sent now. */
+  artifactId: string | null;
+  /** Where Submit sends it, unless the person picks another track. */
+  track: PlaySubmitTrack;
+  /** The Vault entry Submit signs in to the store with. */
+  keyName: string;
+  sent: {
+    at: string;
+    /** null: the pipeline itself. */
+    by: { id: string; name: string } | null;
+    /** null while it is being sent. */
+    track: string | null;
+    versionCode: number | null;
+    draft: boolean;
+  } | null;
+  /** This person may press Submit now (the run passed, it is not sent, an artifact holds it). */
+  canSubmit: boolean;
 }
 
 /** An approval step's question, and its answer once there is one. */

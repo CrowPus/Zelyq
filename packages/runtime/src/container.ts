@@ -840,6 +840,7 @@ export class ContainerRuntimeDriver implements RuntimeDriver {
       // The container's count of processes the kernel killed for memory, before this start:
       // a rise after it means this dev server ran out of memory.
       const oomBefore = await this.oomKills(name);
+      const stateBefore = await this.containerState(name);
       const spawned = await this.spawnDetached(name, command, env);
       if (!spawned.pid) {
         releasePort(port);
@@ -916,17 +917,25 @@ export class ContainerRuntimeDriver implements RuntimeDriver {
 
       const oomAfter = await this.oomKills(name);
       const log = await this.readLog(name);
+      // Docker's own record, readable after the container stopped: where the kernel kills every
+      // process of a container out of memory (not only the largest), the container goes too, and
+      // nothing inside it (its log, its count of kills) can be read any more.
+      const stateAfter = await this.containerState(name);
       // Kept on the host: the container's own copy goes with the container
       // (the next start recreates it for a new port), and a read of it can fail.
       await this.keepLog(projectId, log);
       if (
         (oomBefore !== null && oomAfter !== null && oomAfter > oomBefore) ||
+        (stateAfter?.oomKilled === true && stateBefore?.oomKilled !== true) ||
         looksOutOfMemory(log)
       ) {
         return this.fail(projectId, outOfMemoryMessage(this.memory));
       }
       if (died) {
-        return this.fail(projectId, `The dev server stopped while starting.${lastLines(log)}`);
+        return this.fail(
+          projectId,
+          `The dev server stopped while starting.${stateAfter?.running === false ? " Its container stopped with it." : ""}${lastLines(log)}`,
+        );
       }
       return this.fail(
         projectId,
@@ -1094,6 +1103,22 @@ export class ContainerRuntimeDriver implements RuntimeDriver {
       5_000,
     ).catch(() => null);
     return result && result.exitCode === 0 ? oomKillCount(result.stdout) : null;
+  }
+
+  /**
+   * Whether the container runs, and whether the kernel killed it for memory, as the engine
+   * recorded it (Docker and Podman both keep `State.OOMKilled`); null when it would not say.
+   */
+  private async containerState(
+    name: string,
+  ): Promise<{ running: boolean; oomKilled: boolean } | null> {
+    const result = await this.engineRun(
+      ["inspect", "--format", "{{.State.Running}} {{.State.OOMKilled}}", name],
+      10_000,
+    ).catch(() => null);
+    if (result?.exitCode !== 0) return null;
+    const [running, oomKilled] = result.stdout.trim().split(/\s+/);
+    return { running: running === "true", oomKilled: oomKilled === "true" };
   }
 
   private async readLog(name: string): Promise<string> {

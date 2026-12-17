@@ -203,8 +203,8 @@ export interface ZelyqServer {
   pipelineTriggers: Pick<PipelineTriggerService, "tick" | "poll" | "appChanged">;
   /** Exposed so tests can run the clean-up at a chosen time. */
   pipelineEngine: Pick<PipelineEngine, "cleanUp" | "reporter">;
-  /** Exposed so tests can read pipeline files from a local repository. */
-  pipelines: Pick<PipelineService, "repoFiles" | "create" | "startTriggered">;
+  /** Exposed so tests can read pipeline files from a local repository, and answer for Google Play. */
+  pipelines: Pick<PipelineService, "repoFiles" | "create" | "startTriggered" | "playFetch">;
   /** Read at startup to warn when an exposed instance also accepts signups. */
   registrationOpen(): Promise<boolean>;
   /** Before stopping for an update: lets pipeline runs going finish (up to `ms`); how many were still going. */

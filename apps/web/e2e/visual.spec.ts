@@ -79,6 +79,13 @@ for (const theme of ["light", "dark"] as const) {
           // The theme follows colorScheme instead.
         }
       }, theme);
+      // The Star button's count is GitHub's, live, and often missing where GitHub limits CI: draw
+      // the button without one, always.
+      await page.route("**/api/community", (route) =>
+        route.fulfill({
+          json: { showStar: true, stars: null, url: "https://github.com/CrowPus/Zelyq" },
+        }),
+      );
     });
 
     test(`sign-in page · ${theme}`, async ({ page }) => {

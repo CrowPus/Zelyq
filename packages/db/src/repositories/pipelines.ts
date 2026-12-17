@@ -13,6 +13,7 @@ import {
   runners,
   pipelineRuns as runs,
   pipelineSteps as steps,
+  pipelineStoreBuilds as storeBuilds,
   pipelineTriggers as triggers,
 } from "../schema/sqlite.js";
 
@@ -27,6 +28,7 @@ export type PipelineArtifactRow = typeof artifacts.$inferSelect;
 export type PipelineTriggerRow = typeof triggers.$inferSelect;
 export type PipelineApprovalRow = typeof approvals.$inferSelect;
 export type PipelinePluginRow = typeof plugins.$inferSelect;
+export type PipelineStoreBuildRow = typeof storeBuilds.$inferSelect;
 
 /** See `vault.ts`: one write transaction at a time per handle, because libsql's
  * synchronous BEGIN IMMEDIATE deadlocks a second in-process transaction. */
@@ -525,6 +527,48 @@ export function pipelineRepository(db: ZelyqDb) {
       },
       async findById(id: string): Promise<PipelineArtifactRow | null> {
         return (await db.select().from(artifacts).where(eq(artifacts.id, id)).limit(1))[0] ?? null;
+      },
+    },
+
+    // ------------------------------------------------------------ store builds
+    storeBuilds: {
+      async create(row: PipelineStoreBuildRow): Promise<void> {
+        await db.insert(storeBuilds).values(row);
+      },
+      async listForRun(runId: string): Promise<PipelineStoreBuildRow[]> {
+        return await db
+          .select()
+          .from(storeBuilds)
+          .where(eq(storeBuilds.runId, runId))
+          .orderBy(asc(storeBuilds.createdAt));
+      },
+      async findById(id: string): Promise<PipelineStoreBuildRow | null> {
+        return (
+          (await db.select().from(storeBuilds).where(eq(storeBuilds.id, id)).limit(1))[0] ?? null
+        );
+      },
+      /**
+       * Takes it for sending, once: false when it is sent, or being sent, already (two presses
+       * of Submit). `sent` stays null until it has gone.
+       */
+      async claim(id: string, by: { sentAt: string; sentBy: string | null }): Promise<boolean> {
+        const changed = await db
+          .update(storeBuilds)
+          .set(by)
+          .where(and(eq(storeBuilds.id, id), isNull(storeBuilds.sentAt)))
+          .returning({ id: storeBuilds.id });
+        return changed.length > 0;
+      },
+      /** What the store said, once it took it. */
+      async finish(id: string, sent: string): Promise<void> {
+        await db.update(storeBuilds).set({ sent }).where(eq(storeBuilds.id, id));
+      },
+      /** The store did not take it: it can be sent again. */
+      async release(id: string): Promise<void> {
+        await db
+          .update(storeBuilds)
+          .set({ sentAt: null, sentBy: null, sent: null })
+          .where(eq(storeBuilds.id, id));
       },
     },
 

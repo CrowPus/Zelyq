@@ -641,6 +641,29 @@ export const pipelineArtifacts = pgTable(
   (table) => ({ runIdx: index("pipeline_artifacts_run_idx").on(table.runId) }),
 );
 
+export const pipelineStoreBuilds = pgTable(
+  "pipeline_store_builds",
+  {
+    id: text("id").primaryKey(),
+    runId: text("run_id")
+      .notNull()
+      .references(() => pipelineRuns.id, { onDelete: "cascade" }),
+    stepId: text("step_id"),
+    store: text("store").notNull(),
+    file: text("file").notNull(),
+    appId: text("app_id").notNull(),
+    version: text("version").notNull(),
+    buildNumber: text("build_number").notNull(),
+    plan: text("plan").notNull(),
+    keyName: text("key_name"),
+    sentAt: text("sent_at"),
+    sentBy: text("sent_by"),
+    sent: text("sent"),
+    createdAt: text("created_at").notNull(),
+  },
+  (table) => ({ runIdx: index("pipeline_store_builds_run_idx").on(table.runId) }),
+);
+
 /** A named place a team's apps run (staging, production), on one of its runners. */
 export const deployEnvironments = pgTable(
   "deploy_environments",
