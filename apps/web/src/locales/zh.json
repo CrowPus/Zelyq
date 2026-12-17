@@ -3901,5 +3901,15 @@
   "Who makes the screenshots": "谁来制作截图",
   "Ops draws them": "由 Ops 绘制",
   "I bring my own": "我自己提供",
-  "None yet: add yours.": "还没有：添加你的截图。"
+  "None yet: add yours.": "还没有：添加你的截图。",
+  "Distribution certificate": "分发证书",
+  "From Vault: the .p12 file with its key, in base64. Signs every build the same": "来自 Vault：含私钥的 .p12 文件，base64 编码。每次构建都用同一证书签名",
+  "Certificate password": "证书密码",
+  "From Vault: vault://GOOGLE_PLAY_SERVICE_ACCOUNT. Given, the build goes to Google Play": "来自 Vault：vault://GOOGLE_PLAY_SERVICE_ACCOUNT。填写后，构建会发送到 Google Play",
+  "Google Play track": "Google Play 测试轨道",
+  "As eas.json’s submit profile says": "按 eas.json 的 submit 配置",
+  "Internal testing": "内部测试",
+  "Closed testing": "封闭式测试",
+  "Open testing": "开放式测试",
+  "Production": "正式版"
 }

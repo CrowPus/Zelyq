@@ -3901,5 +3901,15 @@
   "Who makes the screenshots": "स्क्रीनशॉट कौन बनाता है",
   "Ops draws them": "Ops बनाता है",
   "I bring my own": "मैं अपने लाऊँगा",
-  "None yet: add yours.": "अभी कोई नहीं: अपने जोड़ें।"
+  "None yet: add yours.": "अभी कोई नहीं: अपने जोड़ें।",
+  "Distribution certificate": "डिस्ट्रीब्यूशन सर्टिफ़िकेट",
+  "From Vault: the .p12 file with its key, in base64. Signs every build the same": "Vault से: अपनी कुंजी के साथ .p12 फ़ाइल, base64 में। हर बिल्ड एक जैसा साइन होता है",
+  "Certificate password": "सर्टिफ़िकेट का पासवर्ड",
+  "From Vault: vault://GOOGLE_PLAY_SERVICE_ACCOUNT. Given, the build goes to Google Play": "Vault से: vault://GOOGLE_PLAY_SERVICE_ACCOUNT। दिया हो तो बिल्ड Google Play पर जाता है",
+  "Google Play track": "Google Play ट्रैक",
+  "As eas.json’s submit profile says": "जैसा eas.json की submit प्रोफ़ाइल कहती है",
+  "Internal testing": "आंतरिक परीक्षण",
+  "Closed testing": "बंद परीक्षण",
+  "Open testing": "खुला परीक्षण",
+  "Production": "प्रोडक्शन"
 }

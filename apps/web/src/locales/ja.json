@@ -3901,5 +3901,15 @@
   "Who makes the screenshots": "スクリーンショットを作るのは",
   "Ops draws them": "Ops が作成",
   "I bring my own": "自分で用意する",
-  "None yet: add yours.": "まだありません。自分の画像を追加してください。"
+  "None yet: add yours.": "まだありません。自分の画像を追加してください。",
+  "Distribution certificate": "配布証明書",
+  "From Vault: the .p12 file with its key, in base64. Signs every build the same": "Vault から：鍵を含む .p12 ファイル（base64）。すべてのビルドを同じ証明書で署名します",
+  "Certificate password": "証明書のパスワード",
+  "From Vault: vault://GOOGLE_PLAY_SERVICE_ACCOUNT. Given, the build goes to Google Play": "Vault から：vault://GOOGLE_PLAY_SERVICE_ACCOUNT。指定すると、ビルドは Google Play に送られます",
+  "Google Play track": "Google Play のトラック",
+  "As eas.json’s submit profile says": "eas.json の submit プロファイルのとおり",
+  "Internal testing": "内部テスト",
+  "Closed testing": "クローズドテスト",
+  "Open testing": "オープンテスト",
+  "Production": "製品版"
 }

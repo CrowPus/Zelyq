@@ -6,6 +6,7 @@ import {
   EAS_PROFILE_NAME,
   EXPO_DISTRIBUTIONS,
   EXPO_PLATFORMS,
+  PLAY_SUBMIT_TRACKS,
 } from "./eas.js";
 import { APPLE_ISSUER_ID } from "./stores.js";
 
@@ -389,8 +390,22 @@ const expoBuildSchema = z
      */
     certificate: fromVault("The certificate").optional(),
     "certificate-password": fromVault("The certificate password").optional(),
-    /** iOS store builds: upload to App Store Connect (default). */
+    /**
+     * Store builds: send the build to the store once it is built. iOS: to App Store Connect, on
+     * by default. Android: to Google Play, on by default when the step has service-account.
+     * false: only build and keep it, to submit later from the run's page.
+     */
     upload: z.boolean().optional(),
+    /**
+     * Android: the Google Play service account's JSON key, from Vault (the Store page keeps it as
+     * GOOGLE_PLAY_SERVICE_ACCOUNT). With it, the built .aab goes to Google Play as eas submit sends
+     * it: the track and release from eas.json's submit profile of the same name.
+     */
+    "service-account": fromVault("The Google Play service account").optional(),
+    /** Android: the Google Play track, instead of eas.json's submit profile. */
+    track: z
+      .enum(PLAY_SUBMIT_TRACKS, { message: `Use ${PLAY_SUBMIT_TRACKS.join(", ")}.` })
+      .optional(),
     /** Android: the upload keystore (base64 of the file) and its passwords, from Vault. */
     keystore: fromVault("The keystore").optional(),
     "keystore-password": fromVault("The keystore password").optional(),
@@ -419,6 +434,8 @@ const expoBuildSchema = z
           "keystore-password",
           "key-alias",
           "key-password",
+          "service-account",
+          "track",
         ],
         "Android",
       );
@@ -460,10 +477,15 @@ const expoBuildSchema = z
           "api-key",
           "certificate",
           "certificate-password",
-          "upload",
         ],
         "iOS",
       );
+      if (spec.track !== undefined && spec["service-account"] === undefined)
+        ctx.addIssue({
+          code: "custom",
+          path: ["track"],
+          message: "track is where Google Play puts the build: give the step service-account too.",
+        });
       if (spec.distribution === "simulator")
         ctx.addIssue({
           code: "custom",
@@ -1625,6 +1647,7 @@ export function pipelineVaultNames(file: PipelineFile): string[] {
       add(expo?.["api-key"]);
       add(expo?.certificate);
       add(expo?.["certificate-password"]);
+      add(expo?.["service-account"]);
       add(expo?.keystore);
       add(expo?.["keystore-password"]);
       add(expo?.["key-password"]);

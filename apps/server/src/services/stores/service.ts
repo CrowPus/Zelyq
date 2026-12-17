@@ -37,6 +37,7 @@ import {
   PLAY_TRACK_WORDS,
   PlayCallError,
   readServiceAccount,
+  sendBundle,
 } from "./play.js";
 
 /**
@@ -1553,27 +1554,17 @@ export class StoreService {
     const bytes = await this.androidBundle(built.runId);
     const play = await this.play(project.teamId, kit);
     const notes = this.releaseNotes(kit);
-    const send = (status: "completed" | "draft") =>
-      play.inEdit(async (editId) => {
-        const code = await play.uploadBundle(editId, bytes);
-        await play.setTrack(editId, "internal", [
-          {
-            name: `${built.version} (${code})`,
-            versionCodes: [String(code)],
-            status,
-            ...(notes.length ? { releaseNotes: notes } : {}),
-          },
-        ]);
-        return code;
-      });
     try {
-      const code = await send("completed");
-      return `Version code ${code} is in Google Play's Internal testing.`;
+      const sent = await sendBundle(play, bytes, {
+        track: "internal",
+        status: "completed",
+        name: (code) => `${built.version} (${code})`,
+        releaseNotes: notes,
+      });
+      return sent.draft
+        ? `Version code ${sent.versionCode} is in Internal testing as a draft: the app was never published, so a person rolls it out once in Play Console.`
+        : `Version code ${sent.versionCode} is in Google Play's Internal testing.`;
     } catch (error) {
-      if (isDraftAppRefusal(error)) {
-        const code = await send("draft");
-        return `Version code ${code} is in Internal testing as a draft: the app was never published, so a person rolls it out once in Play Console.`;
-      }
       if (error instanceof PlayCallError && error.status === 404) {
         throw new StoreStepError(
           `Google Play does not have the app ${kit.app.package} yet: a person creates it in Play Console and uploads this first .aab by hand (download it from the Store page).`,

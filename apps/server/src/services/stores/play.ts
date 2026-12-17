@@ -200,20 +200,26 @@ export class GooglePlay {
     await this.call("DELETE", this.app(`/edits/${editId}`)).catch(() => undefined);
   }
 
-  async commitEdit(editId: string): Promise<void> {
-    await this.call("POST", this.app(`/edits/${editId}:commit`));
+  /** `changesNotSentForReview`: Play keeps the changes without sending them for review. */
+  async commitEdit(editId: string, changesNotSentForReview = false): Promise<void> {
+    await this.call(
+      "POST",
+      this.app(
+        `/edits/${editId}:commit${changesNotSentForReview ? "?changesNotSentForReview=true" : ""}`,
+      ),
+    );
   }
 
   /** Opens an edit, runs `work` in it, commits it; throws it away when anything fails. */
   async inEdit<T>(
     work: (editId: string) => Promise<T>,
-    options: { commit?: boolean } = {},
+    options: { commit?: boolean; changesNotSentForReview?: boolean } = {},
   ): Promise<T> {
     const editId = await this.openEdit();
     try {
       const result = await work(editId);
       if (options.commit === false) await this.discardEdit(editId);
-      else await this.commitEdit(editId);
+      else await this.commitEdit(editId, options.changesNotSentForReview === true);
       return result;
     } catch (error) {
       await this.discardEdit(editId);
@@ -354,4 +360,78 @@ export class GooglePlay {
 /** A message from Play that means the app was never published: releases there must be drafts. */
 export function isDraftAppRefusal(error: unknown): boolean {
   return /draft app|only releases with status draft/i.test((error as Error)?.message ?? "");
+}
+
+export interface BundleSubmission {
+  track: string;
+  status: PlayRelease["status"];
+  /** inProgress and halted: the share of people who get it. */
+  userFraction?: number | null;
+  /** The release's name, from the version code Google read out of the bundle. */
+  name: (versionCode: number) => string;
+  releaseNotes?: { language: string; text: string }[];
+  changesNotSentForReview?: boolean;
+}
+
+export interface BundleSent {
+  versionCode: number;
+  /** The app was never published, so Play took the release only as a draft. */
+  draft: boolean;
+}
+
+/**
+ * One signed .aab into one track, in one edit: what the Store, a pipeline's
+ * expo-build and the run page's Submit all do. A never-published app takes only
+ * drafts, so a refused release is sent again as a draft (and said so).
+ */
+export async function sendBundle(
+  play: GooglePlay,
+  bytes: Buffer,
+  submission: BundleSubmission,
+): Promise<BundleSent> {
+  const send = (status: PlayRelease["status"]) =>
+    play.inEdit(
+      async (editId) => {
+        const versionCode = await play.uploadBundle(editId, bytes);
+        await play.setTrack(editId, submission.track, [
+          {
+            name: submission.name(versionCode),
+            versionCodes: [String(versionCode)],
+            status,
+            ...(submission.userFraction && (status === "inProgress" || status === "halted")
+              ? { userFraction: submission.userFraction }
+              : {}),
+            ...(submission.releaseNotes?.length ? { releaseNotes: submission.releaseNotes } : {}),
+          },
+        ]);
+        return versionCode;
+      },
+      { changesNotSentForReview: submission.changesNotSentForReview === true },
+    );
+  try {
+    return { versionCode: await send(submission.status), draft: submission.status === "draft" };
+  } catch (error) {
+    if (submission.status !== "draft" && isDraftAppRefusal(error)) {
+      return { versionCode: await send("draft"), draft: true };
+    }
+    throw error;
+  }
+}
+
+/**
+ * What a person does about a refusal from Google Play while sending a build, in
+ * plain words; null when Google's own message says it best.
+ */
+export function bundleRefusal(error: unknown, packageName: string): string | null {
+  if (!(error instanceof PlayCallError)) return null;
+  if (error.status === 404)
+    return `Google Play does not have the app ${packageName} yet. Create it in Play Console, and upload this first .aab by hand (Testing → Internal testing → Create release): Google lets no tool make an app's first upload.`;
+  if (error.status === 401 || /did not accept the service account/.test(error.message))
+    return `Google did not accept the service account: put the account's JSON key, as downloaded from Google Cloud, in Vault. ${error.message}`;
+  // Google answers a used version code with 403 too: read the words first.
+  if (/already been used/i.test(error.message))
+    return `Google Play already has this build number: build again with a higher build-number (or build-number: auto). ${error.message}`;
+  if (error.status === 403)
+    return `The service account may not release ${packageName}: in Play Console → Users and permissions, invite its email with the release permissions for this app. ${error.message}`;
+  return null;
 }

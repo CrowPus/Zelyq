@@ -2363,6 +2363,12 @@ function StepForm({
               {line("key-id", t("API key id"))}
               {line("issuer-id", t("Issuer id"))}
               {line("api-key", t("API key"), t("From Vault: vault://APPSTORE_CONNECT_API_KEY"))}
+              {line(
+                "certificate",
+                t("Distribution certificate"),
+                t("From Vault: the .p12 file with its key, in base64. Signs every build the same"),
+              )}
+              {line("certificate-password", t("Certificate password"))}
             </>
           ) : (
             <>
@@ -2374,6 +2380,27 @@ function StepForm({
               {line("keystore-password", t("Upload key password"))}
               {line("key-alias", t("Key alias"))}
               {line("key-password", t("Key password"))}
+              {line(
+                "service-account",
+                t("Google Play service account"),
+                t(
+                  "From Vault: vault://GOOGLE_PLAY_SERVICE_ACCOUNT. Given, the build goes to Google Play",
+                ),
+              )}
+              <Field label={t("Google Play track")}>
+                <Select
+                  value={text(object.track)}
+                  disabled={off}
+                  options={[
+                    ["", t("As eas.json’s submit profile says")],
+                    ["internal", t("Internal testing")],
+                    ["alpha", t("Closed testing")],
+                    ["beta", t("Open testing")],
+                    ["production", t("Production")],
+                  ]}
+                  onChange={(v) => set(["expo-build", "track"], v || undefined)}
+                />
+              </Field>
             </>
           )}
         </>

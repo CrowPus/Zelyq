@@ -341,6 +341,117 @@ export function describeExpoPlan(plan: ExpoBuildPlan): string {
   return `${what} ${where}${plan.developmentClient ? ", development build" : ""}`;
 }
 
+/** Google Play's tracks, as eas.json and the step name them. */
+export const PLAY_SUBMIT_TRACKS = ["internal", "alpha", "beta", "production"] as const;
+export type PlaySubmitTrack = (typeof PLAY_SUBMIT_TRACKS)[number];
+export const PLAY_RELEASE_STATUSES = ["completed", "draft", "inProgress", "halted"] as const;
+export type PlayReleaseStatus = (typeof PLAY_RELEASE_STATUSES)[number];
+
+export interface AndroidSubmitPlan {
+  track: PlaySubmitTrack;
+  releaseStatus: PlayReleaseStatus;
+  /** The share of people who get it, 0–1: inProgress and halted releases only. */
+  rollout: number | null;
+  /** Commit without sending the changes for review (Play's own option). */
+  changesNotSentForReview: boolean;
+  /** The submit profiles read, from the one asked for to the last it extends; empty: defaults. */
+  chain: string[];
+  /** eas.json names a key file: Zelyq takes the key from Vault instead, and says so. */
+  keyFile: string | null;
+}
+
+/**
+ * What `eas submit --platform android` would do with the submit profile `name`
+ * (with the profiles it extends merged in): which Google Play track, and how the
+ * release goes out. No submit profile, or no eas.json: Internal testing, completed.
+ */
+export function androidSubmitPlan(
+  easJson: unknown,
+  name: string,
+): { ok: true; plan: AndroidSubmitPlan } | { ok: false; error: string } {
+  const defaults: AndroidSubmitPlan = {
+    track: "internal",
+    releaseStatus: "completed",
+    rollout: null,
+    changesNotSentForReview: false,
+    chain: [],
+    keyFile: null,
+  };
+  if (!isObject(easJson) || !isObject(easJson.submit)) return { ok: true, plan: defaults };
+  const profiles = easJson.submit;
+  const chain: string[] = [];
+  const layers: Json[] = [];
+  let current: string | null = isObject(profiles[name]) ? name : null;
+  while (current !== null) {
+    if (chain.includes(current) || chain.length >= 10) {
+      return {
+        ok: false,
+        error: `The submit profiles in eas.json extend each other in a circle, or too deep: ${[...chain, current].join(" → ")}.`,
+      };
+    }
+    const layer: unknown = profiles[current];
+    if (!isObject(layer)) {
+      return {
+        ok: false,
+        error: `The submit profile "${chain[chain.length - 1]}" extends "${current}", which eas.json does not have.`,
+      };
+    }
+    chain.push(current);
+    layers.push(layer);
+    current = typeof layer.extends === "string" ? layer.extends : null;
+  }
+  let merged: Json = {};
+  for (const layer of layers.reverse()) merged = merge(merged, layer);
+  const android = isObject(merged.android) ? merged.android : {};
+
+  const track = android.track ?? defaults.track;
+  if (!(PLAY_SUBMIT_TRACKS as readonly unknown[]).includes(track)) {
+    return {
+      ok: false,
+      error: `eas.json's submit profile "${name}" has track ${JSON.stringify(track)}: use ${PLAY_SUBMIT_TRACKS.join(", ")}.`,
+    };
+  }
+  const releaseStatus = android.releaseStatus ?? defaults.releaseStatus;
+  if (!(PLAY_RELEASE_STATUSES as readonly unknown[]).includes(releaseStatus)) {
+    return {
+      ok: false,
+      error: `eas.json's submit profile "${name}" has releaseStatus ${JSON.stringify(releaseStatus)}: use ${PLAY_RELEASE_STATUSES.join(", ")}.`,
+    };
+  }
+  let rollout: number | null = null;
+  if (android.rollout !== undefined) {
+    const value = Number(android.rollout);
+    if (!(value > 0 && value <= 1)) {
+      return {
+        ok: false,
+        error: `eas.json's submit profile "${name}" has rollout ${JSON.stringify(android.rollout)}: use a share above 0 and up to 1, such as 0.1.`,
+      };
+    }
+    rollout = value;
+  }
+  if (releaseStatus === "inProgress" && rollout === null) {
+    return {
+      ok: false,
+      error: `eas.json's submit profile "${name}" releases inProgress (a staged rollout): give rollout, the share of people who get it, such as 0.1.`,
+    };
+  }
+  if (rollout !== null && releaseStatus !== "inProgress" && releaseStatus !== "halted") {
+    rollout = null;
+  }
+  return {
+    ok: true,
+    plan: {
+      track: track as PlaySubmitTrack,
+      releaseStatus: releaseStatus as PlayReleaseStatus,
+      rollout,
+      changesNotSentForReview: android.changesNotSentForReview === true,
+      chain,
+      keyFile:
+        typeof android.serviceAccountKeyPath === "string" ? android.serviceAccountKeyPath : null,
+    },
+  };
+}
+
 /**
  * The build number (Android versionCode, iOS CFBundleVersion), decided as
  * `eas build` decides it, with Zelyq keeping the count Expo keeps on its
