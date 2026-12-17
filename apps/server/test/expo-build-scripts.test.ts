@@ -1,9 +1,11 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
+import { generateKeyPairSync } from "node:crypto";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
+import { pathToFileURL } from "node:url";
 import { parsePipelineFile } from "@zelyq/core";
 import { ANDROID_BUILD_DOCKERFILE, ANDROID_BUILD_IMAGE } from "@zelyq/runtime";
 import {
@@ -15,6 +17,7 @@ import {
   EXPO_FINGERPRINT_JS,
   EXPO_IOS_CREDENTIALS_JS,
   expoPrepareScript,
+  IOS_PROFILE_JS,
   iosExpoScript,
 } from "../src/services/pipelines/steps.js";
 
@@ -200,6 +203,193 @@ test("iOS: credentials.json's profile and certificate are handed to the script a
   } finally {
     await fs.rm(dir, { recursive: true, force: true });
     await fs.rm(keys, { recursive: true, force: true });
+  }
+});
+
+const hasOpenssl = spawnSync("openssl", ["version"]).status === 0;
+
+/** One request the snippet made of (the stand-in for) Apple. */
+interface AppleCall {
+  key: string;
+  search: string;
+  auth: string;
+  body: {
+    data: {
+      attributes: { name: string; profileType: string };
+      relationships: {
+        certificates: { data: unknown[] };
+        devices?: { data: unknown[] };
+      };
+    };
+  } | null;
+}
+
+/**
+ * The team's certificate signs: the profile for it is made at Apple with the App Store Connect
+ * key. Apple is stood in for (fetch, replaced before the snippet runs); the certificate is a real
+ * one, as the keychain hands it over (PEM).
+ */
+async function profileRun(replies: Record<string, { status?: number; body: unknown }>) {
+  const keys = await fs.mkdtemp(path.join(os.tmpdir(), "zelyq-profile-"));
+  const made = spawnSync(
+    "openssl",
+    [
+      "req",
+      "-x509",
+      "-newkey",
+      "ec",
+      "-pkeyopt",
+      "ec_paramgen_curve:P-256",
+      "-nodes",
+      "-keyout",
+      path.join(keys, "cert-key.pem"),
+      "-out",
+      path.join(keys, "certs.pem"),
+      "-subj",
+      "/CN=Apple Distribution: Acme Ltd (ABCDE12345)",
+      "-days",
+      "1",
+      "-set_serial",
+      "0x0A1B2C",
+    ],
+    { encoding: "utf8" },
+  );
+  assert.equal(made.status, 0, made.stderr);
+  const { privateKey } = generateKeyPairSync("ec", { namedCurve: "P-256" });
+  const p8 = privateKey.export({ type: "pkcs8", format: "pem" }).toString();
+  const mock = path.join(keys, "apple.mjs");
+  await fs.writeFile(
+    mock,
+    `import fs from "node:fs";
+const replies = JSON.parse(process.env.MOCK_REPLIES);
+globalThis.fetch = async (url, init = {}) => {
+  const u = new URL(url);
+  const key = init.method + " " + u.pathname;
+  fs.appendFileSync(process.env.MOCK_LOG, JSON.stringify({ key, search: u.search, body: init.body ? JSON.parse(init.body) : null, auth: init.headers.Authorization }) + "\\n");
+  const reply = replies[key] ?? { status: 404, body: { errors: [{ detail: "nothing at " + key }] } };
+  return new Response(reply.body === null ? null : JSON.stringify(reply.body), { status: reply.status ?? 200 });
+};
+`,
+  );
+  const log = path.join(keys, "calls.jsonl");
+  const ran = spawnSync(
+    process.execPath,
+    ["--import", pathToFileURL(mock).href, "-e", IOS_PROFILE_JS],
+    {
+      env: {
+        ...process.env,
+        KEYDIR: keys,
+        MOCK_LOG: log,
+        MOCK_REPLIES: JSON.stringify(replies),
+        // As Vault may hold it: base64 of the .p8 file.
+        ZELYQ_ASC_KEY: Buffer.from(p8).toString("base64"),
+        ZELYQ_KEY_ID: "KEYID12345",
+        ZELYQ_ISSUER_ID: "57246542-96fe-1a63-e053-0824d011072a",
+        ZELYQ_APP_ID: "com.acme.shop",
+        ZELYQ_PROFILE_TYPE: "IOS_APP_ADHOC",
+      },
+      encoding: "utf8",
+    },
+  );
+  const calls = (await fs.readFile(log, "utf8").catch(() => ""))
+    .split("\n")
+    .filter(Boolean)
+    .map((line) => JSON.parse(line) as AppleCall);
+  return { keys, ran, calls, p8 };
+}
+
+const APPLE = {
+  "GET /v1/bundleIds": {
+    body: { data: [{ id: "B1", attributes: { identifier: "com.acme.shop" } }] },
+  },
+  "GET /v1/certificates": {
+    body: {
+      data: [
+        { id: "C1", attributes: { serialNumber: "77", name: "Apple Development: Someone" } },
+        {
+          id: "C9",
+          attributes: {
+            serialNumber: "0A1B2C",
+            name: "Apple Distribution: Acme Ltd",
+            expirationDate: "2027-12-01T00:00:00.000+0000",
+          },
+        },
+      ],
+    },
+  },
+  "GET /v1/devices": { body: { data: [{ id: "D1" }, { id: "D2" }] } },
+  "GET /v1/profiles": {
+    body: {
+      data: [
+        { id: "P-old", attributes: { name: "Zelyq com.acme.shop Ad Hoc" } },
+        { id: "P-other", attributes: { name: "Zelyq com.acme.shop Ad Hoc (kept)" } },
+      ],
+    },
+  },
+  "DELETE /v1/profiles/P-old": { status: 204, body: null },
+  "POST /v1/profiles": {
+    status: 201,
+    body: { data: { attributes: { profileContent: Buffer.from("PROFILE").toString("base64") } } },
+  },
+};
+
+test("iOS: the team's certificate gets a fresh profile from Apple, made with the key", {
+  skip: !hasOpenssl,
+}, async () => {
+  const { keys, ran, calls, p8 } = await profileRun(APPLE);
+  try {
+    assert.equal(ran.status, 0, ran.stderr);
+    assert.equal(await fs.readFile(path.join(keys, "profile.mobileprovision"), "utf8"), "PROFILE");
+    // The key, as the file xcodebuild reads for the upload.
+    assert.equal(await fs.readFile(path.join(keys, "AuthKey_KEYID12345.p8"), "utf8"), p8);
+    assert.match(ran.stdout, /For the 2 registered devices\./);
+    assert.match(
+      ran.stdout,
+      /Signing with Apple Distribution: Acme Ltd \(valid until 2027-12-01\)/,
+    );
+
+    // Only the profile of the same name is replaced; Apple's serial with a leading zero matches.
+    assert.deepEqual(
+      calls.filter((call) => call.key.startsWith("DELETE")).map((call) => call.key),
+      ["DELETE /v1/profiles/P-old"],
+    );
+    const created = calls.find((call) => call.key === "POST /v1/profiles")?.body?.data;
+    assert.ok(created, "a profile is made");
+    assert.equal(created.attributes.profileType, "IOS_APP_ADHOC");
+    assert.equal(created.attributes.name, "Zelyq com.acme.shop Ad Hoc");
+    assert.deepEqual(created.relationships.certificates.data, [{ type: "certificates", id: "C9" }]);
+    assert.equal(created.relationships.devices?.data.length, 2);
+
+    // Every call is signed with a token for this key.
+    for (const call of calls) {
+      const [head] = call.auth.replace("Bearer ", "").split(".");
+      assert.equal(JSON.parse(Buffer.from(head ?? "", "base64url").toString()).kid, "KEYID12345");
+    }
+  } finally {
+    await fs.rm(keys, { recursive: true, force: true });
+  }
+});
+
+test("iOS: a certificate that is not the team's, or a key Apple refuses, stops with what to do", {
+  skip: !hasOpenssl,
+}, async () => {
+  const other = await profileRun({
+    ...APPLE,
+    "GET /v1/certificates": { body: { data: [{ id: "C1", attributes: { serialNumber: "77" } }] } },
+  });
+  try {
+    assert.equal(other.ran.status, 1);
+    assert.match(other.ran.stderr, /not one of this team/);
+    assert.ok(!other.calls.some((call) => call.key === "POST /v1/profiles"), "no profile is made");
+  } finally {
+    await fs.rm(other.keys, { recursive: true, force: true });
+  }
+  const refused = await profileRun({ "GET /v1/bundleIds": { status: 401, body: {} } });
+  try {
+    assert.equal(refused.ran.status, 1);
+    assert.match(refused.ran.stderr, /did not accept the App Store Connect key/);
+  } finally {
+    await fs.rm(refused.keys, { recursive: true, force: true });
   }
 });
 
