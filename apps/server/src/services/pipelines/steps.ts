@@ -983,6 +983,19 @@ export const IOS_PROFILE_JS = [
   "})().catch((error) => { console.error(error.message); process.exit(1); });",
 ].join("\n");
 
+/**
+ * A provisioning profile's plist, out of its signed envelope: the plist is stored in it as plain
+ * text, so no keychain is touched. Arguments: the profile, then where the plist goes.
+ */
+export const PROFILE_PLIST_JS = [
+  "const fs = require('fs');",
+  "const [from, to] = process.argv.slice(1);",
+  "const text = fs.readFileSync(from, 'latin1');",
+  "const start = text.indexOf('<?xml'), end = text.indexOf('</plist>');",
+  "if (start < 0 || end < start) { console.error(from + ' is not a provisioning profile.'); process.exit(1); }",
+  "fs.writeFileSync(to, text.slice(start, end + '</plist>'.length), 'latin1');",
+].join("\n");
+
 /** Tools, dependencies, the app config and its fingerprint, into .zelyq-expo/. */
 export function expoPrepareScript(): string {
   return [
@@ -1141,7 +1154,9 @@ export function iosExpoScript(): string {
     "    else",
     '      PROFILE="$(cat "$KEYDIR/profile.path")"',
     "    fi",
-    '    security cms -D -i "$PROFILE" > "$KEYDIR/profile.plist"',
+    // Not "security cms -D": it also saves Apple's certificates into the default keychain, and a
+    // Mac reached over SSH refuses that ("Write permissions error", "problem decoding").
+    '    node -e "$ZELYQ_PROFILE_PLIST_JS" "$PROFILE" "$KEYDIR/profile.plist"',
     '    UUID="$(/usr/libexec/PlistBuddy -c "Print :UUID" "$KEYDIR/profile.plist")"',
     '    TEAM="$(/usr/libexec/PlistBuddy -c "Print :TeamIdentifier:0" "$KEYDIR/profile.plist")"',
     '    mkdir -p "$HOME/Library/MobileDevice/Provisioning Profiles"',
@@ -1461,6 +1476,7 @@ async function expoBuild(context: StepContext): Promise<StepResult> {
     ZELYQ_METHOD: method,
     ZELYQ_DESTINATION: upload ? "upload" : "export",
     ZELYQ_IOS_CREDENTIALS_JS: EXPO_IOS_CREDENTIALS_JS,
+    ZELYQ_PROFILE_PLIST_JS: PROFILE_PLIST_JS,
   });
   return context.script(iosExpoScript(), env);
 }
