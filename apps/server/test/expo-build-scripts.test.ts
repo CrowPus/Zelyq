@@ -19,6 +19,7 @@ import {
   expoPrepareScript,
   IOS_PROFILE_JS,
   iosExpoScript,
+  PROFILE_PLIST_JS,
 } from "../src/services/pipelines/steps.js";
 
 const hasBash = spawnSync("bash", ["-c", "true"]).status === 0 && process.platform !== "win32";
@@ -390,6 +391,41 @@ test("iOS: a certificate that is not the team's, or a key Apple refuses, stops w
     assert.match(refused.ran.stderr, /did not accept the App Store Connect key/);
   } finally {
     await fs.rm(refused.keys, { recursive: true, force: true });
+  }
+});
+
+test("iOS: a profile's plist is read out of its signed envelope, with no keychain", async () => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), "zelyq-plist-"));
+  try {
+    const plist = `<?xml version="1.0" encoding="UTF-8"?>
+<plist version="1.0"><dict><key>UUID</key><string>1F2E-3D4C</string><key>TeamIdentifier</key><array><string>BX5TLPCT43</string></array></dict></plist>`;
+    // As Apple signs it: binary before and after the plain plist.
+    await fs.writeFile(
+      path.join(dir, "app.mobileprovision"),
+      Buffer.concat([
+        Buffer.from([0x30, 0x82, 0x2f, 0x00, 0xff]),
+        Buffer.from(plist),
+        Buffer.from([0xa0, 0x82, 0x00]),
+      ]),
+    );
+    const read = spawnSync(
+      process.execPath,
+      ["-e", PROFILE_PLIST_JS, path.join(dir, "app.mobileprovision"), path.join(dir, "out.plist")],
+      { encoding: "utf8" },
+    );
+    assert.equal(read.status, 0, read.stderr);
+    assert.equal(await fs.readFile(path.join(dir, "out.plist"), "utf8"), plist);
+
+    await fs.writeFile(path.join(dir, "not.mobileprovision"), "nothing here");
+    const refused = spawnSync(
+      process.execPath,
+      ["-e", PROFILE_PLIST_JS, path.join(dir, "not.mobileprovision"), path.join(dir, "x.plist")],
+      { encoding: "utf8" },
+    );
+    assert.equal(refused.status, 1);
+    assert.match(refused.stderr, /is not a provisioning profile/);
+  } finally {
+    await fs.rm(dir, { recursive: true, force: true });
   }
 });
 
