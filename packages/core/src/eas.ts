@@ -158,6 +158,12 @@ export interface ExpoBuildPlan {
   /** iOS. */
   buildConfiguration: string;
   scheme: string | null;
+  /**
+   * iOS internal builds: "adhoc", for the iPhones registered at Apple, or "universal", the Apple
+   * Enterprise Program's in-house signing, for any device of the organization (eas.json
+   * ios.enterpriseProvisioning).
+   */
+  enterpriseProvisioning: "adhoc" | "universal";
   /** What eas.json asks for that Zelyq does its own way, in words, for the log. */
   notes: string[];
 }
@@ -182,7 +188,6 @@ const EXPO_ONLY: Record<string, string> = {
   buildArtifactPaths: "buildArtifactPaths: the build's file is kept as the run's artifact",
   applicationArchivePath: "applicationArchivePath: Zelyq finds the built file itself",
   releaseChannel: "releaseChannel: use channel (expo-updates)",
-  enterpriseProvisioning: "enterpriseProvisioning: only App Store and ad hoc signing",
 };
 
 export type ExpoBuildPlanResult = { ok: true; plan: ExpoBuildPlan } | { ok: false; error: string };
@@ -295,6 +300,18 @@ export function expoBuildPlan(
   if (channel !== undefined && (typeof channel !== "string" || !SAFE_NAME.test(channel))) {
     return { ok: false, error: "eas.json's channel is a name, such as production." };
   }
+  const enterprise = pick("enterpriseProvisioning");
+  if (enterprise !== undefined && enterprise !== "adhoc" && enterprise !== "universal") {
+    return {
+      ok: false,
+      error: 'eas.json\'s ios.enterpriseProvisioning is "adhoc" or "universal".',
+    };
+  }
+  if (enterprise === "universal" && distribution !== "internal") {
+    notes.push(
+      "enterpriseProvisioning: universal is for internal builds; this one is signed for its own distribution",
+    );
+  }
   const increment = pick("autoIncrement");
   if (increment === "version") {
     notes.push("autoIncrement: version — Zelyq counts the build number up, not the version");
@@ -319,6 +336,10 @@ export function expoBuildPlan(
       buildConfiguration:
         typeof configuration === "string" ? configuration : developmentClient ? "Debug" : "Release",
       scheme: typeof scheme === "string" ? scheme : null,
+      enterpriseProvisioning:
+        platform === "ios" && distribution === "internal" && enterprise === "universal"
+          ? "universal"
+          : "adhoc",
       notes,
     },
   };
@@ -336,7 +357,9 @@ export function describeExpoPlan(plan: ExpoBuildPlan): string {
     plan.distribution === "store"
       ? "for the store"
       : plan.distribution === "internal"
-        ? "for internal testing"
+        ? plan.enterpriseProvisioning === "universal"
+          ? "for internal testing, signed in-house (Apple Enterprise)"
+          : "for internal testing"
         : "for the simulator";
   return `${what} ${where}${plan.developmentClient ? ", development build" : ""}`;
 }

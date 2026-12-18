@@ -96,6 +96,29 @@ test("the profile decides what Gradle and Xcode make", () => {
   assert.equal(simulator.distribution, "simulator");
 });
 
+test("enterpriseProvisioning: universal signs an internal iOS build in-house, as eas build does", () => {
+  const inHouse = plan("x", "ios", {
+    build: { x: { distribution: "internal", ios: { enterpriseProvisioning: "universal" } } },
+  });
+  assert.equal(inHouse.enterpriseProvisioning, "universal");
+  assert.match(describeExpoPlan(inHouse), /in-house \(Apple Enterprise\)/);
+  assert.equal(inHouse.notes.length, 0, "it is read, not passed over");
+
+  assert.equal(plan("preview", "ios").enterpriseProvisioning, "adhoc", "ad hoc by default");
+  const store = plan("x", "ios", {
+    build: { x: { ios: { enterpriseProvisioning: "universal" } } },
+  });
+  assert.equal(store.enterpriseProvisioning, "adhoc", "a store build is signed for the store");
+  assert.match(store.notes.join(" "), /universal is for internal builds/);
+
+  const wrong = resolveEasProfile(
+    { build: { x: { ios: { enterpriseProvisioning: "all" } } } },
+    "x",
+  );
+  assert.ok(wrong.ok);
+  if (wrong.ok) assert.equal(expoBuildPlan(wrong.profile, "ios", "x").ok, false);
+});
+
 test("a gradleCommand of its own decides the kind; the step's build-type overrides the file", () => {
   const custom = plan("x", "android", {
     build: { x: { android: { gradleCommand: ":app:bundleStagingRelease" } } },
@@ -299,7 +322,40 @@ test("an expo-build step: a profile, keys from Vault only, and each platform's o
       "IOS_CERT_PASSWORD",
     ]);
 
+  // The team's own profiles, one per bundle id (the app and its extension): no key needed.
+  const profiles = parsePipelineFile(
+    `${IOS}          certificate: vault://IOS_CERT_P12_BASE64\n          certificate-password: vault://IOS_CERT_PASSWORD\n          provisioning-profiles:\n            com.acme.shop: vault://SHOP_PROFILE\n            com.acme.shop.share: vault://SHOP_SHARE_PROFILE\n`,
+  );
+  assert.ok(profiles.ok, JSON.stringify(profiles.issues));
+  if (profiles.ok && profiles.file)
+    assert.deepEqual(pipelineVaultNames(profiles.file), [
+      "IOS_CERT_P12_BASE64",
+      "IOS_CERT_PASSWORD",
+      "SHOP_PROFILE",
+      "SHOP_SHARE_PROFILE",
+    ]);
+
   for (const [bad, why] of [
+    [
+      `${IOS}          provisioning-profiles:\n            com.acme.shop: vault://SHOP_PROFILE\n`,
+      "profiles without the certificate they are for",
+    ],
+    [
+      `${IOS}          certificate: vault://C\n          certificate-password: vault://P\n          provisioning-profiles:\n            com.acme.shop: plain-text\n`,
+      "a profile written into the file",
+    ],
+    [
+      `${IOS}          certificate: vault://C\n          certificate-password: vault://P\n          provisioning-profiles:\n            not an id: vault://X\n`,
+      "a profile for something that is not a bundle id",
+    ],
+    [
+      `${IOS}          certificate: vault://C\n          certificate-password: vault://P\n          provisioning-profiles:\n            com.acme.shop: vault://X\n          key-id: ABC123DEF4\n`,
+      "half an App Store Connect key beside the profiles",
+    ],
+    [
+      `${ANDROID}          provisioning-profiles:\n            com.acme.shop: vault://X\n`,
+      "iOS profiles on Android",
+    ],
     [`${IOS}          certificate: vault://IOS_CERT_P12_BASE64\n`, "a certificate without its key"],
     [`${IOS}          certificate: plain-text\n`, "a certificate written into the file"],
     [
