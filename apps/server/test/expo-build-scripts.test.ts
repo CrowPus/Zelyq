@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { generateKeyPairSync } from "node:crypto";
+import { createHash, generateKeyPairSync } from "node:crypto";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -17,9 +17,10 @@ import {
   EXPO_FINGERPRINT_JS,
   EXPO_IOS_CREDENTIALS_JS,
   expoPrepareScript,
+  IOS_ASC_KEY_JS,
   IOS_PROFILE_JS,
+  IOS_TARGETS_JS,
   iosExpoScript,
-  PROFILE_PLIST_JS,
 } from "../src/services/pipelines/steps.js";
 
 const hasBash = spawnSync("bash", ["-c", "true"]).status === 0 && process.platform !== "win32";
@@ -194,13 +195,60 @@ test("iOS: credentials.json's profile and certificate are handed to the script a
   try {
     const ran = node(dir, EXPO_IOS_CREDENTIALS_JS, { KEYDIR: keys });
     assert.equal(ran.status, 0, ran.stderr);
-    assert.match(
-      await fs.readFile(path.join(keys, "profile.path"), "utf8"),
-      /app\.mobileprovision$/,
-    );
-    assert.match(await fs.readFile(path.join(keys, "p12.path"), "utf8"), /dist\.p12$/);
-    assert.equal(await fs.readFile(path.join(keys, "p12.password"), "utf8"), "p12-pass");
+    const profiles = JSON.parse(
+      await fs.readFile(path.join(keys, "credentials-profiles.json"), "utf8"),
+    ) as Record<string, string>;
+    assert.match(profiles[""] ?? "", /app\.mobileprovision$/, "the app's, by no target name");
+    assert.match(await fs.readFile(path.join(keys, "p12-0.path"), "utf8"), /dist\.p12$/);
+    assert.equal(await fs.readFile(path.join(keys, "p12-0.password"), "utf8"), "p12-pass");
     assert.doesNotMatch(ran.stdout, /p12-pass/);
+  } finally {
+    await fs.rm(dir, { recursive: true, force: true });
+    await fs.rm(keys, { recursive: true, force: true });
+  }
+});
+
+test("iOS: credentials.json with one entry per target gives each its profile, each certificate once", async () => {
+  const dir = await scratch({
+    "credentials.json": JSON.stringify({
+      ios: {
+        Shop: {
+          provisioningProfilePath: "certs/shop.mobileprovision",
+          distributionCertificate: { path: "certs/dist.p12", password: "p12-pass" },
+        },
+        ShopShare: {
+          provisioningProfilePath: "certs/share.mobileprovision",
+          distributionCertificate: { path: "certs/dist.p12", password: "p12-pass" },
+        },
+      },
+    }),
+  });
+  const keys = await fs.mkdtemp(path.join(os.tmpdir(), "zelyq-keys-"));
+  try {
+    const ran = node(dir, EXPO_IOS_CREDENTIALS_JS, { KEYDIR: keys });
+    assert.equal(ran.status, 0, ran.stderr);
+    const profiles = JSON.parse(
+      await fs.readFile(path.join(keys, "credentials-profiles.json"), "utf8"),
+    ) as Record<string, string>;
+    assert.deepEqual(Object.keys(profiles), ["Shop", "ShopShare"]);
+    assert.match(profiles.ShopShare ?? "", /share\.mobileprovision$/);
+    assert.deepEqual(
+      (await fs.readdir(keys)).filter((f) => f.startsWith("p12-")).sort(),
+      ["p12-0.password", "p12-0.path"],
+      "the same certificate is imported once",
+    );
+    assert.match(ran.stdout, /\(Shop, ShopShare\)/);
+
+    await fs.writeFile(
+      path.join(dir, "credentials.json"),
+      JSON.stringify({ ios: { Shop: { provisioningProfilePath: "x" } } }),
+    );
+    const half = node(dir, EXPO_IOS_CREDENTIALS_JS, { KEYDIR: keys });
+    assert.equal(half.status, 1);
+    assert.match(
+      half.stderr,
+      /ios\.Shop has no provisioningProfilePath and distributionCertificate/,
+    );
   } finally {
     await fs.rm(dir, { recursive: true, force: true });
     await fs.rm(keys, { recursive: true, force: true });
@@ -216,10 +264,17 @@ interface AppleCall {
   auth: string;
   body: {
     data: {
-      attributes: { name: string; profileType: string };
+      attributes: {
+        name: string;
+        profileType: string;
+        identifier?: string;
+        capabilityType?: string;
+        settings?: unknown;
+      };
       relationships: {
         certificates: { data: unknown[] };
         devices?: { data: unknown[] };
+        bundleId?: { data: { id: string } };
       };
     };
   } | null;
@@ -230,8 +285,13 @@ interface AppleCall {
  * key. Apple is stood in for (fetch, replaced before the snippet runs); the certificate is a real
  * one, as the keychain hands it over (PEM).
  */
-async function profileRun(replies: Record<string, { status?: number; body: unknown }>) {
+async function profileRun(
+  replies: Record<string, { status?: number; body: unknown }>,
+  options: { targets?: unknown; type?: string } = {},
+) {
   const keys = await fs.mkdtemp(path.join(os.tmpdir(), "zelyq-profile-"));
+  if (options.targets)
+    await fs.writeFile(path.join(keys, "targets.json"), JSON.stringify(options.targets));
   const made = spawnSync(
     "openssl",
     [
@@ -287,7 +347,7 @@ globalThis.fetch = async (url, init = {}) => {
         ZELYQ_KEY_ID: "KEYID12345",
         ZELYQ_ISSUER_ID: "57246542-96fe-1a63-e053-0824d011072a",
         ZELYQ_APP_ID: "com.acme.shop",
-        ZELYQ_PROFILE_TYPE: "IOS_APP_ADHOC",
+        ZELYQ_PROFILE_TYPE: options.type ?? "IOS_APP_ADHOC",
       },
       encoding: "utf8",
     },
@@ -337,12 +397,13 @@ const APPLE = {
 test("iOS: the team's certificate gets a fresh profile from Apple, made with the key", {
   skip: !hasOpenssl,
 }, async () => {
-  const { keys, ran, calls, p8 } = await profileRun(APPLE);
+  const { keys, ran, calls } = await profileRun(APPLE);
   try {
     assert.equal(ran.status, 0, ran.stderr);
-    assert.equal(await fs.readFile(path.join(keys, "profile.mobileprovision"), "utf8"), "PROFILE");
-    // The key, as the file xcodebuild reads for the upload.
-    assert.equal(await fs.readFile(path.join(keys, "AuthKey_KEYID12345.p8"), "utf8"), p8);
+    assert.equal(
+      await fs.readFile(path.join(keys, "profile-0.mobileprovision"), "utf8"),
+      "PROFILE",
+    );
     assert.match(ran.stdout, /For the 2 registered devices\./);
     assert.match(
       ran.stdout,
@@ -385,7 +446,7 @@ test("iOS: a certificate that is not the team's, or a key Apple refuses, stops w
   } finally {
     await fs.rm(other.keys, { recursive: true, force: true });
   }
-  const refused = await profileRun({ "GET /v1/bundleIds": { status: 401, body: {} } });
+  const refused = await profileRun({ "GET /v1/certificates": { status: 401, body: {} } });
   try {
     assert.equal(refused.ran.status, 1);
     assert.match(refused.ran.stderr, /did not accept the App Store Connect key/);
@@ -394,38 +455,599 @@ test("iOS: a certificate that is not the team's, or a key Apple refuses, stops w
   }
 });
 
-test("iOS: a profile's plist is read out of its signed envelope, with no keychain", async () => {
-  const dir = await fs.mkdtemp(path.join(os.tmpdir(), "zelyq-plist-"));
+test("iOS: every target gets its App ID, its capabilities and its own profile, in-house too", {
+  skip: !hasOpenssl,
+}, async () => {
+  const targets = {
+    canEdit: true,
+    targets: [
+      {
+        name: "Shop",
+        bundleId: "com.acme.shop",
+        kind: "app",
+        entitlements: { "aps-environment": "production", "com.apple.developer.healthkit": false },
+      },
+      {
+        name: "ShopShare",
+        bundleId: "com.acme.shop.share",
+        kind: "appex",
+        entitlements: {
+          "com.apple.security.application-groups": ["group.com.acme.shop"],
+          "com.apple.developer.default-data-protection": "NSFileProtectionComplete",
+          "keychain-access-groups": ["$(AppIdentifierPrefix)com.acme.shop"],
+        },
+      },
+    ],
+  };
+  const { keys, ran, calls } = await profileRun(
+    {
+      ...APPLE,
+      // The extension is not registered yet.
+      "POST /v1/bundleIds": { status: 201, body: { data: { id: "B2", attributes: {} } } },
+      "GET /v1/bundleIds/B1/bundleIdCapabilities": {
+        body: { data: [{ attributes: { capabilityType: "PUSH_NOTIFICATIONS" } }] },
+      },
+      "GET /v1/bundleIds/B2/bundleIdCapabilities": { body: { data: [] } },
+      "POST /v1/bundleIdCapabilities": { status: 201, body: { data: {} } },
+    },
+    { targets, type: "IOS_APP_INHOUSE" },
+  );
   try {
-    const plist = `<?xml version="1.0" encoding="UTF-8"?>
-<plist version="1.0"><dict><key>UUID</key><string>1F2E-3D4C</string><key>TeamIdentifier</key><array><string>ABCDE12345</string></array></dict></plist>`;
-    // As Apple signs it: binary before and after the plain plist.
-    await fs.writeFile(
-      path.join(dir, "app.mobileprovision"),
-      Buffer.concat([
-        Buffer.from([0x30, 0x82, 0x2f, 0x00, 0xff]),
-        Buffer.from(plist),
-        Buffer.from([0xa0, 0x82, 0x00]),
-      ]),
-    );
-    const read = spawnSync(
-      process.execPath,
-      ["-e", PROFILE_PLIST_JS, path.join(dir, "app.mobileprovision"), path.join(dir, "out.plist")],
-      { encoding: "utf8" },
-    );
-    assert.equal(read.status, 0, read.stderr);
-    assert.equal(await fs.readFile(path.join(dir, "out.plist"), "utf8"), plist);
+    assert.equal(ran.status, 0, ran.stderr);
+    const registered = calls.find((call) => call.key === "POST /v1/bundleIds")?.body?.data;
+    assert.equal(registered?.attributes.identifier, "com.acme.shop.share");
+    assert.match(ran.stdout, /Registered com\.acme\.shop\.share at Apple\./);
 
-    await fs.writeFile(path.join(dir, "not.mobileprovision"), "nothing here");
-    const refused = spawnSync(
-      process.execPath,
-      ["-e", PROFILE_PLIST_JS, path.join(dir, "not.mobileprovision"), path.join(dir, "x.plist")],
-      { encoding: "utf8" },
+    // Only what is missing is turned on, never anything turned off; false is not asked for.
+    const turnedOn = calls
+      .filter((call) => call.key === "POST /v1/bundleIdCapabilities")
+      .map((call) => ({
+        type: call.body?.data.attributes.capabilityType,
+        on: call.body?.data.relationships.bundleId?.data.id,
+        settings: call.body?.data.attributes.settings,
+      }));
+    assert.deepEqual(turnedOn, [
+      { type: "APP_GROUPS", on: "B2", settings: undefined },
+      {
+        type: "DATA_PROTECTION",
+        on: "B2",
+        settings: [
+          { key: "DATA_PROTECTION_PERMISSION_LEVEL", options: [{ key: "COMPLETE_PROTECTION" }] },
+        ],
+      },
+    ]);
+    assert.ok(!calls.some((call) => call.key === "GET /v1/devices"), "in-house: any device");
+
+    const made = calls
+      .filter((call) => call.key === "POST /v1/profiles")
+      .map((call) => call.body?.data.attributes);
+    assert.deepEqual(made, [
+      { name: "Zelyq com.acme.shop In House", profileType: "IOS_APP_INHOUSE" },
+      { name: "Zelyq com.acme.shop.share In House", profileType: "IOS_APP_INHOUSE" },
+    ]);
+    const listed = JSON.parse(await fs.readFile(path.join(keys, "targets.json"), "utf8"));
+    assert.deepEqual(
+      listed.targets.map((t: { profile: string }) => path.basename(t.profile)),
+      ["profile-0.mobileprovision", "profile-1.mobileprovision"],
     );
-    assert.equal(refused.status, 1);
-    assert.match(refused.stderr, /is not a provisioning profile/);
   } finally {
-    await fs.rm(dir, { recursive: true, force: true });
+    await fs.rm(keys, { recursive: true, force: true });
+  }
+});
+
+test("iOS: the App Store Connect key becomes the file xcodebuild reads, from its text or base64", async () => {
+  const keys = await fs.mkdtemp(path.join(os.tmpdir(), "zelyq-asc-"));
+  try {
+    const { privateKey } = generateKeyPairSync("ec", { namedCurve: "P-256" });
+    const p8 = privateKey.export({ type: "pkcs8", format: "pem" }).toString();
+    for (const given of [p8, Buffer.from(p8).toString("base64")]) {
+      const ran = node(keys, IOS_ASC_KEY_JS, {
+        KEYDIR: keys,
+        ZELYQ_ASC_KEY: given,
+        ZELYQ_KEY_ID: "KEYID12345",
+      });
+      assert.equal(ran.status, 0, ran.stderr);
+      assert.equal(await fs.readFile(path.join(keys, "AuthKey_KEYID12345.p8"), "utf8"), p8);
+    }
+    const wrong = node(keys, IOS_ASC_KEY_JS, { KEYDIR: keys, ZELYQ_ASC_KEY: "not a key" });
+    assert.equal(wrong.status, 1);
+    assert.match(wrong.stderr, /not a \.p8 key/);
+  } finally {
+    await fs.rm(keys, { recursive: true, force: true });
+  }
+});
+
+/** A provisioning profile as Apple signs it: binary around a plain plist. */
+function mobileprovision(fields: {
+  name: string;
+  appId: string;
+  certificate: Buffer;
+  kind: "store" | "adhoc" | "inhouse";
+  entitlements?: string;
+}): Buffer {
+  const devices =
+    fields.kind === "adhoc"
+      ? "<key>ProvisionedDevices</key><array><string>00008030-001</string></array>"
+      : fields.kind === "inhouse"
+        ? "<key>ProvisionsAllDevices</key><true/>"
+        : "";
+  const plist = `<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Name</key><string>${fields.name}</string>
+  <key>UUID</key><string>UUID-${fields.appId}</string>
+  <key>TeamIdentifier</key><array><string>ABCDE12345</string></array>
+  <key>DeveloperCertificates</key><array><data>
+  ${fields.certificate.toString("base64")}
+  </data></array>
+  <key>Entitlements</key>
+  <dict>
+    <key>application-identifier</key><string>ABCDE12345.${fields.appId}</string>
+    <key>get-task-allow</key><false/>
+    ${fields.entitlements ?? ""}
+  </dict>
+  ${devices}
+  <key>CreationDate</key><date>2026-12-01T00:00:00Z</date>
+</dict>
+</plist>`;
+  return Buffer.concat([Buffer.from([0x30, 0x82, 0x2f]), Buffer.from(plist), Buffer.from([0xa0])]);
+}
+
+/**
+ * An app folder where Expo's project tools are stood in for: what the snippet sets in the Xcode
+ * project is written to pbxproj.jsonl instead.
+ */
+async function appWithExpoTools(app: { name: string; dependencies: string[] }) {
+  const dir = await scratch({
+    "node_modules/expo/package.json": JSON.stringify({ name: "expo", version: "54.0.0" }),
+    "node_modules/@expo/config-plugins/package.json": JSON.stringify({
+      name: "@expo/config-plugins",
+      main: "index.js",
+    }),
+    "node_modules/@expo/config-plugins/index.js": `const fs = require("fs"), path = require("path");
+const log = (entry) => fs.appendFileSync(path.join(process.cwd(), "pbxproj.jsonl"), JSON.stringify(entry) + "\\n");
+const app = ${JSON.stringify(app)};
+exports.IOSConfig = {
+  Target: {
+    findApplicationTargetWithDependenciesAsync: async (root, scheme) => {
+      log({ scheme });
+      return { name: app.name, signable: true, dependencies: app.dependencies.map((name) => ({ name, signable: true })) };
+    },
+    findNativeTargetByName: (project, name) => ["id-" + name, { name, buildConfigurationList: "list-" + name }],
+  },
+  XcodeUtils: {
+    getPbxproj: () => ({ filepath: path.join(process.cwd(), "project.pbxproj"), writeSync: () => "" }),
+    getBuildConfigurationsForListId: (project, list) => {
+      const settings = new Proxy({}, { set: (o, key, value) => { log({ list, key, value }); return true; } });
+      return [["c1", { name: "Release", buildSettings: settings }], ["c2", { name: "Debug", buildSettings: {} }]];
+    },
+  },
+  ProvisioningProfile: {
+    setProvisioningProfileForPbxproj: (root, options) => log({ profile: options }),
+  },
+};
+`,
+  });
+  return dir;
+}
+
+async function pbxprojLog(dir: string) {
+  return (await fs.readFile(path.join(dir, "pbxproj.jsonl"), "utf8").catch(() => ""))
+    .split("\n")
+    .filter(Boolean)
+    .map((line) => JSON.parse(line) as Record<string, unknown>);
+}
+
+test("iOS: each target signs with its own profile and the certificate it names, set in the project", async () => {
+  const certificate = Buffer.from("the team's certificate, DER");
+  const identity = createHash("sha1").update(certificate).digest("hex").toUpperCase();
+  const dir = await appWithExpoTools({ name: "Shop", dependencies: ["ShopShare"] });
+  const keys = await fs.mkdtemp(path.join(os.tmpdir(), "zelyq-apply-"));
+  const home = await fs.mkdtemp(path.join(os.tmpdir(), "zelyq-home-"));
+  const groups =
+    "<key>com.apple.security.application-groups</key><array><string>group.com.acme.shop</string></array>";
+  const share = {
+    name: "ShopShare",
+    bundleId: "com.acme.shop.share",
+    kind: "appex",
+    entitlements: { "com.apple.security.application-groups": ["group.com.acme.shop"] },
+  };
+  const app = { name: "Shop", bundleId: "com.acme.shop", kind: "app", entitlements: {} };
+  const apply = async (
+    targets: unknown[],
+    profiles: Record<string, Buffer>,
+    env: Record<string, string> = {},
+  ) => {
+    await fs.rm(path.join(dir, "pbxproj.jsonl"), { force: true });
+    await fs.writeFile(path.join(keys, "targets.json"), JSON.stringify({ canEdit: true, targets }));
+    return spawnSync(process.execPath, ["-e", IOS_TARGETS_JS, "apply"], {
+      cwd: dir,
+      encoding: "utf8",
+      env: {
+        ...process.env,
+        HOME: home,
+        KEYDIR: keys,
+        IDENTITIES: `${identity} 0000000000000000000000000000000000000000`,
+        ZELYQ_METHOD: "app-store-connect",
+        ZELYQ_GIVEN_PROFILES: JSON.stringify(
+          Object.fromEntries(Object.entries(profiles).map(([k, v]) => [k, v.toString("base64")])),
+        ),
+        ...env,
+      },
+    });
+  };
+  try {
+    const good = await apply([app, share], {
+      "com.acme.shop": mobileprovision({
+        name: "Shop",
+        appId: "com.acme.shop",
+        certificate,
+        kind: "store",
+      }),
+      "com.acme.shop.share": mobileprovision({
+        name: "Shop Share",
+        appId: "com.acme.shop.share",
+        certificate,
+        kind: "store",
+        entitlements: groups,
+      }),
+    });
+    assert.equal(good.status, 0, good.stderr);
+    const set = (await pbxprojLog(dir)).map((entry) => entry.profile);
+    assert.deepEqual(set, [
+      {
+        targetName: "Shop",
+        profileName: "UUID-com.acme.shop",
+        appleTeamId: "ABCDE12345",
+        buildConfiguration: "Release",
+        codeSignIdentity: identity,
+      },
+      {
+        targetName: "ShopShare",
+        profileName: "UUID-com.acme.shop.share",
+        appleTeamId: "ABCDE12345",
+        buildConfiguration: "Release",
+        codeSignIdentity: identity,
+      },
+    ]);
+    assert.equal(
+      await fs.readFile(path.join(keys, "export-profiles.xml"), "utf8"),
+      "<key>com.acme.shop</key><string>UUID-com.acme.shop</string><key>com.acme.shop.share</key><string>UUID-com.acme.shop.share</string>",
+    );
+    assert.equal(await fs.readFile(path.join(keys, "team"), "utf8"), "ABCDE12345");
+    await fs.stat(
+      path.join(
+        home,
+        "Library/MobileDevice/Provisioning Profiles/UUID-com.acme.shop.share.mobileprovision",
+      ),
+    );
+    await assert.rejects(fs.stat(path.join(keys, "global")), "set target by target, not for all");
+
+    // Everything that does not fit is said at once, with what to do, before the long build.
+    const bad = await apply([app, share], {
+      "com.acme.shop": mobileprovision({
+        name: "Shop",
+        appId: "com.acme.shop",
+        certificate,
+        kind: "adhoc",
+      }),
+      "com.acme.shop.share": mobileprovision({
+        name: "Shop Share",
+        appId: "com.acme.shop.share",
+        certificate: Buffer.from("another certificate"),
+        kind: "store",
+      }),
+      "com.acme.other": mobileprovision({
+        name: "Other",
+        appId: "com.acme.other",
+        certificate,
+        kind: "store",
+      }),
+    });
+    assert.equal(bad.status, 1);
+    assert.match(
+      bad.stderr,
+      /provisioning-profiles has one for com\.acme\.other, which this app does not build/,
+    );
+    assert.match(
+      bad.stderr,
+      /Shop \(com\.acme\.shop\): its profile \("Shop"\) is an ad hoc or development one; a store build needs an App Store profile/,
+    );
+    assert.match(
+      bad.stderr,
+      /ShopShare \(com\.acme\.shop\.share\): its profile \("Shop Share"\) was made for another certificate/,
+    );
+    assert.match(
+      bad.stderr,
+      /ShopShare \(com\.acme\.shop\.share\) uses group\.com\.acme\.shop, which its profile does not allow\. At developer\.apple\.com, under Identifiers, open com\.acme\.shop\.share, and assign group\.com\.acme\.shop in App Groups/,
+    );
+    assert.deepEqual(await pbxprojLog(dir), [], "nothing is set when the build cannot be signed");
+
+    const missing = await apply([app, share], {
+      "com.acme.shop": mobileprovision({
+        name: "Shop",
+        appId: "com.acme.shop",
+        certificate,
+        kind: "store",
+      }),
+    });
+    assert.equal(missing.status, 1);
+    assert.match(
+      missing.stderr,
+      /provisioning-profiles has none for ShopShare \(com\.acme\.shop\.share\): add com\.acme\.shop\.share: vault:\/\/NAME/,
+    );
+
+    // In-house: the build is for any device, so the profile must be an in-house one.
+    const inHouse = await apply(
+      [app],
+      {
+        "com.acme.shop": mobileprovision({
+          name: "Shop",
+          appId: "com.acme.shop",
+          certificate,
+          kind: "adhoc",
+        }),
+      },
+      { ZELYQ_METHOD: "enterprise" },
+    );
+    assert.equal(inHouse.status, 1);
+    assert.match(inHouse.stderr, /is not an in-house one/);
+  } finally {
+    for (const d of [dir, keys, home]) await fs.rm(d, { recursive: true, force: true });
+  }
+});
+
+test("iOS: without Expo's project tools, one target is signed for the whole build; more say why not", async () => {
+  const certificate = Buffer.from("the team's certificate, DER");
+  const identity = createHash("sha1").update(certificate).digest("hex").toUpperCase();
+  const dir = await scratch({ "package.json": "{}" });
+  const keys = await fs.mkdtemp(path.join(os.tmpdir(), "zelyq-apply-"));
+  const home = await fs.mkdtemp(path.join(os.tmpdir(), "zelyq-home-"));
+  const run = async (targets: unknown[]) => {
+    await fs.writeFile(
+      path.join(keys, "targets.json"),
+      JSON.stringify({ canEdit: false, targets }),
+    );
+    return spawnSync(process.execPath, ["-e", IOS_TARGETS_JS, "apply"], {
+      cwd: dir,
+      encoding: "utf8",
+      env: {
+        ...process.env,
+        HOME: home,
+        KEYDIR: keys,
+        IDENTITIES: identity,
+        ZELYQ_METHOD: "release-testing",
+        ZELYQ_GIVEN_PROFILES: JSON.stringify({
+          "com.acme.shop": mobileprovision({
+            name: "Shop",
+            appId: "com.acme.shop",
+            certificate,
+            kind: "adhoc",
+          }).toString("base64"),
+          "com.acme.shop.share": mobileprovision({
+            name: "Share",
+            appId: "com.acme.shop.share",
+            certificate,
+            kind: "adhoc",
+          }).toString("base64"),
+        }),
+      },
+    });
+  };
+  try {
+    const app = { name: "Shop", bundleId: "com.acme.shop", kind: "app", entitlements: {} };
+    const share = {
+      name: "ShopShare",
+      bundleId: "com.acme.shop.share",
+      kind: "appex",
+      entitlements: {},
+    };
+    // A profile for a target this build does not have is a mistake, said as one.
+    const one = await run([app]);
+    assert.equal(one.status, 1);
+    assert.match(one.stderr, /one for com\.acme\.shop\.share, which this app does not build/);
+    const two = await run([app, share]);
+    assert.equal(two.status, 1);
+    assert.match(two.stderr, /2 targets to sign.*@expo\/config-plugins/);
+
+    await fs.writeFile(
+      path.join(keys, "targets.json"),
+      JSON.stringify({ canEdit: false, targets: [app] }),
+    );
+    const single = spawnSync(process.execPath, ["-e", IOS_TARGETS_JS, "apply"], {
+      cwd: dir,
+      encoding: "utf8",
+      env: {
+        ...process.env,
+        HOME: home,
+        KEYDIR: keys,
+        IDENTITIES: identity,
+        ZELYQ_METHOD: "release-testing",
+        ZELYQ_GIVEN_PROFILES: JSON.stringify({
+          "com.acme.shop": mobileprovision({
+            name: "Shop",
+            appId: "com.acme.shop",
+            certificate,
+            kind: "adhoc",
+          }).toString("base64"),
+        }),
+      },
+    });
+    assert.equal(single.status, 0, single.stderr);
+    assert.equal(
+      await fs.readFile(path.join(keys, "global"), "utf8"),
+      `UUID-com.acme.shop ${identity}\n`,
+    );
+  } finally {
+    for (const d of [dir, keys, home]) await fs.rm(d, { recursive: true, force: true });
+  }
+});
+
+/**
+ * Stand-ins for xcodebuild and plutil on the Mac: build settings as Xcode prints them, and plists
+ * read and written as files. Each call is logged to tools.log.
+ */
+async function macTools(settings: Record<string, Record<string, string>>) {
+  const bin = await fs.mkdtemp(path.join(os.tmpdir(), "zelyq-bin-"));
+  const log = path.join(bin, "tools.log");
+  const answer = Object.entries(settings).map(([target, buildSettings]) => ({
+    action: "build",
+    target,
+    buildSettings,
+  }));
+  await fs.writeFile(path.join(bin, "answer.json"), JSON.stringify(answer));
+  await fs.writeFile(
+    path.join(bin, "xcodebuild"),
+    `#!/bin/sh\necho "xcodebuild $*" >> "${log}"\necho "warning: on stdout before the JSON"\ncat "${path.join(bin, "answer.json")}"\n`,
+    { mode: 0o755 },
+  );
+  await fs.writeFile(
+    path.join(bin, "plutil"),
+    `#!/bin/sh\necho "plutil $*" >> "${log}"\nif [ "$1" = -convert ]; then cat "$5"; fi\n`,
+    { mode: 0o755 },
+  );
+  return { bin, log };
+}
+
+test("iOS: the targets are read as Xcode resolves them, renamed with bundle-id, versioned alike", {
+  skip: !hasBash,
+}, async () => {
+  const dir = await appWithExpoTools({ name: "Shop", dependencies: ["ShopShare", "ShopKit"] });
+  await fs.mkdir(path.join(dir, "ios/Shop.xcodeproj"), { recursive: true });
+  await fs.mkdir(path.join(dir, "ios/Pods.xcodeproj"), { recursive: true });
+  await fs.writeFile(
+    path.join(dir, "ios/ShopShare.entitlements"),
+    `<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict>
+<key>com.apple.security.application-groups</key><array><string>group.$(PRODUCT_BUNDLE_IDENTIFIER)</string></array>
+<key>com.apple.developer.icloud-container-identifiers</key><array><string>iCloud.$(CFBundleIdentifier)</string></array>
+</dict></plist>`,
+  );
+  const ios = path.join(dir, "ios");
+  const { bin, log } = await macTools({
+    Shop: {
+      WRAPPER_EXTENSION: "app",
+      PRODUCT_BUNDLE_IDENTIFIER: "com.acme.shop",
+      SRCROOT: ios,
+      INFOPLIST_FILE: "Shop/Info.plist",
+    },
+    ShopShare: {
+      WRAPPER_EXTENSION: "appex",
+      PRODUCT_BUNDLE_IDENTIFIER: "com.acme.shop.share",
+      SRCROOT: ios,
+      CODE_SIGN_ENTITLEMENTS: "ShopShare.entitlements",
+      INFOPLIST_FILE: "ShopShare/Info.plist",
+    },
+    // A framework it links: nothing to sign on its own.
+    ShopKit: {
+      WRAPPER_EXTENSION: "framework",
+      PRODUCT_BUNDLE_IDENTIFIER: "com.acme.kit",
+      SRCROOT: ios,
+    },
+  });
+  await fs.mkdir(path.join(ios, "Shop"), { recursive: true });
+  await fs.mkdir(path.join(ios, "ShopShare"), { recursive: true });
+  await fs.writeFile(path.join(ios, "Shop/Info.plist"), "<plist/>");
+  await fs.writeFile(path.join(ios, "ShopShare/Info.plist"), "<plist/>");
+  const keys = await fs.mkdtemp(path.join(os.tmpdir(), "zelyq-find-"));
+  try {
+    const ran = spawnSync(process.execPath, ["-e", IOS_TARGETS_JS, "find"], {
+      cwd: dir,
+      encoding: "utf8",
+      env: {
+        ...process.env,
+        PATH: `${bin}${path.delimiter}${process.env.PATH}`,
+        KEYDIR: keys,
+        SCHEME: "Shop",
+        ZELYQ_CONFIGURATION: "Release",
+        ZELYQ_BUNDLE_ID: "com.acme.store",
+        ZELYQ_VERSION: "2.1.0",
+        ZELYQ_BUILD_NUMBER: "42",
+      },
+    });
+    assert.equal(ran.status, 0, ran.stderr);
+    assert.match(
+      ran.stdout,
+      /To sign, 2 targets: Shop \(com\.acme\.store\); ShopShare \(com\.acme\.store\.share\), an extension\./,
+    );
+    const found = JSON.parse(await fs.readFile(path.join(keys, "targets.json"), "utf8"));
+    assert.equal(found.canEdit, true);
+    assert.deepEqual(found.targets, [
+      { name: "Shop", bundleId: "com.acme.store", kind: "app", entitlements: {} },
+      {
+        name: "ShopShare",
+        bundleId: "com.acme.store.share",
+        kind: "appex",
+        entitlements: {
+          "com.apple.security.application-groups": ["group.com.acme.store.share"],
+          "com.apple.developer.icloud-container-identifiers": ["iCloud.com.acme.store.share"],
+        },
+      },
+    ]);
+    const tools = await fs.readFile(log, "utf8");
+    assert.match(
+      tools,
+      /xcodebuild -project ios\/Shop\.xcodeproj -target Shop -target ShopShare -target ShopKit -configuration Release -showBuildSettings -json/,
+    );
+    assert.match(tools, /plutil -replace CFBundleVersion -string 42 .*ShopShare\/Info\.plist/);
+    assert.match(
+      tools,
+      /plutil -replace CFBundleShortVersionString -string 2\.1\.0 .*Shop\/Info\.plist/,
+    );
+
+    // The ids and versions are set target by target, in the run's copy of the project.
+    const set = (await pbxprojLog(dir)).filter((entry) => entry.list === "list-ShopShare");
+    assert.deepEqual(
+      set.map((entry) => [entry.key, entry.value]),
+      [
+        ["PRODUCT_BUNDLE_IDENTIFIER", '"com.acme.store.share"'],
+        ["MARKETING_VERSION", '"2.1.0"'],
+        ["CURRENT_PROJECT_VERSION", '"42"'],
+      ],
+    );
+    await assert.rejects(fs.stat(path.join(keys, "bundle-id-everywhere")));
+  } finally {
+    for (const d of [dir, keys, bin]) await fs.rm(d, { recursive: true, force: true });
+  }
+});
+
+test("iOS: where Xcode signs, a project that cannot be read builds as before", {
+  skip: !hasBash,
+}, async () => {
+  const dir = await scratch({ "package.json": "{}" });
+  const { bin } = await macTools({});
+  const keys = await fs.mkdtemp(path.join(os.tmpdir(), "zelyq-find-"));
+  try {
+    const env = {
+      ...process.env,
+      PATH: `${bin}${path.delimiter}${process.env.PATH}`,
+      KEYDIR: keys,
+      SCHEME: "Shop",
+      ZELYQ_XFLAG: "-workspace",
+      ZELYQ_XPATH: "ios/Shop.xcworkspace",
+      ZELYQ_BUNDLE_ID: "com.acme.store",
+    };
+    const soft = spawnSync(process.execPath, ["-e", IOS_TARGETS_JS, "find"], {
+      cwd: dir,
+      encoding: "utf8",
+      env: { ...env, ZELYQ_FIND_SOFT: "1" },
+    });
+    assert.equal(soft.status, 0, soft.stderr);
+    assert.match(soft.stdout, /Note: the targets could not be read .*builds no app/);
+    assert.equal(
+      await fs.readFile(path.join(keys, "bundle-id-everywhere"), "utf8"),
+      "com.acme.store",
+    );
+
+    const hard = spawnSync(process.execPath, ["-e", IOS_TARGETS_JS, "find"], {
+      cwd: dir,
+      encoding: "utf8",
+      env,
+    });
+    assert.equal(hard.status, 1);
+    assert.match(hard.stderr, /The scheme Shop builds no app/);
+  } finally {
+    for (const d of [dir, keys, bin]) await fs.rm(d, { recursive: true, force: true });
   }
 });
 

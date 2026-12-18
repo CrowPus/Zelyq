@@ -392,6 +392,27 @@ const expoBuildSchema = z
     certificate: fromVault("The certificate").optional(),
     "certificate-password": fromVault("The certificate password").optional(),
     /**
+     * iOS: instead of profiles made at Apple with the key, the team's own (each .mobileprovision,
+     * base64, from Vault), by the bundle id it is for: the app's, and one for each extension
+     * (com.acme.shop.share). Signs with the certificate and no App Store Connect key, as an Apple
+     * Enterprise account (in-house) does.
+     */
+    "provisioning-profiles": z
+      .record(
+        z
+          .string()
+          .trim()
+          .regex(/^[a-zA-Z][a-zA-Z0-9_]*(\.[a-zA-Z][a-zA-Z0-9_-]*)+$/, "Use com.acme.shop."),
+        fromVault("A provisioning profile"),
+      )
+      .refine(
+        (profiles) => Object.keys(profiles).length >= 1 && Object.keys(profiles).length <= 20,
+        {
+          message: "Give from 1 to 20 profiles, one for each bundle id.",
+        },
+      )
+      .optional(),
+    /**
      * Store builds: send the build to the store once it is built. iOS: to App Store Connect, on
      * by default. Android: to Google Play, on by default when the step has service-account.
      * false: only build and keep it, to submit later from the run's page.
@@ -440,22 +461,37 @@ const expoBuildSchema = z
         ],
         "Android",
       );
-      if (spec.certificate !== undefined || spec["certificate-password"] !== undefined) {
-        // The team's certificate signs; the key makes the profile (and uploads). The team is the
-        // certificate's own.
-        const needed = [
-          "certificate",
-          "certificate-password",
-          "key-id",
-          "issuer-id",
-          "api-key",
-        ] as const;
+      const profiles = spec["provisioning-profiles"] !== undefined;
+      if (
+        spec.certificate !== undefined ||
+        spec["certificate-password"] !== undefined ||
+        profiles
+      ) {
+        // The team's certificate signs, with the team's own profiles, or with profiles the key makes
+        // at Apple (the key also uploads). The team is the certificate's own.
+        const needed = profiles
+          ? (["certificate", "certificate-password"] as const)
+          : (["certificate", "certificate-password", "key-id", "issuer-id", "api-key"] as const);
         for (const key of needed.filter((k) => spec[k] === undefined))
           ctx.addIssue({
             code: "custom",
             path: [key],
-            message: `Signing with the team's certificate needs ${needed.join(", ")}.`,
+            message: profiles
+              ? "Signing with the team's profiles needs certificate and certificate-password."
+              : `Signing with the team's certificate needs ${needed.join(", ")}.`,
           });
+        if (profiles) {
+          // The key is optional here (it uploads), but then it is all of it.
+          const apple = ["key-id", "issuer-id", "api-key"] as const;
+          const given = apple.filter((key) => spec[key] !== undefined);
+          if (given.length > 0 && given.length < apple.length)
+            for (const key of apple.filter((k) => spec[k] === undefined))
+              ctx.addIssue({
+                code: "custom",
+                path: [key],
+                message: `The App Store Connect key needs ${apple.join(", ")}.`,
+              });
+        }
       } else {
         const apple = ["team-id", "key-id", "issuer-id", "api-key"] as const;
         const given = apple.filter((key) => spec[key] !== undefined);
@@ -478,6 +514,7 @@ const expoBuildSchema = z
           "api-key",
           "certificate",
           "certificate-password",
+          "provisioning-profiles",
         ],
         "iOS",
       );
@@ -1648,6 +1685,7 @@ export function pipelineVaultNames(file: PipelineFile): string[] {
       add(expo?.["api-key"]);
       add(expo?.certificate);
       add(expo?.["certificate-password"]);
+      for (const profile of Object.values(expo?.["provisioning-profiles"] ?? {})) add(profile);
       add(expo?.["service-account"]);
       add(expo?.keystore);
       add(expo?.["keystore-password"]);

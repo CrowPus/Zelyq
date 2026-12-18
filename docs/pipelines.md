@@ -560,7 +560,8 @@ What the profile decides, as in `eas build`:
 | `prebuildCommand` | Run instead of `npx expo prebuild` |
 | `channel` | Written into the build for expo-updates, as `eas build` writes it |
 | `cli.appVersionSource: remote`, `autoIncrement` | Zelyq keeps the build number Expo would keep on its servers, per app and platform, and counts it up |
-| `credentialsSource: local` | Signs with the repository's `credentials.json` |
+| `credentialsSource: local` | Signs with the repository's `credentials.json`, one entry per target included |
+| `ios.enterpriseProvisioning: universal` | An internal build signed in-house (Apple Enterprise), for any device of the organization; `adhoc` (the default) is for the iPhones registered |
 | `withoutCredentials: true` | Android: signed with the debug key (a test build) |
 
 Settings only Expo's servers use (`image`, `resourceClass`, `environment`, `cache`…) are named in
@@ -572,8 +573,8 @@ The step also runs:
 - **Install** with the app's lockfile (npm, pnpm, yarn), unless an earlier step did.
 - **expo doctor**: its advice is in the log; the build goes on whatever it says.
 - **Prebuild**, skipped when `android/` or `ios/` is in the repository (as `eas build` does).
-- The **version** and **build number** written into the generated native project; the app's own
-  files are never changed.
+- The **version** and **build number** written into the generated native project, in every
+  target (iOS extensions carry their app's, as Apple asks); the app's own files are never changed.
 - The **fingerprint** (Expo's own, from `@expo/fingerprint`), shown in the log and as an output.
 
 The built file lands in `expo-build/android/` or `expo-build/ios/`, named
@@ -646,6 +647,9 @@ Every field:
     # key-id: ABC123DEF4
     # issuer-id: 57246542-96fe-1a63-e053-0824d011072a
     # team-id: ABCDE12345        # only without a certificate (Xcode's automatic signing)
+    # provisioning-profiles:     # instead of profiles made with the key: the team's own, by bundle id
+    #   com.acme.shop: vault://SHOP_PROFILE                # each .mobileprovision file, base64
+    #   com.acme.shop.share: vault://SHOP_SHARE_PROFILE    # one per extension
     # upload: true               # an App Store build is uploaded to App Store Connect (default)
 ```
 
@@ -656,14 +660,45 @@ development build. A release with none of these stops and says so. Simulator bui
 iOS on a device, best first:
 
 - **The team's certificate and the App Store Connect key** (`certificate`, `certificate-password`,
-  `api-key`, `key-id`, `issuer-id`). Each build, Zelyq makes the app's profile at Apple for that
-  certificate (App Store, or ad hoc for the iPhones registered in your Apple account), signs with
-  it, and uploads with the key. The certificate goes into a keychain of the run's own, deleted with
-  it: nothing is made or left on the Mac, and every build is signed by the same certificate. A
-  `.p12` exported by a newer OpenSSL is read too.
+  `api-key`, `key-id`, `issuer-id`). Each build, Zelyq makes every target's profile at Apple for
+  that certificate (App Store, ad hoc for the iPhones registered in your Apple account, or in-house),
+  signs with them, and uploads with the key. The certificate goes into a keychain of the run's own,
+  deleted with it: nothing is made or left on the Mac, and every build is signed by the same
+  certificate. A `.p12` exported by a newer OpenSSL is read too.
+- **The team's certificate and its own profiles** (`certificate`, `certificate-password`,
+  `provisioning-profiles`): one `.mobileprovision` per bundle id, from Vault. No App Store Connect
+  key is needed to sign; with one, the build is uploaded too. This is how an **Apple Enterprise**
+  account signs, as it has no App Store Connect.
 - **The App Store Connect key alone** (with `team-id`): Xcode's automatic signing, which makes a
-  certificate of its own on the Mac and keeps it there. The key needs the Admin role.
-- **`credentials.json`**, when the profile says `credentialsSource: local`.
+  certificate of its own on the Mac and keeps it there, and signs every target itself. The key
+  needs the Admin role.
+- **`credentials.json`**, when the profile says `credentialsSource: local`: one
+  `ios.provisioningProfilePath` and `ios.distributionCertificate`, or, for an app with extensions,
+  one entry per target named as in Xcode (`ios.Shop`, `ios.ShopShare`), as for `eas build`.
+
+**Apps with extensions** (a share extension, widgets, a notification service, an App Clip, a watch
+app). Zelyq reads every target the scheme builds from the Xcode project, as `eas build` does, each
+with its bundle id and entitlements, and signs each with its own profile. With the App Store Connect
+key, for each target it:
+
+- registers its bundle id at Apple when it is not there yet (`com.acme.shop.share`);
+- turns on the capabilities its entitlements use (Push Notifications, App Groups, Associated
+  Domains, Sign in with Apple, iCloud…), and never turns any off;
+- makes its profile.
+
+Before the long build, every profile is checked against its target: the bundle id, App Store or ad
+hoc or in-house, the certificate, and the entitlements. Whatever does not fit is said at once, with
+what to do. Apple's API cannot assign an **App Group**, a **Merchant ID** or an **iCloud container**
+to a bundle id (no tool can with a key, `eas build` included). Assign it once at
+developer.apple.com, under **Identifiers**; the log names the id and the group.
+
+The step's `bundle-id` replaces the app's, and the same start of the extensions' ids
+(`com.acme.shop.share` becomes `com.acme.store.share`).
+
+**In-house (Apple Enterprise).** An internal profile with `ios: {enterpriseProvisioning: universal}`
+in eas.json is signed in-house: it installs on any device of the organization, from the QR code,
+with no list of iPhones. Give the step the in-house certificate with the team's in-house profiles
+(`provisioning-profiles`), or a `credentials.json`.
 
 The whole App Store build, on the team's Mac:
 
