@@ -3932,5 +3932,6 @@
   "Only a team admin can make it public again.": "只有团队管理员可以将其重新设为公开。",
   "Off: anyone with the address can open it.": "关闭：任何知道地址的人都可以打开。",
   "The preview is private": "预览已设为私有",
-  "The preview is public": "预览已设为公开"
+  "The preview is public": "预览已设为公开",
+  "Private: no public address": "私有：没有公开地址"
 }

@@ -3932,5 +3932,6 @@
   "Only a team admin can make it public again.": "इसे फिर से सार्वजनिक केवल टीम एडमिन कर सकता है।",
   "Off: anyone with the address can open it.": "बंद: जिसके पास पता है, वह इसे खोल सकता है।",
   "The preview is private": "प्रीव्यू निजी है",
-  "The preview is public": "प्रीव्यू सार्वजनिक है"
+  "The preview is public": "प्रीव्यू सार्वजनिक है",
+  "Private: no public address": "निजी: कोई सार्वजनिक पता नहीं"
 }

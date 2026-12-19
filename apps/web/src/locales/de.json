@@ -3932,5 +3932,6 @@
   "Only a team admin can make it public again.": "Nur ein Team-Admin kann sie wieder öffentlich machen.",
   "Off: anyone with the address can open it.": "Aus: Jeder mit der Adresse kann sie öffnen.",
   "The preview is private": "Die Vorschau ist privat",
-  "The preview is public": "Die Vorschau ist öffentlich"
+  "The preview is public": "Die Vorschau ist öffentlich",
+  "Private: no public address": "Privat: keine öffentliche Adresse"
 }

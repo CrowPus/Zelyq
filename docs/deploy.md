@@ -240,6 +240,44 @@ record, the nginx lines, or the certificate.
 If a deploy says the proxy's ports are used by something else, it now says by what (a container, or
 a program such as nginx) before building anything.
 
+## A private app
+
+An API that only your other apps call should not be on the internet. Mark the step `private: true`:
+
+```yaml
+- deploy:
+    to: production
+    app: api
+    port: 3000
+    private: true
+```
+
+A private app has **no public address and no port open on the machine**. The server enforces this,
+not just the page: the proxy gets no site for it, no port is published, and an address set
+earlier on its page is no longer served. Deployments shows it as *Private: no public address*.
+
+- The other apps of **its own environment** reach it at `http://<app>.<environment>:<port>`, here
+  `http://api.production:3000`. Each environment has a network of its own on its machine, and
+  every app deployed there joins it: apps behind the proxy, apps on their own `host-port`, apps with a
+  database, and their workers.
+- Nothing else can reach it. A private app is on its environment's network and on no other, so
+  apps of another environment on the same machine (staging, when this is production) cannot reach
+  it by name or by address, nor can another team's apps if two teams use one machine, nor the
+  proxy. No port is published, so nothing outside the machine can reach it either.
+- A private app's database is on the same network as the app. An app that was public and becomes
+  private keeps its database where it was, and that database is joined to the environment's
+  network too; nothing is removed from it.
+- A private step cannot also have `domain:`, `url:` or `host-port:`; the pipeline check says so.
+- New versions start beside the running one and take over only once they answer, as with an
+  address: no downtime. The health check runs from inside the environment's network.
+- Apps that are already deployed stay as they are until their next deploy, which joins them to
+  their environment's network. Their address and port do not change.
+
+What this does not change: apps behind the proxy, and apps with a database, are still also on the
+machine's shared `zelyq` network, where the proxy and the databases are. That is how the proxy
+reaches them, as before. A public app's database stays on that network as well, protected by its
+password; moving existing databases is a separate change.
+
 ## The app page: logs, restart and stop
 
 On a card, **Logs · manage** opens the app's own page:
