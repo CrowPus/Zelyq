@@ -1,6 +1,11 @@
 import rateLimit from "@fastify/rate-limit";
 import { isZelyqError, maxProjectUploadBytes, ZelyqError } from "@zelyq/core";
-import { createRuntimeDriver, type RuntimeConfig, type RuntimeDriver } from "@zelyq/runtime";
+import {
+  createRuntimeDriver,
+  RUNTIME_CONTRACT_CAPABILITY,
+  type RuntimeConfig,
+  type RuntimeDriver,
+} from "@zelyq/runtime";
 import Fastify, { type FastifyInstance } from "fastify";
 import { ZodError, z } from "zod";
 
@@ -156,7 +161,13 @@ export function buildHost(config: HostConfig): RuntimeHost {
         ]);
         return settled
           ? { version: config.version ?? "0.1.0", capabilities: settled.value.capabilities ?? [] }
-          : { version: config.version ?? "0.1.0", capabilities: [], provisioning: true };
+          : // Only the Python toolchain is still being set up. The runtime
+            // contract comes with this code, so a Node.js stack need not wait.
+            {
+              version: config.version ?? "0.1.0",
+              capabilities: [RUNTIME_CONTRACT_CAPABILITY],
+              provisioning: true,
+            };
       },
     );
   });

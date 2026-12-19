@@ -54,7 +54,31 @@ test("backend must be declared before frontend so the proxy target exists", () =
         ...manifest,
         services: [manifest.services[1], manifest.services[0]],
       }),
-    /Declare backend then frontend/,
+    /Declare backend, then optionally frontend/,
+  );
+});
+
+test("an API-only stack declares a backend alone", () => {
+  const parsed = projectRuntimeSchema.parse({
+    ...manifest,
+    stack: "nestjs",
+    install: [{ command: "npm ci" }],
+    services: [{ id: "backend", argv: ["npm", "run", "dev"], healthPath: "/health" }],
+  });
+  assert.equal(parsed.services.length, 1);
+  assert.equal(parsed.services[0]?.cwd, ".");
+});
+
+test("a frontend alone, or more than two services, is refused", () => {
+  assert.throws(() =>
+    projectRuntimeSchema.parse({ ...manifest, services: [manifest.services[1]] }),
+  );
+  assert.throws(() => projectRuntimeSchema.parse({ ...manifest, services: [] }));
+  assert.throws(() =>
+    projectRuntimeSchema.parse({
+      ...manifest,
+      services: [...manifest.services, manifest.services[1]],
+    }),
   );
 });
 

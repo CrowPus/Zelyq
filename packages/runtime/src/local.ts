@@ -20,7 +20,9 @@ import {
   managedCapabilities,
   managedStatus,
   managedUnsupported,
+  needsPython,
   prepareManagedRuntime,
+  RUNTIME_CONTRACT_CAPABILITY,
   readRuntimeManifest,
   toolchainPath,
   withManagedLock,
@@ -261,7 +263,7 @@ export class LocalRuntimeDriver implements RuntimeDriver {
         ok: true,
         detail: `workspace ${this.workspaceDir}`,
         version: process.version,
-        capabilities: await this.managedCapabilities(),
+        capabilities: [RUNTIME_CONTRACT_CAPABILITY, ...(await this.managedCapabilities())],
       };
     } catch (error) {
       return { kind: this.kind, ok: false, detail: (error as Error).message };
@@ -537,7 +539,10 @@ export class LocalRuntimeDriver implements RuntimeDriver {
     if (manifest) {
       // Checked before installing: "uv: command not found" buried in an npm
       // install log reads like the project is broken, not the machine.
-      if (!(await this.managedCapabilities()).includes(MANAGED_CAPABILITY)) {
+      if (
+        needsPython(manifest) &&
+        !(await this.managedCapabilities()).includes(MANAGED_CAPABILITY)
+      ) {
         throw managedUnsupported("this machine", this.toolchainFailure ?? undefined);
       }
       await prepareManagedRuntime(root, manifest);

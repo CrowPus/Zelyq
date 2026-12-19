@@ -4,7 +4,11 @@ import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import { ContainerRuntimeDriver } from "../src/container.js";
-import { MANAGED_CAPABILITY, resetManagedCapabilities } from "../src/managed.js";
+import {
+  MANAGED_CAPABILITY,
+  RUNTIME_CONTRACT_CAPABILITY,
+  resetManagedCapabilities,
+} from "../src/managed.js";
 
 /**
  * A stand-in container engine: the sandbox image does not exist yet, and
@@ -54,7 +58,7 @@ test("health does not wait out a sandbox image build, and still offers Python", 
     const started = Date.now();
     const health = await driver.health();
     assert.ok(Date.now() - started < 9_000, `health took ${Date.now() - started} ms`);
-    assert.deepEqual(health.capabilities, [MANAGED_CAPABILITY]);
+    assert.deepEqual(health.capabilities, [RUNTIME_CONTRACT_CAPABILITY, MANAGED_CAPABILITY]);
   } finally {
     await driver.dispose();
     resetManagedCapabilities();

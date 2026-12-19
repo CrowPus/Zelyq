@@ -77,3 +77,70 @@ test("a stopped preview keeps its null address rather than inventing one", async
   assert.equal(preview.url, null);
   assert.equal(preview.status, "stopped");
 });
+
+/** A host that advertises `capabilities` and holds one project whose manifest is `manifest`. */
+function hostWith(
+  capabilities: string[],
+  manifest: object,
+): Promise<{ url: string; close: () => void; started: () => boolean }> {
+  let started = false;
+  const server: Server = createServer((request, response) => {
+    response.writeHead(200, { "content-type": "application/json" });
+    if (request.url === "/v1/health") return response.end(JSON.stringify({ capabilities }));
+    if (request.url?.endsWith("/files/zelyq.runtime.json"))
+      return response.end(
+        JSON.stringify({ path: "zelyq.runtime.json", content: JSON.stringify(manifest) }),
+      );
+    started = true;
+    response.end(
+      JSON.stringify({
+        projectId: "prj_1",
+        status: "running",
+        url: null,
+        port: 1,
+        pid: 1,
+        startedAt: "",
+        lastError: null,
+      }),
+    );
+  });
+  return new Promise((resolve) => {
+    server.listen(0, "127.0.0.1", () => {
+      const { port } = server.address() as AddressInfo;
+      resolve({
+        url: `http://127.0.0.1:${port}`,
+        close: () => server.close(),
+        started: () => started,
+      });
+    });
+  });
+}
+
+const apiOnly = {
+  version: 1,
+  stack: "nestjs",
+  install: [{ command: "npm ci" }],
+  services: [{ id: "backend", argv: ["npm", "run", "dev"], healthPath: "/health" }],
+  checks: [{ name: "Tests", command: "npm test" }],
+};
+
+test("a host older than the stack is asked first, and refuses with what to do", async () => {
+  const host = await hostWith(["react-fastapi-v1"], apiOnly);
+  after(host.close);
+  const driver = new RemoteRuntimeDriver({ ...base, url: host.url });
+
+  await assert.rejects(
+    () => driver.startPreview("prj_1", { backendEnv: {}, configurationRevision: "r1" }),
+    /Upgrade the remote runtime host to run nestjs projects/,
+  );
+  assert.equal(host.started(), false, "the old host is never handed a manifest it cannot read");
+});
+
+test("a Node.js stack starts on a current host that has no Python toolchain", async () => {
+  const host = await hostWith(["managed-runtime-v2"], apiOnly);
+  after(host.close);
+  const driver = new RemoteRuntimeDriver({ ...base, url: host.url });
+
+  await driver.startPreview("prj_1", { backendEnv: {}, configurationRevision: "r1" });
+  assert.equal(host.started(), true);
+});

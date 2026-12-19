@@ -1,5 +1,8 @@
 import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { createHash } from "node:crypto";
 import fs from "node:fs/promises";
+import { type AddressInfo, createServer } from "node:net";
 import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
@@ -13,7 +16,9 @@ import {
   managedStatus,
   managedUnsupported,
   prepareManagedRuntime,
+  RUNTIME_CONTRACT_CAPABILITY,
   readRuntimeManifest,
+  requiredCapabilities,
   resetManagedCapabilities,
   resetToolchainProvisioning,
   toolchainBinDir,
@@ -103,6 +108,7 @@ test("dependency setup runs once and is skipped while the lockfiles are unchange
 
 test("a deleted environment reinstalls even though the lockfiles match", async () => {
   const root = await scratch();
+  await fs.writeFile(path.join(root, "backend", "uv.lock"), "v1");
   await prepareManagedRuntime(root, MANIFEST);
   const runtime = recordingRuntime(root);
   await installManagedDependencies(runtime, "p1", root, MANIFEST);
@@ -111,6 +117,135 @@ test("a deleted environment reinstalls even though the lockfiles match", async (
   await fs.rm(path.join(root, "backend", ".venv"), { recursive: true, force: true });
   await installManagedDependencies(runtime, "p1", root, MANIFEST);
   assert.equal(runtime.ran.length, 4, "a missing venv is not a current installation");
+});
+
+test("an existing React + FastAPI project keeps its install fingerprint, so it does not reinstall", async () => {
+  const root = await scratch();
+  await fs.writeFile(path.join(root, "package.json"), "{}");
+  await fs.writeFile(path.join(root, "package-lock.json"), "{}");
+  await fs.writeFile(path.join(root, "backend", "pyproject.toml"), "[project]");
+  await fs.writeFile(path.join(root, "backend", "uv.lock"), "v1");
+  await prepareManagedRuntime(root, MANIFEST);
+  await installManagedDependencies(recordingRuntime(root), "p1", root, MANIFEST);
+
+  // Exactly how the fingerprint was computed before other stacks existed.
+  const hash = createHash("sha256").update("local").update(JSON.stringify(MANIFEST.install));
+  for (const file of [
+    "package.json",
+    "package-lock.json",
+    "backend/pyproject.toml",
+    "backend/uv.lock",
+    "backend/.python-version",
+  ]) {
+    hash.update(await fs.readFile(path.join(root, file)).catch(() => Buffer.from("missing")));
+  }
+  assert.equal(await fs.readFile(path.join(root, ".zelyq", "install"), "utf8"), hash.digest("hex"));
+});
+
+test("a Node.js-only stack installs once and needs no Python environment", async () => {
+  const root = await scratch();
+  await fs.writeFile(path.join(root, "package.json"), "{}");
+  await fs.writeFile(path.join(root, "pnpm-lock.yaml"), "v1");
+  const nest: ProjectRuntimeManifest = {
+    ...MANIFEST,
+    stack: "nestjs",
+    install: [{ command: "pnpm install --frozen-lockfile", cwd: ".", timeoutMs: 120_000 }],
+    services: [{ id: "backend", cwd: ".", argv: ["pnpm", "dev"], healthPath: "/health" }],
+  };
+  await prepareManagedRuntime(root, nest);
+  const ran: ExecOptions[] = [];
+  const runtime = {
+    kind: "local",
+    async exec(_id: string, options: ExecOptions) {
+      ran.push(options);
+      await fs.mkdir(path.join(root, "node_modules"), { recursive: true });
+      return {
+        exitCode: 0,
+        stdout: "",
+        stderr: "",
+        durationMs: 1,
+        truncated: false,
+        timedOut: false,
+      };
+    },
+  } as unknown as RuntimeDriver;
+
+  await installManagedDependencies(runtime, "p1", root, nest);
+  await installManagedDependencies(runtime, "p1", root, nest);
+  assert.equal(ran.length, 1, "no backend/.venv is expected of a Node.js stack");
+
+  await fs.writeFile(path.join(root, "pnpm-lock.yaml"), "v2");
+  await installManagedDependencies(runtime, "p1", root, nest);
+  assert.equal(ran.length, 2, "a changed pnpm lockfile reinstalls");
+
+  await fs.rm(path.join(root, "node_modules"), { recursive: true, force: true });
+  await installManagedDependencies(runtime, "p1", root, nest);
+  assert.equal(ran.length, 3, "a missing node_modules reinstalls");
+});
+
+test("each stack asks the host only for what it needs", () => {
+  const apiOnly = [MANIFEST.services[0]!];
+  assert.deepEqual(requiredCapabilities(MANIFEST), [MANAGED_CAPABILITY]);
+  assert.deepEqual(
+    requiredCapabilities({ ...MANIFEST, services: apiOnly }),
+    [MANAGED_CAPABILITY, RUNTIME_CONTRACT_CAPABILITY],
+    "a backend alone is new to older hosts",
+  );
+  assert.deepEqual(requiredCapabilities({ ...MANIFEST, stack: "fastapi", services: apiOnly }), [
+    MANAGED_CAPABILITY,
+    RUNTIME_CONTRACT_CAPABILITY,
+  ]);
+  assert.deepEqual(
+    requiredCapabilities({ ...MANIFEST, stack: "nestjs", services: apiOnly }),
+    [RUNTIME_CONTRACT_CAPABILITY],
+    "a Node.js stack never needs uv",
+  );
+});
+
+test("a backend with no frontend is the preview itself, on the preview's port", async (t) => {
+  const root = await scratch();
+  // Reads PORT and HOST the way every starter does; answers /health.
+  await fs.writeFile(
+    path.join(root, "server.mjs"),
+    "import http from 'node:http';\n" +
+      "http.createServer((q, s) => { s.writeHead(q.url === '/health' ? 200 : 404); s.end('ok'); })" +
+      ".listen(Number(process.env.PORT), process.env.HOST);\n",
+  );
+  const manifest: ProjectRuntimeManifest = {
+    ...MANIFEST,
+    stack: "nestjs",
+    install: [{ command: "true", cwd: ".", timeoutMs: 1000 }],
+    services: [
+      { id: "backend", cwd: ".", argv: [process.execPath, "server.mjs"], healthPath: "/health" },
+    ],
+  };
+  await prepareManagedRuntime(root, manifest);
+
+  const port = await new Promise<number>((resolve) => {
+    const probe = createServer().listen(0, "127.0.0.1", () => {
+      const { port } = probe.address() as AddressInfo;
+      probe.close(() => resolve(port));
+    });
+  });
+  const supervisor = spawn(process.execPath, [".zelyq/supervisor.mjs"], {
+    cwd: root,
+    env: { ...cleanProcessEnv(), PORT: String(port), HOST: "127.0.0.1" },
+    stdio: "ignore",
+  });
+  t.after(() => supervisor.kill("SIGTERM"));
+
+  let state: { services: { id: string; status: string }[] } | null = null;
+  for (let n = 0; n < 100; n++) {
+    state = await fs
+      .readFile(path.join(root, ".zelyq", "services.json"), "utf8")
+      .then((text) => JSON.parse(text))
+      .catch(() => null);
+    if (state?.services[0]?.status === "running") break;
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+  assert.deepEqual(state?.services, [{ id: "backend", status: "running", lastError: null }]);
+  const answer = await fetch(`http://127.0.0.1:${port}/health`);
+  assert.equal(answer.status, 200, "the browser-facing port reaches the backend");
 });
 
 test("a failed install step reports the directory and does not record success", async () => {

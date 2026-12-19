@@ -1,5 +1,6 @@
 import type { FileContent, FileEntry, Preview, Snapshot } from "@zelyq/core";
 import { ZelyqError } from "@zelyq/core";
+import { MANAGED_CAPABILITY, readRuntimeManifest, requiredCapabilities } from "./managed.js";
 import { previewUrl } from "./ports.js";
 import { boundedTimeout, MAX_TIMEOUT_MS } from "./timeout.js";
 import type {
@@ -161,10 +162,20 @@ export class RemoteRuntimeDriver implements RuntimeDriver {
   }
 
   async startPreview(projectId: string, options: PreviewOptions = {}): Promise<Preview> {
+    // Only a managed project is given backend settings, so only then is there
+    // a manifest to read. A host older than the stack it is handed fails to
+    // parse the manifest; asking first says what to do about it instead.
     if (options.backendEnv || options.configurationRevision) {
+      const manifest = await readRuntimeManifest(this, projectId);
+      const required = manifest ? requiredCapabilities(manifest) : [MANAGED_CAPABILITY];
       const health = await this.health();
-      if (!health.capabilities?.includes("react-fastapi-v1"))
-        throw ZelyqError.badRequest("Upgrade the remote runtime host to support Python backends.");
+      const missing = required.filter((capability) => !health.capabilities?.includes(capability));
+      if (missing.length > 0)
+        throw ZelyqError.badRequest(
+          missing.includes(MANAGED_CAPABILITY) || !manifest
+            ? "Upgrade the remote runtime host to support Python backends."
+            : `Upgrade the remote runtime host to run ${manifest.stack} projects.`,
+        );
     }
     return this.applyPreviewUrl(
       await this.request<Preview>(

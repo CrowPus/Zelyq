@@ -8,13 +8,68 @@ import {
   type Preview,
   type ProjectRuntimeManifest,
   projectRuntimeSchema,
+  RUNTIME_STACKS,
   ZelyqError,
 } from "@zelyq/core";
 import { assertRealPathInside, resolveInside } from "./paths.js";
 import type { RuntimeDriver } from "./types.js";
 
 export const RUNTIME_MANIFEST = "zelyq.runtime.json";
+/**
+ * The host can run a Python stack: it has `uv`. The name dates from when the
+ * React + FastAPI starter was the only managed stack; templates and remote
+ * hosts already speak it, so it stays.
+ */
 export const MANAGED_CAPABILITY = "react-fastapi-v1";
+/**
+ * The host understands the general runtime contract: any stack in
+ * `RUNTIME_STACKS`, and a backend with no frontend. A remote runtime host
+ * older than this only knows the two-service React + FastAPI manifest.
+ */
+export const RUNTIME_CONTRACT_CAPABILITY = "managed-runtime-v2";
+
+export function needsPython(manifest: ProjectRuntimeManifest): boolean {
+  return RUNTIME_STACKS[manifest.stack].toolchain === "python";
+}
+
+/** What a host must advertise before it is handed this manifest. */
+export function requiredCapabilities(manifest: ProjectRuntimeManifest): string[] {
+  const classic = manifest.stack === "react-fastapi" && manifest.services.length === 2;
+  return [
+    ...(needsPython(manifest) ? [MANAGED_CAPABILITY] : []),
+    ...(classic ? [] : [RUNTIME_CONTRACT_CAPABILITY]),
+  ];
+}
+
+/**
+ * The files that decide what an install produces, per install directory, and
+ * the folder each one installs into.
+ */
+const DEPENDENCY_FILES: { file: string; installs: string }[] = [
+  { file: "package.json", installs: "node_modules" },
+  { file: "package-lock.json", installs: "node_modules" },
+  { file: "pnpm-lock.yaml", installs: "node_modules" },
+  { file: "pyproject.toml", installs: ".venv" },
+  { file: "uv.lock", installs: ".venv" },
+  { file: ".python-version", installs: ".venv" },
+];
+/**
+ * Hashed whether or not they exist, as they always were. Every other
+ * dependency file is hashed only when present, so the fingerprint of an
+ * existing React + FastAPI project is unchanged and its next preview does not
+ * reinstall everything.
+ */
+const LEGACY_FINGERPRINT_FILES = [
+  "package.json",
+  "package-lock.json",
+  "backend/pyproject.toml",
+  "backend/uv.lock",
+  "backend/.python-version",
+];
+
+async function readOrNull(file: string): Promise<Buffer | null> {
+  return await fs.readFile(file).catch(() => null);
+}
 
 export async function installManagedDependencies(
   runtime: RuntimeDriver,
@@ -23,20 +78,25 @@ export async function installManagedDependencies(
   manifest: ProjectRuntimeManifest,
 ): Promise<void> {
   const hash = createHash("sha256").update(runtime.kind).update(JSON.stringify(manifest.install));
-  for (const file of [
-    "package.json",
-    "package-lock.json",
-    "backend/pyproject.toml",
-    "backend/uv.lock",
-    "backend/.python-version",
-  ]) {
-    hash.update(await fs.readFile(path.join(root, file)).catch(() => Buffer.from("missing")));
+  for (const file of LEGACY_FINGERPRINT_FILES) {
+    hash.update((await readOrNull(path.join(root, file))) ?? Buffer.from("missing"));
+  }
+  const folders = new Set<string>();
+  for (const cwd of new Set(manifest.install.map((step) => step.cwd))) {
+    for (const { file, installs } of DEPENDENCY_FILES) {
+      const relative = path.posix.join(cwd, file);
+      const content = await readOrNull(resolveInside(root, relative));
+      if (!content) continue;
+      folders.add(path.posix.join(cwd, installs));
+      if (LEGACY_FINGERPRINT_FILES.includes(relative)) continue;
+      hash.update(relative).update(content);
+    }
   }
   const fingerprint = hash.digest("hex");
   const previous = await fs.readFile(path.join(root, ".zelyq", "install"), "utf8").catch(() => "");
   const installed = await Promise.all(
-    ["node_modules", "backend/.venv"].map((file) =>
-      fs.access(path.join(root, file)).then(
+    [...folders].map((folder) =>
+      fs.access(resolveInside(root, folder)).then(
         () => true,
         () => false,
       ),
@@ -476,6 +536,10 @@ const backend = JSON.parse(process.env.ZELYQ_BACKEND_ENV || '{}');
 const base = { ...process.env };
 delete base.ZELYQ_BACKEND_ENV;
 const sensitive = Object.values(backend).filter(v => typeof v === 'string' && v.length >= 4);
+// With a frontend, the frontend is what the browser opens and the backend sits
+// on a private port behind it. Without one (an API-only stack), the backend is
+// the preview itself and takes the preview's port and host.
+const hasFrontend = manifest.services.some(s => s.id === 'frontend');
 const children = [];
 const state = { services: manifest.services.map(s => ({ id: s.id, status: 'starting', lastError: null })) };
 let ending = false;
@@ -488,7 +552,7 @@ function save() {
 function log(id, line) {
   for (const secret of sensitive) line = line.split(secret).join('[redacted]');
   // Internal URLs must not be mistaken for the browser-facing preview port.
-  if (id === 'backend') line = line.replace(/https?:\/\/[^\s]+/g, '[backend address]');
+  if (id === 'backend' && hasFrontend) line = line.replace(/https?:\/\/[^\s]+/g, '[backend address]');
   process.stdout.write('[' + id + '] ' + line.slice(0, 16000) + '\n');
 }
 function pipe(id, stream) {
@@ -517,10 +581,11 @@ process.on('SIGTERM', () => void stop());
 process.on('SIGINT', () => void stop());
 process.on('uncaughtException', () => void stop(state.services.find(s => s.status === 'starting') || state.services[0]));
 process.on('unhandledRejection', () => void stop(state.services.find(s => s.status === 'starting') || state.services[0]));
-const backendPort = await new Promise((resolve, reject) => {
+const backendPort = hasFrontend ? await new Promise((resolve, reject) => {
   const s = net.createServer(); s.on('error', reject);
   s.listen(0, '127.0.0.1', () => { const port = s.address().port; s.close(() => resolve(port)); });
-});
+}) : Number(process.env.PORT);
+const backendHost = hasFrontend ? '127.0.0.1' : process.env.HOST;
 
 // Bring the project's OWN database up to date before the API opens. The server
 // sets ZELYQ_DB_AUTOMIGRATE only for a SQLite file Zelyq created for this
@@ -551,11 +616,13 @@ for (const service of manifest.services) {
   if (ending) break;
   const status = state.services.find(s => s.id === service.id);
   const port = service.id === 'backend' ? backendPort : Number(process.env.PORT);
-  const host = service.id === 'backend' ? '127.0.0.1' : process.env.HOST;
+  const host = service.id === 'backend' ? backendHost : process.env.HOST;
   const argv = service.argv.map(v => v.replaceAll('{port}', String(port)).replaceAll('{host}', host));
+  // PORT and HOST are the service's own, so an app that reads PORT (as every
+  // starter does) listens where it is checked, not on the frontend's port.
   const env = service.id === 'backend'
-    ? { ...base, ...backend, ZELYQ_DATA_DIR: path.join(root, '.runtime-data') }
-    : { ...base, ZELYQ_API_TARGET: 'http://127.0.0.1:' + backendPort };
+    ? { ...base, ...backend, ZELYQ_DATA_DIR: path.join(root, '.runtime-data'), PORT: String(port), HOST: host }
+    : { ...base, ZELYQ_API_TARGET: 'http://127.0.0.1:' + backendPort, PORT: String(port), HOST: host };
   const child = spawn(argv[0], argv.slice(1), { cwd: path.resolve(root, service.cwd), env, detached: true, stdio: ['ignore', 'pipe', 'pipe'] });
   children.push(child);
   pipe(service.id, child.stdout); pipe(service.id, child.stderr);
