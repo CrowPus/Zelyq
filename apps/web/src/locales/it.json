@@ -3926,5 +3926,11 @@
   "Submit to Google Play": "Invia a Google Play",
   "Sends {file} to Google Play with {key} from Vault. A build Google Play has taken cannot be taken back from here.": "Invia {file} a Google Play con {key} da Vault. Una build accettata da Google Play non si può ritirare da qui.",
   "Submit": "Invia",
-  "sent a pipeline's build to a store": "ha inviato la build di una pipeline a uno store"
+  "sent a pipeline's build to a store": "ha inviato la build di una pipeline a uno store",
+  "Private: only signed-in members of this team can open the preview. Knowing its address is not enough.": "Privata: solo i membri di questo team che hanno effettuato l’accesso possono aprire l’anteprima. Conoscerne l’indirizzo non basta.",
+  "Team members only": "Solo membri del team",
+  "Only a team admin can make it public again.": "Solo un amministratore del team può renderla di nuovo pubblica.",
+  "Off: anyone with the address can open it.": "Disattivato: chiunque abbia l’indirizzo può aprirla.",
+  "The preview is private": "L’anteprima è privata",
+  "The preview is public": "L’anteprima è pubblica"
 }

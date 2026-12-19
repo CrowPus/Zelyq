@@ -3926,5 +3926,11 @@
   "Submit to Google Play": "提交到 Google Play",
   "Sends {file} to Google Play with {key} from Vault. A build Google Play has taken cannot be taken back from here.": "使用 Vault 中的 {key} 将 {file} 发送到 Google Play。Google Play 接收后无法从这里撤回。",
   "Submit": "提交",
-  "sent a pipeline's build to a store": "将流水线的构建发送到了应用商店"
+  "sent a pipeline's build to a store": "将流水线的构建发送到了应用商店",
+  "Private: only signed-in members of this team can open the preview. Knowing its address is not enough.": "私有：只有已登录的本团队成员才能打开预览。仅知道地址是不够的。",
+  "Team members only": "仅团队成员",
+  "Only a team admin can make it public again.": "只有团队管理员可以将其重新设为公开。",
+  "Off: anyone with the address can open it.": "关闭：任何知道地址的人都可以打开。",
+  "The preview is private": "预览已设为私有",
+  "The preview is public": "预览已设为公开"
 }

@@ -19,6 +19,7 @@ function toProject(row: Row): Project {
     videoGenerationEnabled: row.videoGenerationEnabled ?? false,
     modelProvider: row.modelProvider ?? null,
     model: row.model ?? null,
+    previewAccess: row.previewAccess === "team" ? "team" : "public",
     createdAt: row.createdAt,
     updatedAt: row.updatedAt,
   };
@@ -43,6 +44,7 @@ export function projectRepository(db: ZelyqDb) {
         ...input,
         imageGenerationEnabled: input.imageGenerationEnabled ?? false,
         videoGenerationEnabled: input.videoGenerationEnabled ?? false,
+        previewAccess: input.previewAccess ?? "public",
         createdAt: now,
         updatedAt: now,
       };
@@ -115,6 +117,7 @@ export function projectRepository(db: ZelyqDb) {
           | "videoGenerationEnabled"
           | "modelProvider"
           | "model"
+          | "previewAccess"
         >
       >,
     ): Promise<Project | null> {

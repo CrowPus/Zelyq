@@ -65,6 +65,10 @@ export class ProjectService {
   async create(input: CreateProjectInput & { teamId: string }): Promise<Project> {
     await this.assertNameFree(input.teamId, input.name);
     const id = newId("project");
+    // A cloned repository is not one of ours: its preview starts public, as before.
+    const fromTemplate = input.gitUrl
+      ? null
+      : await templateManifest(this.config.templatesDir, input.template);
     const project = await this.store.projects.create({
       id,
       teamId: input.teamId,
@@ -75,6 +79,7 @@ export class ProjectService {
       imageGenerationEnabled: false,
       description: input.description ?? null,
       template: input.template,
+      previewAccess: fromTemplate?.previewAccess === "team" ? "team" : "public",
       status: "creating",
       statusMessage: null,
     });
@@ -88,7 +93,7 @@ export class ProjectService {
         // The list route already hides these, but creation is reachable
         // directly. Refuse before scaffolding rather than leave a project that
         // can never start a preview.
-        const manifest = await templateManifest(this.config.templatesDir, input.template);
+        const manifest = fromTemplate;
         if (manifest?.requiresCapability) {
           let health = await this.runtime.health();
           // A host still fetching its toolchain answers health before it is done; this is
@@ -193,6 +198,7 @@ export class ProjectService {
       description?: string | null;
       modelProvider?: string | null;
       model?: string | null;
+      previewAccess?: "public" | "team";
     },
   ): Promise<Project> {
     const current = await this.get(id);

@@ -3,11 +3,13 @@ import { roleAtLeast } from "@zelyq/core";
 import {
   ExternalLink,
   Image as ImageIcon,
+  Lock,
   Play,
   Rocket,
   Sparkles,
   Square,
   Trash2,
+  TriangleAlert,
   Video,
 } from "lucide-react";
 import { useEffect, useState } from "react";
@@ -403,6 +405,10 @@ function SettingsTab({ projectId }: { projectId: string }) {
     queryFn: () => api.getProject(projectId),
   });
   const app = project.data!.project;
+  const privateProblem = useQuery({
+    queryKey: ["preview-private", projectId],
+    queryFn: () => api.privatePreviewProblem(projectId),
+  });
   const [name, setName] = useState(app.name);
   useEffect(() => setName(app.name), [app.name]);
   const savedDescription = app.description ?? "";
@@ -552,6 +558,49 @@ function SettingsTab({ projectId }: { projectId: string }) {
               }
             />
           </ul>
+        </Card>
+
+        <Card
+          title={t("Preview")}
+          description={t(
+            "Private: only signed-in members of this team can open the preview. Knowing its address is not enough.",
+          )}
+        >
+          <ul className="flex flex-col divide-y divide-border-default">
+            <Permission
+              icon={<Lock size={16} />}
+              title={t("Team members only")}
+              detail={
+                app.previewAccess === "team" && !canDelete
+                  ? t("Only a team admin can make it public again.")
+                  : t("Off: anyone with the address can open it.")
+              }
+              checked={app.previewAccess === "team"}
+              disabled={
+                !canEdit || update.isPending || (app.previewAccess === "team" && !canDelete)
+              }
+              onChange={(next) =>
+                update.mutate(
+                  { previewAccess: next ? "team" : "public" },
+                  {
+                    onSuccess: () =>
+                      toast.success(
+                        next ? t("The preview is private") : t("The preview is public"),
+                      ),
+                  },
+                )
+              }
+            />
+          </ul>
+          {privateProblem.data?.problem && (
+            <p
+              role={app.previewAccess === "team" ? "alert" : undefined}
+              className="mt-3 flex gap-2 rounded-md border border-warning/40 bg-warning-subtle px-3 py-2 text-sm text-fg"
+            >
+              <TriangleAlert size={16} className="mt-0.5 shrink-0 text-warning" aria-hidden />
+              <span>{privateProblem.data.problem}</span>
+            </p>
+          )}
         </Card>
 
         <AppSkillsCard projectId={projectId} canEdit={canEdit} />

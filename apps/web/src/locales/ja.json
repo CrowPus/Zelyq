@@ -3926,5 +3926,11 @@
   "Submit to Google Play": "Google Play に送信",
   "Sends {file} to Google Play with {key} from Vault. A build Google Play has taken cannot be taken back from here.": "Vault の {key} を使って {file} を Google Play に送信します。Google Play が受け取ったビルドはここから取り消せません。",
   "Submit": "送信",
-  "sent a pipeline's build to a store": "パイプラインのビルドをストアに送信しました"
+  "sent a pipeline's build to a store": "パイプラインのビルドをストアに送信しました",
+  "Private: only signed-in members of this team can open the preview. Knowing its address is not enough.": "非公開: このチームのサインイン済みメンバーだけがプレビューを開けます。アドレスを知っているだけでは開けません。",
+  "Team members only": "チームメンバーのみ",
+  "Only a team admin can make it public again.": "再び公開にできるのはチーム管理者だけです。",
+  "Off: anyone with the address can open it.": "オフ: アドレスを知っていれば誰でも開けます。",
+  "The preview is private": "プレビューは非公開です",
+  "The preview is public": "プレビューは公開です"
 }

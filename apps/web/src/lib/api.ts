@@ -1666,6 +1666,7 @@ export const api = {
       description?: string | null;
       modelProvider?: string | null;
       model?: string | null;
+      previewAccess?: "public" | "team";
     },
   ) =>
     request<{ project: Project }>(`/projects/${id}`, {
@@ -1709,6 +1710,10 @@ export const api = {
     request<void>(`/projects/${id}/files/${encodeURI(path)}`, { method: "DELETE" }),
 
   getPreview: (id: string) => request<{ preview: Preview }>(`/projects/${id}/preview`),
+
+  /** Why this server cannot keep a preview private (what to change), or null. */
+  privatePreviewProblem: (id: string) =>
+    request<{ problem: string | null }>(`/projects/${id}/preview/private`),
 
   startPreview: (id: string) =>
     request<{ preview: Preview }>(`/projects/${id}/preview/start`, { method: "POST" }),
