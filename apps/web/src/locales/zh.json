@@ -3926,5 +3926,6 @@
   "Submit to Google Play": "提交到 Google Play",
   "Sends {file} to Google Play with {key} from Vault. A build Google Play has taken cannot be taken back from here.": "使用 Vault 中的 {key} 将 {file} 发送到 Google Play。Google Play 接收后无法从这里撤回。",
   "Submit": "提交",
-  "sent a pipeline's build to a store": "将流水线的构建发送到了应用商店"
+  "sent a pipeline's build to a store": "将流水线的构建发送到了应用商店",
+  "Private: no public address": "私有：没有公开地址"
 }

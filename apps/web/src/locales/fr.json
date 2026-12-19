@@ -3926,5 +3926,6 @@
   "Submit to Google Play": "Soumettre à Google Play",
   "Sends {file} to Google Play with {key} from Vault. A build Google Play has taken cannot be taken back from here.": "Envoie {file} à Google Play avec {key} depuis Vault. Un build accepté par Google Play ne peut pas être retiré d’ici.",
   "Submit": "Soumettre",
-  "sent a pipeline's build to a store": "a envoyé le build d’un pipeline à un store"
+  "sent a pipeline's build to a store": "a envoyé le build d’un pipeline à un store",
+  "Private: no public address": "Privée : aucune adresse publique"
 }

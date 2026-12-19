@@ -623,6 +623,83 @@ test("a domain: apps behind the proxy, HTTPS, new versions without downtime", {
   assert.equal((await viaProxySoon(host, httpsPort))?.version, "10");
 });
 
+test("a private app: no address, no port, no site on the proxy; other apps reach it by name", {
+  skip: !available && "no Docker",
+}, async (t) => {
+  if (ready()) return t.skip(String(ready()));
+  // In the environment with a domain: even there, a private app gets no name.
+  const api = `${app}p`;
+  t.after(() => {
+    try {
+      for (const id of execFileSync("docker", ["ps", "-aq", "--filter", `label=zelyq.app=${api}`])
+        .toString()
+        .split(/\s+/)
+        .filter(Boolean)) {
+        execFileSync("docker", ["rm", "-f", id], { stdio: "ignore" });
+      }
+    } catch {
+      // nothing kept
+    }
+  });
+  await writeApp("20");
+  const created = await call(cookies.owner, "POST", team("/pipelines"), {
+    source: `name: Ship the API\nruns-on: local\nsource:\n  app: Shop\nstages:\n  - name: Ship\n    steps:\n      - checkout: true\n      - deploy: {to: web, app: ${api}, port: 3000, private: true, health-timeout: 60s}\n`,
+  });
+  assert.equal(created.statusCode, 201, created.body);
+  const { run, log } = await runToEnd(created.json().pipeline.id);
+  assert.equal(run.status, "passed", log);
+  assert.match(log, /privately: it has no public address and no port/);
+  assert.match(log, new RegExp(`reach it at http://${api}\\.web:3000`));
+
+  const live = (await environments())
+    .find((e) => e.name === "web")
+    ?.live.find((row) => row.app === api) as unknown as { url: string | null; private: boolean };
+  assert.equal(live.url, null);
+  assert.equal(live.private, true);
+
+  // No port published on the machine, and no site on the proxy for it.
+  const container = `zelyq-${api}-web-1`;
+  assert.equal(execFileSync("docker", ["port", container]).toString().trim(), "");
+  const sites = execFileSync("docker", ["exec", "zelyq-proxy", "ls", "/etc/caddy/sites"])
+    .toString()
+    .split(/\s+/);
+  assert.ok(!sites.includes(`web--${api}.caddy`), sites.join(" "));
+
+  // Another app on the machine's private network reaches it by its name.
+  const inside = JSON.parse(
+    execFileSync("docker", [
+      "run",
+      "--rm",
+      "--network",
+      "zelyq",
+      "--entrypoint",
+      "wget",
+      "caddy:2.8.4-alpine",
+      "-qO-",
+      `http://${api}.web:3000/`,
+    ]).toString(),
+  );
+  assert.equal(inside.version, "20");
+  // A container that is not on it cannot.
+  assert.throws(() =>
+    execFileSync(
+      "docker",
+      [
+        "run",
+        "--rm",
+        "--entrypoint",
+        "wget",
+        "caddy:2.8.4-alpine",
+        "-qO-",
+        "-T",
+        "3",
+        `http://${api}.web:3000/`,
+      ],
+      { stdio: "ignore" },
+    ),
+  );
+});
+
 test("no Dockerfile: Zelyq writes one for the kind of app, shows it, and deploys", {
   skip: !available && "no Docker",
 }, async (t) => {

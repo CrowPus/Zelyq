@@ -3926,5 +3926,6 @@
   "Submit to Google Play": "Invia a Google Play",
   "Sends {file} to Google Play with {key} from Vault. A build Google Play has taken cannot be taken back from here.": "Invia {file} a Google Play con {key} da Vault. Una build accettata da Google Play non si può ritirare da qui.",
   "Submit": "Invia",
-  "sent a pipeline's build to a store": "ha inviato la build di una pipeline a uno store"
+  "sent a pipeline's build to a store": "ha inviato la build di una pipeline a uno store",
+  "Private: no public address": "Privata: nessun indirizzo pubblico"
 }

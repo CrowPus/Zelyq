@@ -515,7 +515,9 @@ export class DeployService {
     let hostPort = 0;
     let url: string | null = null;
     let domain: string | null = null;
-    if (environment.domain) {
+    if (deployOptionsOf(source.options).private) {
+      // Private there too: it needs no address and no port.
+    } else if (environment.domain) {
       domain = last && last.hostPort === 0 && last.url ? new URL(last.url).hostname : null;
     } else {
       hostPort = last && last.hostPort !== 0 ? last.hostPort : source.hostPort;
@@ -750,11 +752,23 @@ export class DeployService {
     // domain:, the one it had (a roll back), or <app>.<the environment's domain>.
     // None of them: at the machine's address and a port.
     const own = await this.store.deploy.apps.find(environment.id, app);
-    const host =
-      own?.domain ??
-      request.domain ??
-      (reused && reused.hostPort === 0 && reused.url ? new URL(reused.url).hostname : null) ??
-      (environment.domain ? `${app}.${environment.domain}` : null);
+    const chosen =
+      request.options ??
+      (reused
+        ? deployOptionsOf(reused.options)
+        : request.promote
+          ? deployOptionsOf(request.promote.from.options)
+          : NO_DEPLOY_OPTIONS);
+    // A private app has no address at all, whatever its page or the
+    // environment would give it: no name on the proxy, no port on the machine.
+    // Its row keeps no address either, so nothing that reapplies addresses
+    // later can give it one.
+    const host = chosen.private
+      ? null
+      : (own?.domain ??
+        request.domain ??
+        (reused && reused.hostPort === 0 && reused.url ? new URL(reused.url).hostname : null) ??
+        (environment.domain ? `${app}.${environment.domain}` : null));
     const proxied = host !== null;
     const deployment = await this.store.deploy.deployments.create({
       id: newId("deployment"),
@@ -768,22 +782,17 @@ export class DeployService {
       promotedFrom: request.promote?.from.id ?? null,
       runId: request.runId,
       triggeredBy: request.triggeredBy,
-      url: host
-        ? appAddress(proxiedOf(environment), host)
-        : (request.url ??
-          (environment.address ? `http://${environment.address}:${request.hostPort}` : null)),
+      url: chosen.private
+        ? null
+        : host
+          ? appAddress(proxiedOf(environment), host)
+          : (request.url ??
+            (environment.address ? `http://${environment.address}:${request.hostPort}` : null)),
       port: request.port,
-      // 0: not published on the machine; reached through the proxy.
-      hostPort: proxied ? 0 : request.hostPort,
+      // 0: not published on the machine; reached through the proxy, or, private, not at all.
+      hostPort: proxied || chosen.private ? 0 : request.hostPort,
       healthPath: request.healthPath,
-      options: JSON.stringify(
-        request.options ??
-          (reused
-            ? deployOptionsOf(reused.options)
-            : request.promote
-              ? deployOptionsOf(request.promote.from.options)
-              : NO_DEPLOY_OPTIONS),
-      ),
+      options: JSON.stringify(chosen),
       changedDatabase: false,
       error: null,
       log: "",
@@ -923,6 +932,13 @@ export class DeployService {
       if (host) {
         const problem = await this.startProxy(environment, runner, sh);
         if (problem) return fail(problem);
+      } else if (options.private) {
+        // No proxy needed, but the private network it would make: the app lives on it.
+        const network = await sh(
+          `docker network inspect ${NETWORK} >/dev/null 2>&1 || docker network create ${NETWORK} >/dev/null`,
+        );
+        if (network.code !== 0)
+          return fail(`The private network could not be made on ${runner.name}.`);
       }
       if (database) {
         request.onLine(
@@ -1009,7 +1025,7 @@ export class DeployService {
         app,
         options,
         runner.memoryMb,
-        Boolean(database) && !host,
+        Boolean(database) && !host && !options.private,
       );
       if (options.volumes.length > 0) {
         request.onLine(
@@ -1043,8 +1059,8 @@ export class DeployService {
               "docker run --rm",
               `--name ${sq(`${name}-migrate-${deployment.number}`)}`,
               ...extras,
-              // Behind the proxy the app lives on its network; without, extras already joined it for the database.
-              ...(host ? [`--network ${NETWORK}`] : []),
+              // Behind the proxy, or private, the app lives on its network; without, extras already joined it for the database.
+              ...(host || options.private ? [`--network ${NETWORK}`] : []),
               ...env.map(([k]) => `-e ${k}`),
               sq(image),
               "sh -c",
@@ -1061,7 +1077,7 @@ export class DeployService {
         request.onLine("system", "The database is updated.");
       }
 
-      if (host) {
+      if (host || options.private) {
         return await this.switchOver(
           request,
           deployment,
@@ -1177,7 +1193,8 @@ export class DeployService {
     request: DeployRequest,
     deployment: DeploymentRow,
     image: string,
-    host: string,
+    /** The app's name on the proxy; null for a private app, which has none. */
+    host: string | null,
     www: boolean,
     sh: (script: string) => Promise<{ code: number | null }>,
     values: Record<string, string>,
@@ -1194,6 +1211,7 @@ export class DeployService {
 
     const container = `zelyq-${app}-${environment.name}-${deployment.number}`;
     const site = `${environment.name}--${app}.caddy`;
+    const inside = privateName(app, environment.name);
     const env = Object.entries(values);
     request.onLine("system", `Starting ${container} beside the running version.`);
     const started = await sh(
@@ -1205,6 +1223,8 @@ export class DeployService {
         [
           'docker run -d --name "$c" --restart unless-stopped',
           `--network ${NETWORK}`,
+          // The name other apps on the machine's private network reach it by.
+          ...(host === null ? [`--network-alias ${sq(inside)}`] : []),
           ...extras,
           ...env.map(([k]) => `-e ${k}`),
           `--label zelyq.app=${sq(app)}`,
@@ -1219,7 +1239,13 @@ export class DeployService {
       started.code === 0 &&
       (
         await sh(
-          proxiedHealthScript(container, request.port, request.healthPath, request.healthTimeoutS),
+          proxiedHealthScript(
+            container,
+            request.port,
+            request.healthPath,
+            request.healthTimeoutS,
+            host === null,
+          ),
         )
       ).code === 0;
     const removeNew = () => sh(`docker rm -f ${sq(container)} >/dev/null 2>&1 || true`);
@@ -1235,26 +1261,34 @@ export class DeployService {
       );
     }
 
-    // People go to the new version: the proxy reloads without dropping a connection.
-    request.onLine("system", `Sending ${host} to the new version.`);
-    const switched = await sh(
-      siteScript(
-        site,
-        { host, www, url: appAddress(settings, host) },
-        settings.https,
-        container,
-        request.port,
-      ),
-    );
-    if (switched.code === 7) {
-      await removeNew();
-      return fail(
-        `${host} is already used by another app on ${runnerName}. Give this one another address on its page.`,
+    if (host === null) {
+      // Private: no name on the proxy. One it had while it was public goes,
+      // so its old address stops answering rather than reaching it.
+      await sh(removeSiteScript(app, environment.name));
+    } else {
+      // People go to the new version: the proxy reloads without dropping a connection.
+      request.onLine("system", `Sending ${host} to the new version.`);
+      const switched = await sh(
+        siteScript(
+          site,
+          { host, www, url: appAddress(settings, host) },
+          settings.https,
+          container,
+          request.port,
+        ),
       );
-    }
-    if (switched.code !== 0) {
-      await removeNew();
-      return fail("The proxy did not accept the new address. The running version was not touched.");
+      if (switched.code === 7) {
+        await removeNew();
+        return fail(
+          `${host} is already used by another app on ${runnerName}. Give this one another address on its page.`,
+        );
+      }
+      if (switched.code !== 0) {
+        await removeNew();
+        return fail(
+          "The proxy did not accept the new address. The running version was not touched.",
+        );
+      }
     }
 
     // The versions before it, after a moment for requests still on their way.
@@ -1271,6 +1305,21 @@ export class DeployService {
     await this.store.deploy.deployments.replaceOthers(environment.id, app, deployment.id);
     await this.pruneImages(environment.id, app, sh);
     const stopped = await this.startProcesses(request, image, options, extras, values, sh, true);
+
+    if (host === null) {
+      request.onLine(
+        "system",
+        `${app} #${deployment.number} is live on ${environment.name}, privately: it has no public address and no port on ${runnerName}. ` +
+          `Other apps on ${runnerName}'s private network reach it at http://${inside}:${request.port}.`,
+      );
+      await request.flushLog?.();
+      const row = (await this.store.deploy.deployments.update(deployment.id, {
+        status: "live",
+        error: stopped,
+        finishedAt: new Date().toISOString(),
+      })) as DeploymentRow;
+      return { ok: stopped === null, deployment: row };
+    }
 
     // Running is not the same as reachable: open the address the way a visitor
     // would, and say plainly what stops it (DNS, a firewall, the certificate).
@@ -1536,8 +1585,9 @@ export class DeployService {
     if ((await this.store.deploy.apps.listFor([environment.id])).some((row) => row.domain)) {
       return true;
     }
+    // A private app (no address at all) has no name on the proxy either.
     return (await this.store.deploy.deployments.live([environment.id])).some(
-      (row) => row.hostPort === 0,
+      (row) => row.hostPort === 0 && row.url !== null,
     );
   }
 
@@ -1597,7 +1647,8 @@ export class DeployService {
     );
     // Without an address of its own: <app>.<domain>, if the environment has one.
     const host = domain ?? (environment.domain ? `${app}.${environment.domain}` : null);
-    if (!live || live.hostPort !== 0 || !host) {
+    // A private app takes no address until it is deployed without private: true.
+    if (!live || live.hostPort !== 0 || !host || deployOptionsOf(live.options).private) {
       return { applied: false, deployment: live ? await this.summary(live) : null };
     }
     const runner = await this.machineOf(environment);
@@ -1991,6 +2042,7 @@ export class DeployService {
       status: row.status as DeploymentStatus,
       kind: row.kind === "rollback" || row.kind === "promote" ? row.kind : "deploy",
       url: row.url,
+      private: deployOptionsOf(row.options).private,
       run: row.runId ? (runs.get(row.runId) ?? null) : null,
       rolledBackTo: row.rolledBackTo,
       promotedFrom: row.promotedFrom ? (promotedFrom.get(row.promotedFrom) ?? null) : null,
@@ -2145,17 +2197,34 @@ export function readStatus(
   return result;
 }
 
-/** Removes an app's containers, its file on the proxy, and its images from the machine. */
-export function removeAppScript(app: string, environment: string): string {
+/**
+ * The name a private app is reached by on the machine's private network. The
+ * environment is part of it: two environments on one machine may each have
+ * an app of the same name.
+ */
+export function privateName(app: string, environment: string): string {
+  return `${app}.${environment}`;
+}
+
+/** Takes an app's name off the proxy, if it has one there. */
+export function removeSiteScript(app: string, environment: string): string {
   const site = `/etc/caddy/sites/${environment}--${app}.caddy`;
   return [
-    `for id in $(docker ps -aq --filter label=zelyq.app=${sq(app)} --filter label=zelyq.environment=${sq(environment)}); do docker rm -f "$id" >/dev/null; done`,
-    // Started before the proxy, by name, on a port of its own.
-    `docker rm -f ${sq(`zelyq-${app}-${environment}`)} ${sq(`zelyq-${app}-${environment}-previous`)} >/dev/null 2>&1 || true`,
     `if docker container inspect ${PROXY} >/dev/null 2>&1 && docker exec ${PROXY} test -f ${sq(site)}; then`,
     `  docker exec ${PROXY} rm -f ${sq(site)}`,
     `  docker exec ${PROXY} caddy reload --config /etc/caddy/Caddyfile --adapter caddyfile >/dev/null 2>&1 || true`,
     "fi",
+    "",
+  ].join("\n");
+}
+
+/** Removes an app's containers, its file on the proxy, and its images from the machine. */
+export function removeAppScript(app: string, environment: string): string {
+  return [
+    `for id in $(docker ps -aq --filter label=zelyq.app=${sq(app)} --filter label=zelyq.environment=${sq(environment)}); do docker rm -f "$id" >/dev/null; done`,
+    // Started before the proxy, by name, on a port of its own.
+    `docker rm -f ${sq(`zelyq-${app}-${environment}`)} ${sq(`zelyq-${app}-${environment}-previous`)} >/dev/null 2>&1 || true`,
+    removeSiteScript(app, environment).trimEnd(),
     `images=$(docker images -q ${sq(`zelyq-${app}-${environment}`)} | sort -u)`,
     '[ -z "$images" ] || docker rmi -f $images >/dev/null 2>&1 || true',
     "",
@@ -2362,19 +2431,27 @@ export function siteScript(
 }
 
 /** Waits until the app answers from inside the proxy (2xx or 3xx) and keeps running. */
-function proxiedHealthScript(
+export function proxiedHealthScript(
   container: string,
   port: number,
   path: string,
   timeoutS: number,
+  /**
+   * Asked from a throwaway container on the network rather than from the
+   * proxy: a private app needs no proxy, so there may be none to ask from.
+   */
+  fromInside = false,
 ): string {
   const url = `http://${container}:${port}${path}`;
+  const wget = fromInside
+    ? `docker run --rm --network ${NETWORK} --entrypoint wget ${PROXY_IMAGE}`
+    : `docker exec ${PROXY} wget`;
   return [
     `c=${sq(container)}`,
     `end=$(( $(date +%s) + ${timeoutS} ))`,
     'while [ "$(date +%s)" -lt "$end" ]; do',
     '  [ "$(docker inspect -f "{{.State.Running}}" "$c" 2>/dev/null)" = true ] || { echo "The container stopped." >&2; exit 2; }',
-    `  code=$(docker exec ${PROXY} wget -q -O /dev/null -S --timeout=5 ${sq(url)} 2>&1 | awk '/HTTP\\//{c=$2} END{print c}')`,
+    `  code=$(${wget} -q -O /dev/null -S --timeout=5 ${sq(url)} 2>&1 | awk '/HTTP\\//{c=$2} END{print c}')`,
     `  case "$code" in 2*|3*) echo "Healthy: ${path} answered $code."; exit 0;; esac`,
     "  sleep 2",
     "done",

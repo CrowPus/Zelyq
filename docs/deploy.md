@@ -240,6 +240,34 @@ record, the nginx lines, or the certificate.
 If a deploy says the proxy's ports are used by something else, it now says by what (a container, or
 a program such as nginx) before building anything.
 
+## A private app
+
+An API that only your other apps call should not be on the internet. Mark the step `private: true`:
+
+```yaml
+- deploy:
+    to: production
+    app: api
+    port: 3000
+    private: true
+```
+
+A private app has **no public address and no port open on the machine**. The server enforces this,
+not just the page: the proxy gets no site for it, no port is published, and an address set
+earlier on its page is no longer served. Deployments shows it as *Private: no public address*.
+
+- Other apps on the same machine reach it at `http://<app>.<environment>:<port>`, here
+  `http://api.production:3000`, over the machine's private network. Apps behind the proxy, apps with
+  a database, and their workers are on that network. An app published on its own `host-port`
+  without a database is not, so it cannot reach a private app.
+- That network belongs to the machine, not to one environment: apps of another environment on the
+  same machine can reach it too. Put environments that must not see each other on different
+  machines.
+- A private step cannot also have `domain:`, `url:` or `host-port:`; the pipeline check says so.
+- New versions start beside the running one and take over only once they answer, as with an
+  address: no downtime. The health check runs from inside the private network.
+- Apps that are already deployed stay as they are until a deploy with `private: true`.
+
 ## The app page: logs, restart and stop
 
 On a card, **Logs · manage** opens the app's own page:
