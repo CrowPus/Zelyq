@@ -97,11 +97,13 @@ http.createServer((q, s) => {
   const done = (database) => { socket.destroy(); s.end(JSON.stringify({
     version: "${version}", count,
     migrated: fs.existsSync(file("migrated")) ? fs.readFileSync(file("migrated"), "utf8") : null,
-    worker: Date.now() - beat < 5000, database })); };
+    worker: Date.now() - beat < 5000, database,
+    user: url.username, migrateUser: process.env.DATABASE_MIGRATE_URL ? "given" : null })); };
   socket.once("connect", () => done(true)); socket.once("error", () => done(false));
 }).listen(3000);
 `,
-    "migrate.js": `require("fs").writeFileSync("/app/data/migrated", "${version}");\n`,
+    // Records which user the update was given, so the test can tell it apart from the app's.
+    "migrate.js": `require("fs").writeFileSync("/app/data/migrated", "${version}" + (process.env.DATABASE_MIGRATE_URL ? " as " + new URL(process.env.DATABASE_MIGRATE_URL).username : ""));\n`,
     "worker.js":
       'setInterval(() => require("fs").writeFileSync("/app/data/beat", String(Date.now())), 1000);\n',
   };
@@ -159,6 +161,8 @@ type Answer = {
   migrated: string | null;
   worker: boolean;
   database: boolean;
+  user: string;
+  migrateUser: string | null;
 };
 async function served(): Promise<Answer | null> {
   return fetch(`http://127.0.0.1:${hostPort}/`, { signal: AbortSignal.timeout(5000) })
@@ -266,12 +270,15 @@ test("kept folders, a worker, a database update and a database beside the app", 
     app,
   );
   assert.ok(stored?.database, "the database credentials are kept");
-  assert.ok(!first.log.includes("postgres://app:"), "the database address appeared in the log");
+  assert.doesNotMatch(first.log, /postgres:\/\/app/, "a database address appeared in the log");
 
   // Wait for the worker's first beat.
   const one = await servedWhen((answer) => answer.worker);
   assert.equal(one?.version, "1");
-  assert.equal(one?.migrated, "1");
+  // The update ran as the owner of the tables; the app connects as the user that cannot change them.
+  assert.equal(one?.migrated, "1 as app_owner");
+  assert.equal(one?.user, "app_user");
+  assert.equal(one?.migrateUser, null, "the app was given the user that changes tables");
   assert.equal(one?.database, true, "the app reaches its database");
   assert.equal(one?.worker, true, "the worker is running");
   const before = one?.count ?? 0;
@@ -283,13 +290,38 @@ test("kept folders, a worker, a database update and a database beside the app", 
   assert.equal(inspect.HostConfig.Memory, 256 * 1024 * 1024);
   assert.equal(inspect.HostConfig.LogConfig.Config["max-size"], "10m");
 
+  // A new database is PostgreSQL 18, says so, and the app's user cannot change its tables.
+  const db = JSON.parse(
+    execFileSync("docker", ["inspect", `zelyq-db-staging-${app}`]).toString(),
+  )[0];
+  assert.equal(db.Config.Image, "postgres:18-alpine");
+  assert.equal(db.Config.Labels["zelyq.database.major"], "18");
+  const psql = (user: string, sql: string) => {
+    try {
+      execFileSync(
+        "docker",
+        ["exec", `zelyq-db-staging-${app}`, "psql", "-U", user, "-d", "app", "-c", sql],
+        {
+          stdio: "pipe",
+        },
+      );
+      return "ok";
+    } catch (error) {
+      return String((error as { stderr?: Buffer }).stderr ?? error);
+    }
+  };
+  assert.equal(psql("app_owner", "CREATE TABLE IF NOT EXISTS notes (body text)"), "ok");
+  assert.equal(psql("app_user", "INSERT INTO notes VALUES ('kept')"), "ok");
+  assert.match(psql("app_user", "CREATE TABLE mine (x int)"), /permission denied/);
+  assert.match(psql("app_user", "DROP TABLE notes"), /must be owner/);
+
   // A new version keeps the data.
   await writeApp("2");
   const second = await runToEnd(id);
   assert.equal(second.run.status, "passed", second.log);
   const two = await servedWhen((answer) => answer.version === "2" && answer.worker);
   assert.equal(two?.version, "2");
-  assert.equal(two?.migrated, "2");
+  assert.equal(two?.migrated, "2 as app_owner");
   // The health check visits too, so the count grows by more than one; a lost folder would start at 1.
   assert.ok((two?.count ?? 0) > before, "the kept folder survived the new version");
   assert.equal(two?.worker, true);

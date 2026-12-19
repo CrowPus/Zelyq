@@ -21,6 +21,15 @@ const command = z
   .strict();
 
 /**
+ * The PostgreSQL major version every new database Zelyq makes gets: a
+ * project's preview database and a deployed app's. The one place it is named.
+ * A database keeps the major it was made with, which is recorded with it: a
+ * newer server cannot open an older one's data folder, so moving one on is a
+ * deliberate upgrade, never a side effect of a deploy.
+ */
+export const NEW_POSTGRES_MAJOR = 18;
+
+/**
  * The stacks the managed runtime runs, and the toolchain each one needs on the
  * host beyond Node.js. A Python stack cannot start where `uv` is missing; a
  * Node.js one must not be refused for it.

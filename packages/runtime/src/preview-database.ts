@@ -1,7 +1,7 @@
 import { randomBytes } from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
-import { ZelyqError } from "@zelyq/core";
+import { NEW_POSTGRES_MAJOR, ZelyqError } from "@zelyq/core";
 import { withManagedLock } from "./managed.js";
 import type { ExecResult } from "./types.js";
 
@@ -30,7 +30,7 @@ import type { ExecResult } from "./types.js";
  * a database keeps the major it was created with (it is recorded), because a
  * newer server cannot open an older one's data folder.
  */
-export const PREVIEW_POSTGRES_MAJOR = 18;
+export const PREVIEW_POSTGRES_MAJOR = NEW_POSTGRES_MAJOR;
 
 export function postgresImage(major: number): string {
   return `postgres:${major}-alpine`;
@@ -119,16 +119,25 @@ export function withDatabaseEnv(
  * and the grants say the same thing again. Passwords arrive in the
  * environment, never in the script or on a command line.
  */
-export const SETUP_SCRIPT = `set -eu
+export function postgresSetupScript(databases: readonly string[]): string {
+  for (const name of databases) {
+    if (!/^[a-z_][a-z0-9_]*$/.test(name)) throw new Error(`Not a database name: ${name}`);
+  }
+  const create = databases
+    .map(
+      (name) =>
+        `SELECT 'CREATE DATABASE ${name} OWNER app_owner' WHERE NOT EXISTS (SELECT FROM pg_database WHERE datname = '${name}')\\gexec`,
+    )
+    .join("\n");
+  return `set -eu
 psql -v ON_ERROR_STOP=1 -X -q -U postgres -d postgres -v owner_pw="$OWNER_PASSWORD" -v app_pw="$APP_PASSWORD" <<'SQL'
 SELECT 'CREATE ROLE app_owner' WHERE NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'app_owner')\\gexec
 SELECT 'CREATE ROLE app_user' WHERE NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'app_user')\\gexec
 SELECT format('ALTER ROLE app_owner WITH LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS PASSWORD %L', :'owner_pw')\\gexec
 SELECT format('ALTER ROLE app_user WITH LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS PASSWORD %L', :'app_pw')\\gexec
-SELECT 'CREATE DATABASE app OWNER app_owner' WHERE NOT EXISTS (SELECT FROM pg_database WHERE datname = 'app')\\gexec
-SELECT 'CREATE DATABASE app_test OWNER app_owner' WHERE NOT EXISTS (SELECT FROM pg_database WHERE datname = 'app_test')\\gexec
+${create}
 SQL
-for db in app app_test; do
+for db in ${databases.join(" ")}; do
 psql -v ON_ERROR_STOP=1 -X -q -U postgres -d "$db" <<'SQL'
 SELECT format('REVOKE ALL ON DATABASE %I FROM PUBLIC', current_database())\\gexec
 SELECT format('GRANT CONNECT, TEMPORARY ON DATABASE %I TO app_user', current_database())\\gexec
@@ -143,6 +152,10 @@ GRANT USAGE, SELECT, UPDATE ON ALL SEQUENCES IN SCHEMA public TO app_user;
 SQL
 done
 `;
+}
+
+/** A preview database: development and tests. */
+export const SETUP_SCRIPT = postgresSetupScript(["app", "app_test"]);
 
 export interface PreviewDatabaseOptions {
   /** Memory the database may use. Default 256m. */
