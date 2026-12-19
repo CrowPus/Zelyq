@@ -80,6 +80,9 @@ async function containerOptionsFromEnv() {
     ...(process.env.ZELYQ_CONTAINER_IMAGE ? { image: process.env.ZELYQ_CONTAINER_IMAGE } : {}),
     ...(process.env.ZELYQ_CONTAINER_MEMORY ? { memory: process.env.ZELYQ_CONTAINER_MEMORY } : {}),
     ...(process.env.ZELYQ_CONTAINER_CPUS ? { cpus: process.env.ZELYQ_CONTAINER_CPUS } : {}),
+    ...(process.env.ZELYQ_PREVIEW_DATABASE_MEMORY
+      ? { databaseMemory: process.env.ZELYQ_PREVIEW_DATABASE_MEMORY }
+      : {}),
     ...(process.env.ZELYQ_CONTAINER_ENGINE ? { engine: process.env.ZELYQ_CONTAINER_ENGINE } : {}),
     // Off inside the driver, which is right for one person's machine; a server
     // other people use turns it on so a deploy does not take every preview down.

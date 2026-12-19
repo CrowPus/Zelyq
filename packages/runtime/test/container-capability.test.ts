@@ -6,6 +6,7 @@ import { test } from "node:test";
 import { ContainerRuntimeDriver } from "../src/container.js";
 import {
   MANAGED_CAPABILITY,
+  PREVIEW_POSTGRES_CAPABILITY,
   RUNTIME_CONTRACT_CAPABILITY,
   resetManagedCapabilities,
 } from "../src/managed.js";
@@ -58,7 +59,11 @@ test("health does not wait out a sandbox image build, and still offers Python", 
     const started = Date.now();
     const health = await driver.health();
     assert.ok(Date.now() - started < 9_000, `health took ${Date.now() - started} ms`);
-    assert.deepEqual(health.capabilities, [RUNTIME_CONTRACT_CAPABILITY, MANAGED_CAPABILITY]);
+    assert.deepEqual(health.capabilities, [
+      RUNTIME_CONTRACT_CAPABILITY,
+      PREVIEW_POSTGRES_CAPABILITY,
+      MANAGED_CAPABILITY,
+    ]);
   } finally {
     await driver.dispose();
     resetManagedCapabilities();
