@@ -2,7 +2,7 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import type { FileContent, FileEntry, Preview, Snapshot } from "@zelyq/core";
-import { ZelyqError } from "@zelyq/core";
+import { NODE_MAJOR, ZelyqError } from "@zelyq/core";
 import {
   agentCommandEnv,
   announcedPort,
@@ -130,7 +130,7 @@ function envNameArgs(env: Record<string, string>): string[] {
   return Object.keys(env).flatMap((key) => ["--env", key]);
 }
 
-const BASE_IMAGE = "node:22-bookworm-slim";
+const BASE_IMAGE = `node:${NODE_MAJOR}-bookworm-slim`;
 /**
  * What a project container actually runs, unless the operator names their own
  * with `ZELYQ_CONTAINER_IMAGE`. Built on demand by `ensureImage` the first
@@ -147,8 +147,9 @@ const BASE_IMAGE = "node:22-bookworm-slim";
 // The tag's last part changes whenever SANDBOX_DOCKERFILE does: the image is
 // built only when its tag is missing, so an install keeps the old one forever
 // otherwise. -2 added curl, which the image and API tools run inside the
-// project (they failed with "curl: command not found", 5 of 5 recorded).
-const DEFAULT_IMAGE = "zelyq/sandbox:node22-python311-2";
+// project (they failed with "curl: command not found", 5 of 5 recorded). The
+// Node major is in the tag, so a new one builds a new image.
+const DEFAULT_IMAGE = `zelyq/sandbox:node${NODE_MAJOR}-python311-2`;
 /**
  * Kept in step with `docker/sandbox.Dockerfile` — that file is the copy a
  * person reads and can build by hand; this is the copy the runtime builds

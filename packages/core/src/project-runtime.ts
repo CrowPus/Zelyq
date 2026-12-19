@@ -30,6 +30,14 @@ const command = z
 export const NEW_POSTGRES_MAJOR = 18;
 
 /**
+ * The Node.js major projects are built and run on: the project sandbox
+ * (`zelyq/sandbox:node<major>-…`) and the stacks' own Dockerfiles. The one
+ * place it is named; moving to the next LTS is this line, and the sandbox is
+ * rebuilt under its new tag on the next start.
+ */
+export const NODE_MAJOR = 24;
+
+/**
  * The stacks the managed runtime runs, and the toolchain each one needs on the
  * host beyond Node.js. A Python stack cannot start where `uv` is missing; a
  * Node.js one must not be refused for it.
