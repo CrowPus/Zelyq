@@ -252,6 +252,8 @@ export const projects = sqliteTable(
      * everyone on every device. Null means the team default. */
     modelProvider: text("model_provider"),
     model: text("model"),
+    /** Who may open its preview: public, or team (signed-in members only). */
+    previewAccess: text("preview_access").notNull().default("public"),
     status: text("status").notNull().default("creating"),
     statusMessage: text("status_message"),
     createdAt: text("created_at").notNull(),

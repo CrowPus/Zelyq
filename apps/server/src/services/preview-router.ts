@@ -51,6 +51,11 @@ export class PreviewRouter {
     return previewDomainSuffix(this.urlTemplate());
   }
 
+  /** Whether previews are served over https (their cookies must then be Secure). */
+  get https(): boolean {
+    return this.urlTemplate()?.startsWith("https://") ?? false;
+  }
+
   /**
    * Whether this host is anywhere under the preview domain (or is the domain
    * itself). Nothing but previews ever lives there: a name that is not a

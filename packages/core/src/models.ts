@@ -13,6 +13,14 @@ export const projectStatusSchema = z.enum([
 ]);
 export type ProjectStatus = z.infer<typeof projectStatusSchema>;
 
+/**
+ * Who may open a project's preview. `public`: anyone with its address.
+ * `team`: only people signed in to Zelyq who are members of its team; knowing
+ * the address is not enough.
+ */
+export const previewAccessSchema = z.enum(["public", "team"]);
+export type PreviewAccess = z.infer<typeof previewAccessSchema>;
+
 export const projectSchema = z.object({
   id: z.string(),
   teamId: z.string(),
@@ -32,6 +40,8 @@ export const projectSchema = z.object({
    *  on every device. Null means the team default. */
   modelProvider: z.string().nullable().optional(),
   model: z.string().nullable().optional(),
+  /** Who may open its preview; absent means public, as for every app made before. */
+  previewAccess: previewAccessSchema.optional(),
   /** When the picture on the app's card was taken; null when there is none
    *  yet. Only the app list carries it. */
   thumbnailAt: z.string().datetime().nullable().optional(),
@@ -249,6 +259,7 @@ export const updateProjectSchema = z.object({
    *  provider without a key here is ignored at send time, not refused now. */
   modelProvider: z.string().min(1).max(64).nullable().optional(),
   model: z.string().max(200).nullable().optional(),
+  previewAccess: previewAccessSchema.optional(),
 });
 export type UpdateProjectInput = z.infer<typeof updateProjectSchema>;
 

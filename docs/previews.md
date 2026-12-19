@@ -28,6 +28,42 @@ For a public service, also add the domain to the [Public Suffix List](https://pu
 Browsers then treat every preview as a site of its own, so one customer's preview cannot set
 cookies for another's. It takes weeks to reach browsers, so apply early.
 
+## Private previews
+
+An app's preview can be private: only people signed in to Zelyq who are members of the app's team
+can open it. Knowing its address is not enough. Switch it on the app's page, under **Preview →
+Team members only**. Apps start public, as they always have, unless their template says
+otherwise. Anyone who can change the app may make its preview private; only a team admin can make
+it public again.
+
+The server enforces it, on every request and every live-reload socket:
+
+1. A visitor without a pass who opens the page is sent to Zelyq's own address
+   (`/api/projects/<id>/preview/access`), where their Zelyq session is.
+2. Zelyq checks they are in the app's team and sends them back with a ticket: signed, for this app
+   only, good for one minute and one use.
+3. The preview trades the ticket for a pass: a cookie on the preview's own name
+   (`__Host-zelyq_preview`, HttpOnly, Secure, partitioned so it also works inside the editor's
+   frame). The app's own code never receives it.
+4. Every later request needs the pass, and its person must still be in the team (asked again
+   every 30 seconds). A pass lasts 12 hours; then the visitor goes through Zelyq again, without
+   noticing if they are still signed in.
+
+Anything else (a script, an API call, a socket without a pass) gets `401`, and the app's dev
+server never sees it. Someone outside the team gets nothing at step 2, not even whether the app
+exists. Tickets and passes are signed with the server's encryption key (`ZELYQ_SECRET_KEY`), so
+they work across restarts and across servers that share it.
+
+The sign-in step needs Zelyq's public address (Settings → **Public web address**, or `ZELYQ_PUBLIC_URL`).
+Without one, a private preview only says it is private.
+
+A private preview starts only where Zelyq is the one way in: previews listen on loopback
+(`ZELYQ_PREVIEW_HOST=127.0.0.1`, the default) on this server, and are served by name through a
+preview domain (or not to other machines at all). Starting one is refused, with the reason, when
+its dev server's port could be opened around the check: previews listening on another address,
+previews opened by port (a `{port}` address template, answered by a web server of the machine's
+own), or previews on a remote runtime host.
+
 ## Set it up (Cloudflare DNS)
 
 Once per server. Nothing needs doing again afterwards: the certificate renews by itself.

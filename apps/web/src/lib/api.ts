@@ -1666,6 +1666,7 @@ export const api = {
       description?: string | null;
       modelProvider?: string | null;
       model?: string | null;
+      previewAccess?: "public" | "team";
     },
   ) =>
     request<{ project: Project }>(`/projects/${id}`, {

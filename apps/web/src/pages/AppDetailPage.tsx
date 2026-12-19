@@ -3,6 +3,7 @@ import { roleAtLeast } from "@zelyq/core";
 import {
   ExternalLink,
   Image as ImageIcon,
+  Lock,
   Play,
   Rocket,
   Sparkles,
@@ -547,6 +548,40 @@ function SettingsTab({ projectId }: { projectId: string }) {
                   {
                     onSuccess: () =>
                       toast.success(next ? t("Video generation on") : t("Video generation off")),
+                  },
+                )
+              }
+            />
+          </ul>
+        </Card>
+
+        <Card
+          title={t("Preview")}
+          description={t(
+            "Private: only signed-in members of this team can open the preview. Knowing its address is not enough.",
+          )}
+        >
+          <ul className="flex flex-col divide-y divide-border-default">
+            <Permission
+              icon={<Lock size={16} />}
+              title={t("Team members only")}
+              detail={
+                app.previewAccess === "team" && !canDelete
+                  ? t("Only a team admin can make it public again.")
+                  : t("Off: anyone with the address can open it.")
+              }
+              checked={app.previewAccess === "team"}
+              disabled={
+                !canEdit || update.isPending || (app.previewAccess === "team" && !canDelete)
+              }
+              onChange={(next) =>
+                update.mutate(
+                  { previewAccess: next ? "team" : "public" },
+                  {
+                    onSuccess: () =>
+                      toast.success(
+                        next ? t("The preview is private") : t("The preview is public"),
+                      ),
                   },
                 )
               }

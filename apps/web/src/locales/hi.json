@@ -3927,5 +3927,11 @@
   "Sends {file} to Google Play with {key} from Vault. A build Google Play has taken cannot be taken back from here.": "Vault की {key} से {file} को Google Play पर भेजता है। Google Play द्वारा लिया गया बिल्ड यहाँ से वापस नहीं लिया जा सकता।",
   "Submit": "सबमिट करें",
   "sent a pipeline's build to a store": "पाइपलाइन का बिल्ड स्टोर पर भेजा",
-  "Private: no public address": "निजी: कोई सार्वजनिक पता नहीं"
+  "Private: no public address": "निजी: कोई सार्वजनिक पता नहीं",
+  "Private: only signed-in members of this team can open the preview. Knowing its address is not enough.": "निजी: केवल इस टीम के साइन-इन किए हुए सदस्य प्रीव्यू खोल सकते हैं। उसका पता जानना काफ़ी नहीं है।",
+  "Team members only": "केवल टीम के सदस्य",
+  "Only a team admin can make it public again.": "इसे फिर से सार्वजनिक केवल टीम एडमिन कर सकता है।",
+  "Off: anyone with the address can open it.": "बंद: जिसके पास पता है, वह इसे खोल सकता है।",
+  "The preview is private": "प्रीव्यू निजी है",
+  "The preview is public": "प्रीव्यू सार्वजनिक है"
 }

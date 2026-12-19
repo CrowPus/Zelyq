@@ -111,6 +111,11 @@ import { SshSession } from "./services/pipelines/ssh.js";
 import { statusGuard } from "./services/pipelines/status.js";
 import { ToolService } from "./services/pipelines/tools.js";
 import { PipelineTriggerService } from "./services/pipelines/triggers.js";
+import {
+  guardPrivatePreviews,
+  PreviewAccess,
+  privatePreviewProblem,
+} from "./services/preview-access.js";
 import { makePreviewEnvResolver } from "./services/preview-env.js";
 import { PreviewHealth, watchPreviewHealth } from "./services/preview-health.js";
 import { PreviewIdle } from "./services/preview-idle.js";
@@ -120,7 +125,7 @@ import { ProjectBackendService } from "./services/project-backend.js";
 import { ProjectVariableService } from "./services/project-variables.js";
 import { ProjectService } from "./services/projects.js";
 import { resolveSecretKey, SecretBox } from "./services/secrets.js";
-import { SettingsService } from "./services/settings.js";
+import { publicAddress, SettingsService } from "./services/settings.js";
 import { SkillReviewer } from "./services/skill-review.js";
 import { SkillUploadService } from "./services/skill-uploads.js";
 import { SpeechService } from "./services/speech.js";
@@ -254,9 +259,16 @@ export async function buildServer(config: ServerConfig): Promise<ZelyqServer> {
         log: (message) => app.log.info(message),
       })
     : null;
-  const runtime = appSleep
-    ? wakingRuntime(createRuntimeDriver(config.runtime), appSleep)
-    : createRuntimeDriver(config.runtime);
+  const runtime = guardPrivatePreviews(
+    appSleep
+      ? wakingRuntime(createRuntimeDriver(config.runtime), appSleep)
+      : createRuntimeDriver(config.runtime),
+    {
+      project: (projectId) => store.projects.findById(projectId),
+      // The preview address as it is now: the preview domain can be set at any time.
+      problem: () => privatePreviewProblem(config.runtime, previewTemplate),
+    },
+  );
   const agent = new AgentClient(config.agentUrl);
   // The agent reads an app's files itself: it is woken before the agent is sent to it.
   if (appSleep) agent.beforeProject = (projectId) => appSleep.ensureAwake(projectId);
@@ -669,8 +681,19 @@ export async function buildServer(config: ServerConfig): Promise<ZelyqServer> {
     settings: store.settings,
     log: { info: (message) => app.log.info(message), error: (e, m) => app.log.error(e, m) },
   });
+  // Private previews: who may open one is checked here, on every request.
+  const previewAccess = new PreviewAccess(secrets, {
+    isMember: async (userId, projectId) => {
+      const project = await store.projects.findById(projectId);
+      return Boolean(project && (await store.teams.roleOf(project.teamId, userId)));
+    },
+    appAddress: async () =>
+      publicAddress(await settings.value("publicUrl").catch(() => "")) ??
+      (config.publicUrl ? publicAddress(config.publicUrl) : null),
+  });
   await registerPreviewProxy(app, {
     router: previewRouter,
+    access: previewAccess,
     ...(config.runtime.kind === "remote" ? {} : { idle: previewIdle }),
   });
   const supabaseConnections = new SupabaseConnectionService(store, secrets, access, {
@@ -1130,6 +1153,7 @@ export async function buildServer(config: ServerConfig): Promise<ZelyqServer> {
     maintenance: messages,
     previewUrlTemplate: () => previewTemplate,
     idle: previewIdle,
+    previewAccess,
   });
   registerSupabaseConnectionRoutes(app, {
     supabase: supabaseConnections,
