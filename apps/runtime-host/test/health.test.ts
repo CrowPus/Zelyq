@@ -3,7 +3,7 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
-import { RemoteRuntimeDriver } from "@zelyq/runtime";
+import { RemoteRuntimeDriver, RUNTIME_CONTRACT_CAPABILITY } from "@zelyq/runtime";
 import { buildHost } from "../src/app.js";
 
 test("a host still setting up answers health at once, as provisioning, and is reported up", async () => {
@@ -40,7 +40,11 @@ test("a host still setting up answers health at once, as provisioning, and is re
     const health = await remote.health();
     assert.equal(health.ok, true);
     assert.equal(health.provisioning, true);
-    assert.deepEqual(health.capabilities, []);
+    assert.deepEqual(
+      health.capabilities,
+      [RUNTIME_CONTRACT_CAPABILITY],
+      "Node.js stacks need not wait for uv",
+    );
     assert.ok(Date.now() - started < 15_000, "answered without waiting for the setup");
     await remote.dispose();
   } finally {

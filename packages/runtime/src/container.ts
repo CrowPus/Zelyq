@@ -24,7 +24,9 @@ import {
   managedCapabilities,
   managedStatus,
   managedUnsupported,
+  needsPython,
   prepareManagedRuntime,
+  RUNTIME_CONTRACT_CAPABILITY,
   readRuntimeManifest,
 } from "./managed.js";
 import { allocatePort, previewUrl, releasePort } from "./ports.js";
@@ -494,7 +496,7 @@ export class ContainerRuntimeDriver implements RuntimeDriver {
         (egressStatus ? ` · ${egressStatus}` : "") +
         (sandboxStatus ? ` · ${sandboxStatus}` : ""),
       version: process.version,
-      capabilities: await this.managedCapabilities(),
+      capabilities: [RUNTIME_CONTRACT_CAPABILITY, ...(await this.managedCapabilities())],
     };
   }
 
@@ -770,7 +772,10 @@ export class ContainerRuntimeDriver implements RuntimeDriver {
 
       const manifest = await readRuntimeManifest(this, projectId);
       if (manifest) {
-        if (!(await this.managedCapabilities()).includes(MANAGED_CAPABILITY)) {
+        if (
+          needsPython(manifest) &&
+          !(await this.managedCapabilities()).includes(MANAGED_CAPABILITY)
+        ) {
           // Zelyq's own sandbox image carries uv, so this only happens on an
           // image the operator chose. Naming it is the useful thing to say —
           // the fix is in their Dockerfile, not on this host.

@@ -20,11 +20,29 @@ const command = z
   })
   .strict();
 
+/**
+ * The stacks the managed runtime runs, and the toolchain each one needs on the
+ * host beyond Node.js. A Python stack cannot start where `uv` is missing; a
+ * Node.js one must not be refused for it.
+ */
+export const RUNTIME_STACKS = {
+  "react-fastapi": { toolchain: "python" },
+  fastapi: { toolchain: "python" },
+  nestjs: { toolchain: "node" },
+} as const;
+export type RuntimeStack = keyof typeof RUNTIME_STACKS;
+
 export const projectRuntimeSchema = z
   .object({
     version: z.literal(1),
-    stack: z.literal("react-fastapi"),
+    stack: z.enum(Object.keys(RUNTIME_STACKS) as [RuntimeStack, ...RuntimeStack[]]),
     install: z.array(command).min(1).max(8),
+    /**
+     * A backend, optionally followed by a frontend. With a frontend, the
+     * frontend is what the browser opens and the backend listens on a private
+     * port. Without one, the backend itself is the preview (its health page and
+     * API docs, for an API-only stack).
+     */
     services: z
       .array(
         z
@@ -36,10 +54,13 @@ export const projectRuntimeSchema = z
           })
           .strict(),
       )
-      .length(2)
+      .min(1)
+      .max(2)
       .refine(
-        (services) => services[0]?.id === "backend" && services[1]?.id === "frontend",
-        "Declare backend then frontend",
+        (services) =>
+          services[0]?.id === "backend" &&
+          (services.length === 1 || services[1]?.id === "frontend"),
+        "Declare backend, then optionally frontend",
       ),
     /**
      * Brought up to date before the API starts, but only for a database the

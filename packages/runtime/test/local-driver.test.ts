@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { after, test } from "node:test";
 import { announcedPort, LocalRuntimeDriver } from "../src/local.js";
-import { resetManagedCapabilities } from "../src/managed.js";
+import { RUNTIME_CONTRACT_CAPABILITY, resetManagedCapabilities } from "../src/managed.js";
 import { previewUrl, waitForPort } from "../src/ports.js";
 
 const workspaceDir = path.join(os.tmpdir(), `zelyq-local-driver-${Date.now()}`);
@@ -607,7 +607,11 @@ test("Python capability is reported from the environment commands actually run i
     });
     const health = await blind.health();
     assert.ok(health.ok, "a host without Python is healthy, just not Python-capable");
-    assert.deepEqual(health.capabilities, [], "no toolchain means no capability claim");
+    assert.deepEqual(
+      health.capabilities,
+      [RUNTIME_CONTRACT_CAPABILITY],
+      "no toolchain means no Python claim; Node.js stacks still run",
+    );
     await blind.dispose();
   } finally {
     process.env.PATH = originalPath;
