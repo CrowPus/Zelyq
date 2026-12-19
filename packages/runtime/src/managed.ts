@@ -544,6 +544,9 @@ const sensitive = Object.values(backend).filter(v => typeof v === 'string' && v.
 // on a private port behind it. Without one (an API-only stack), the backend is
 // the preview itself and takes the preview's port and host.
 const hasFrontend = manifest.services.some(s => s.id === 'frontend');
+// The user that may change tables is for the database update alone, as in a
+// deploy: the running app gets the one that can only read and write rows.
+const appEnv = Object.fromEntries(Object.entries(backend).filter(([k]) => !k.endsWith('MIGRATE_URL')));
 const children = [];
 const state = { services: manifest.services.map(s => ({ id: s.id, status: 'starting', lastError: null })) };
 let ending = false;
@@ -625,7 +628,7 @@ for (const service of manifest.services) {
   // PORT and HOST are the service's own, so an app that reads PORT (as every
   // starter does) listens where it is checked, not on the frontend's port.
   const env = service.id === 'backend'
-    ? { ...base, ...backend, ZELYQ_DATA_DIR: path.join(root, '.runtime-data'), PORT: String(port), HOST: host }
+    ? { ...base, ...appEnv, ZELYQ_DATA_DIR: path.join(root, '.runtime-data'), PORT: String(port), HOST: host }
     : { ...base, ZELYQ_API_TARGET: 'http://127.0.0.1:' + backendPort, PORT: String(port), HOST: host };
   const child = spawn(argv[0], argv.slice(1), { cwd: path.resolve(root, service.cwd), env, detached: true, stdio: ['ignore', 'pipe', 'pipe'] });
   children.push(child);

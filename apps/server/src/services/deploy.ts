@@ -21,6 +21,7 @@ import {
   type EnvironmentUpdate,
   environmentInputSchema,
   environmentUpdateSchema,
+  NEW_POSTGRES_MAJOR,
   NO_DEPLOY_OPTIONS,
   newId,
   type PipelineActor,
@@ -29,6 +30,7 @@ import {
   ZelyqError,
 } from "@zelyq/core";
 import type { DeployEnvironmentRow, DeploymentRow, RunnerRow, Store } from "@zelyq/db";
+import { postgresDataPath, postgresImage, postgresSetupScript } from "@zelyq/runtime";
 import type { AccessControl } from "./access.js";
 import { inspectScript, planBuild, readInspection } from "./build-detect.js";
 import { Masker } from "./pipelines/mask.js";
@@ -863,7 +865,9 @@ export class DeployService {
     if ("error" in variables) return fail(variables.error);
     const options = deployOptionsOf(deployment.options);
     // A database beside the app: its address is one more variable, masked like the rest.
-    let database: { container: string; password: string } | null = null;
+    let database: AppDatabase | null = null;
+    // Only the database update gets the user that may change tables.
+    let migrateUrl: string | null = null;
     if (options.database) {
       if (variables.values.DATABASE_URL) {
         request.onLine(
@@ -872,12 +876,19 @@ export class DeployService {
         );
       } else {
         database = await this.appDatabase(environment, app);
-        variables.values.DATABASE_URL = `postgres://app:${database.password}@${database.container}:5432/app`;
+        const urls = appDatabaseUrls(database);
+        variables.values.DATABASE_URL = urls.url;
+        migrateUrl = urls.migrateUrl;
       }
     }
     const masker = new Masker([
       ...Object.values(variables.values),
-      ...(database ? [database.password] : []),
+      ...(database
+        ? [database.password, database.ownerPassword, database.appPassword].filter(
+            (value): value is string => Boolean(value),
+          )
+        : []),
+      ...(migrateUrl ? [migrateUrl] : []),
     ]);
     const out = masker.fork();
     const err = masker.fork();
@@ -918,9 +929,7 @@ export class DeployService {
           "system",
           `Starting ${app}'s database on ${runner.name} (its data is kept).`,
         );
-        const ready = await sh(
-          databaseScript(database.container, database.password, `${environment.name}/${app}`),
-        );
+        const ready = await sh(appDatabaseScript(database, `${environment.name}/${app}`));
         if (ready.code !== 0) return fail(`${app}'s database did not start on ${runner.name}.`);
       }
 
@@ -1023,7 +1032,10 @@ export class DeployService {
         }
       } else if (options.migrate) {
         request.onLine("system", `Updating the database: ${options.migrate}`);
-        const env = Object.entries(variables.values);
+        const env = Object.entries({
+          ...variables.values,
+          ...(migrateUrl ? { DATABASE_MIGRATE_URL: migrateUrl } : {}),
+        });
         const migrated = await sh(
           [
             ...env.map(([k, v]) => `export ${k}=${sq(v)}`),
@@ -1338,19 +1350,25 @@ export class DeployService {
       : null;
   }
 
-  /** The app's own database: its container, and a password made once and kept encrypted. */
-  private async appDatabase(
-    environment: DeployEnvironmentRow,
-    app: string,
-  ): Promise<{ container: string; password: string }> {
+  /**
+   * The app's own database: its container, its version and passwords made once
+   * and kept encrypted. One made before 18 is read back as it was, and stays so.
+   */
+  private async appDatabase(environment: DeployEnvironmentRow, app: string): Promise<AppDatabase> {
     const container = `zelyq-db-${environment.name}-${app}`;
     const own = await this.store.deploy.apps.find(environment.id, app);
     if (own?.database) {
-      const stored = this.box.decrypt(own.database);
-      const password = stored ? (JSON.parse(stored) as { password?: string }).password : undefined;
-      if (password) return { container, password };
+      const stored = storedAppDatabase(container, this.box.decrypt(own.database));
+      if (stored) return stored;
     }
-    const password = randomBytes(24).toString("hex");
+    const password = () => randomBytes(24).toString("hex");
+    const database: AppDatabase = {
+      container,
+      major: NEW_POSTGRES_MAJOR,
+      password: password(),
+      ownerPassword: password(),
+      appPassword: password(),
+    };
     if (!own) {
       await this.store.deploy.apps.save({
         id: newId("deployApp"),
@@ -1366,9 +1384,17 @@ export class DeployService {
     await this.store.deploy.apps.setDatabase(
       environment.id,
       app,
-      this.box.encrypt(JSON.stringify({ kind: "postgres", password })),
+      this.box.encrypt(
+        JSON.stringify({
+          kind: "postgres",
+          major: database.major,
+          password: database.password,
+          ownerPassword: database.ownerPassword,
+          appPassword: database.appPassword,
+        }),
+      ),
     );
-    return { container, password };
+    return database;
   }
 
   /**
@@ -2530,10 +2556,133 @@ export function keptFolder(environment: string, app: string, name: string): stri
 }
 
 /**
+ * An app's database as Zelyq keeps it.
+ *
+ * Databases made before PostgreSQL 18 have one user, `app`, which owns
+ * everything, and no recorded version: they are 16, and stay exactly as they
+ * are. From 18 a database has a migration user that owns the tables and an
+ * app user that can only read and write rows, and its version is recorded.
+ */
+export interface AppDatabase {
+  container: string;
+  major: number;
+  /** 16: the `app` user's password. 18 on: the superuser's, used only to set it up. */
+  password: string;
+  ownerPassword?: string;
+  appPassword?: string;
+}
+
+/** What is stored for an app's database, read back; null when there is none. */
+export function storedAppDatabase(container: string, json: string | null): AppDatabase | null {
+  if (!json) return null;
+  let value: Partial<AppDatabase>;
+  try {
+    value = JSON.parse(json) as Partial<AppDatabase>;
+  } catch {
+    return null;
+  }
+  if (!value.password) return null;
+  if (typeof value.major !== "number" || !value.ownerPassword || !value.appPassword) {
+    return { container, major: 16, password: value.password };
+  }
+  return {
+    container,
+    major: value.major,
+    password: value.password,
+    ownerPassword: value.ownerPassword,
+    appPassword: value.appPassword,
+  };
+}
+
+/** The address the app connects to, and the one only its database update gets. */
+export function appDatabaseUrls(database: AppDatabase): { url: string; migrateUrl: string | null } {
+  const at = `${database.container}:5432/app`;
+  if (!database.ownerPassword || !database.appPassword) {
+    return { url: `postgres://app:${database.password}@${at}`, migrateUrl: null };
+  }
+  return {
+    url: `postgres://app_user:${database.appPassword}@${at}`,
+    migrateUrl: `postgres://app_owner:${database.ownerPassword}@${at}`,
+  };
+}
+
+/** How the app's database is started: as it always was for 16, with two users from 18. */
+export function appDatabaseScript(database: AppDatabase, owner: string): string {
+  if (!database.ownerPassword || !database.appPassword) {
+    return databaseScript(database.container, database.password, owner);
+  }
+  return twoUserDatabaseScript(database, owner);
+}
+
+/**
+ * Starts an app's database from 18 on: once, on the app's network, its data in
+ * a volume of its own, then makes sure its two users and their rights are as
+ * they should be.
+ *
+ * A database is never moved to another version here. A container from another
+ * image, or a data folder that another version made, stops the deploy with
+ * what was found, and nothing is changed: an upgrade is something a person
+ * starts, with a backup, never a side effect of shipping code.
+ */
+function twoUserDatabaseScript(database: AppDatabase, owner: string): string {
+  const image = postgresImage(database.major);
+  return [
+    "set -e",
+    `docker network inspect ${NETWORK} >/dev/null 2>&1 || docker network create ${NETWORK} >/dev/null`,
+    `c=${sq(database.container)}`,
+    `img=${sq(image)}`,
+    `want=${sq(String(database.major))}`,
+    `export POSTGRES_PASSWORD=${sq(database.password)}`,
+    `export OWNER_PASSWORD=${sq(database.ownerPassword ?? "")}`,
+    `export APP_PASSWORD=${sq(database.appPassword ?? "")}`,
+    'if docker container inspect "$c" >/dev/null 2>&1; then',
+    `  have=$(docker container inspect -f '{{.Config.Image}}' "$c")`,
+    '  if [ "$have" != "$img" ]; then',
+    '    echo "$c runs $have, not $img. Zelyq does not change a database\'s version during a deploy; nothing was changed." >&2',
+    "    exit 1",
+    "  fi",
+    '  docker start "$c" >/dev/null 2>&1 || true',
+    `  docker network connect ${NETWORK} "$c" >/dev/null 2>&1 || true`,
+    "else",
+    // A data folder another version made is never opened by this one.
+    '  if docker volume inspect "$c-data" >/dev/null 2>&1; then',
+    `    found=$(docker run --rm -v "$c-data:/check:ro" --entrypoint sh "$img" -c 'cat /check/PG_VERSION /check/*/docker/PG_VERSION 2>/dev/null || true')`,
+    "    for v in $found; do",
+    '      if [ "$v" != "$want" ]; then',
+    '        echo "$c-data holds PostgreSQL $v data. Zelyq does not open it with PostgreSQL $want during a deploy; nothing was changed." >&2',
+    "        exit 1",
+    "      fi",
+    "    done",
+    "  fi",
+    [
+      '  docker run -d --name "$c" --restart unless-stopped',
+      `--network ${NETWORK}`,
+      "-e POSTGRES_PASSWORD -e POSTGRES_DB=app",
+      `-v "$c-data:${postgresDataPath(database.major)}"`,
+      "--log-opt max-size=10m --log-opt max-file=3",
+      `--label zelyq.database=${sq(owner)}`,
+      `--label zelyq.database.major=${sq(String(database.major))}`,
+      '"$img" >/dev/null',
+    ].join(" "),
+    "fi",
+    "i=0",
+    'until docker exec "$c" pg_isready -h 127.0.0.1 -U postgres -d app >/dev/null 2>&1; do',
+    "  i=$((i+1))",
+    '  [ "$i" -ge 90 ] && { echo "The database did not start in 90 seconds." >&2; exit 1; }',
+    "  sleep 1",
+    "done",
+    `docker exec -e OWNER_PASSWORD -e APP_PASSWORD "$c" sh -c ${sq(postgresSetupScript(["app"]))}`,
+    "",
+  ].join("\n");
+}
+
+/**
  * Starts the app's Postgres once, on the app's network, with its data kept in
  * a volume of its own, and waits until it answers over TCP (the image's
  * first-run server listens on a socket only, so it is not mistaken for ready).
  * Not labelled as part of the app: replacing a version never touches it.
+ *
+ * The PostgreSQL 16 databases made before 18 still start this way, unchanged.
  */
 export function databaseScript(container: string, password: string, owner: string): string {
   return [
