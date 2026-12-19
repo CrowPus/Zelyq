@@ -27,6 +27,8 @@ export const MANAGED_CAPABILITY = "react-fastapi-v1";
  * older than this only knows the two-service React + FastAPI manifest.
  */
 export const RUNTIME_CONTRACT_CAPABILITY = "managed-runtime-v2";
+/** The host gives a project that asks for one its own PostgreSQL — see preview-database.ts. */
+export const PREVIEW_POSTGRES_CAPABILITY = "preview-postgres-v1";
 
 export function needsPython(manifest: ProjectRuntimeManifest): boolean {
   return RUNTIME_STACKS[manifest.stack].toolchain === "python";
@@ -34,10 +36,12 @@ export function needsPython(manifest: ProjectRuntimeManifest): boolean {
 
 /** What a host must advertise before it is handed this manifest. */
 export function requiredCapabilities(manifest: ProjectRuntimeManifest): string[] {
-  const classic = manifest.stack === "react-fastapi" && manifest.services.length === 2;
+  const classic =
+    manifest.stack === "react-fastapi" && manifest.services.length === 2 && !manifest.database;
   return [
     ...(needsPython(manifest) ? [MANAGED_CAPABILITY] : []),
     ...(classic ? [] : [RUNTIME_CONTRACT_CAPABILITY]),
+    ...(manifest.database ? [PREVIEW_POSTGRES_CAPABILITY] : []),
   ];
 }
 

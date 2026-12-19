@@ -1,0 +1,365 @@
+import { randomBytes } from "node:crypto";
+import fs from "node:fs/promises";
+import path from "node:path";
+import { ZelyqError } from "@zelyq/core";
+import { withManagedLock } from "./managed.js";
+import type { ExecResult } from "./types.js";
+
+/**
+ * A project's own PostgreSQL while it is being built.
+ *
+ * One container per project, never shared: one project's data, users and
+ * load never reach another's. It sits on a network of its own that Docker
+ * marks internal, so nothing on it has a route out, and the only other member
+ * is the project's own container. No port is published, so it cannot be
+ * reached from the host's other networks or the internet either.
+ *
+ * Two databases, `app` for development and `app_test` for tests, so a test
+ * run can empty its tables without touching what someone built by hand. Each
+ * has two users: `app_owner` owns the tables and is what migrations use;
+ * `app_user` is what the app connects as, and can read and write rows but
+ * never create, change or drop a table.
+ *
+ * The data lives in a volume, so it survives the container stopping (when the
+ * preview goes idle), Zelyq restarting, and the container being recreated.
+ * Deleting the project deletes it.
+ */
+
+/**
+ * The major version new preview databases get. The one place it is named:
+ * a database keeps the major it was created with (it is recorded), because a
+ * newer server cannot open an older one's data folder.
+ */
+export const PREVIEW_POSTGRES_MAJOR = 18;
+
+export function postgresImage(major: number): string {
+  return `postgres:${major}-alpine`;
+}
+
+/**
+ * Where the image keeps its data, which is where the volume goes. From 18 the
+ * official image keeps it in a folder named after the major version, under
+ * `/var/lib/postgresql`, and declares that as its volume; a volume on the old
+ * `/var/lib/postgresql/data` would be ignored and the data lost with the
+ * container.
+ */
+export function postgresDataPath(major: number): string {
+  return major >= 18 ? "/var/lib/postgresql" : "/var/lib/postgresql/data";
+}
+
+function safe(projectId: string): string {
+  return projectId.replace(/[^a-zA-Z0-9_.-]/g, "-");
+}
+export function databaseContainerName(projectId: string): string {
+  return `zelyq-db-${safe(projectId)}`;
+}
+export function databaseNetworkName(projectId: string): string {
+  return `zelyq-db-${safe(projectId)}-net`;
+}
+export function databaseVolumeName(projectId: string): string {
+  return `zelyq-db-${safe(projectId)}-data`;
+}
+
+export interface DatabaseCredentials {
+  /** The major version this database was created with. */
+  major: number;
+  superuserPassword: string;
+  ownerPassword: string;
+  appPassword: string;
+}
+
+/** The variables a project's commands and preview get. */
+export function databaseEnv(
+  host: string,
+  credentials: DatabaseCredentials,
+): Record<string, string> {
+  const url = (user: string, password: string, database: string) =>
+    `postgresql://${user}:${password}@${host}:5432/${database}`;
+  return {
+    DATABASE_ENGINE: "postgresql",
+    DATABASE_URL: url("app_user", credentials.appPassword, "app"),
+    DATABASE_MIGRATE_URL: url("app_owner", credentials.ownerPassword, "app"),
+    TEST_DATABASE_URL: url("app_user", credentials.appPassword, "app_test"),
+    TEST_DATABASE_MIGRATE_URL: url("app_owner", credentials.ownerPassword, "app_test"),
+  };
+}
+
+/**
+ * The preview database's variables on top of `env`. A project someone has
+ * connected to a database of their own (its `DATABASE_URL` is already set)
+ * keeps it: only the test database is added, so tests still never touch it.
+ */
+export function withDatabaseEnv(
+  env: Record<string, string>,
+  database: Record<string, string>,
+): Record<string, string> {
+  if (env.DATABASE_URL) {
+    return {
+      ...env,
+      TEST_DATABASE_URL: database.TEST_DATABASE_URL!,
+      TEST_DATABASE_MIGRATE_URL: database.TEST_DATABASE_MIGRATE_URL!,
+    };
+  }
+  return { ...env, ...database };
+}
+
+/**
+ * Creates the users and databases, and settles who may do what. Safe to run
+ * every time the container starts: everything is created only if missing,
+ * and the grants say the same thing again. Passwords arrive in the
+ * environment, never in the script or on a command line.
+ */
+export const SETUP_SCRIPT = `set -eu
+psql -v ON_ERROR_STOP=1 -X -q -U postgres -d postgres -v owner_pw="$OWNER_PASSWORD" -v app_pw="$APP_PASSWORD" <<'SQL'
+SELECT 'CREATE ROLE app_owner' WHERE NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'app_owner')\\gexec
+SELECT 'CREATE ROLE app_user' WHERE NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'app_user')\\gexec
+SELECT format('ALTER ROLE app_owner WITH LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS PASSWORD %L', :'owner_pw')\\gexec
+SELECT format('ALTER ROLE app_user WITH LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS PASSWORD %L', :'app_pw')\\gexec
+SELECT 'CREATE DATABASE app OWNER app_owner' WHERE NOT EXISTS (SELECT FROM pg_database WHERE datname = 'app')\\gexec
+SELECT 'CREATE DATABASE app_test OWNER app_owner' WHERE NOT EXISTS (SELECT FROM pg_database WHERE datname = 'app_test')\\gexec
+SQL
+for db in app app_test; do
+psql -v ON_ERROR_STOP=1 -X -q -U postgres -d "$db" <<'SQL'
+SELECT format('REVOKE ALL ON DATABASE %I FROM PUBLIC', current_database())\\gexec
+SELECT format('GRANT CONNECT, TEMPORARY ON DATABASE %I TO app_user', current_database())\\gexec
+ALTER SCHEMA public OWNER TO app_owner;
+REVOKE ALL ON SCHEMA public FROM PUBLIC;
+GRANT USAGE ON SCHEMA public TO app_user;
+ALTER DEFAULT PRIVILEGES FOR ROLE app_owner GRANT USAGE ON SCHEMAS TO app_user;
+ALTER DEFAULT PRIVILEGES FOR ROLE app_owner GRANT SELECT, INSERT, UPDATE, DELETE, TRUNCATE ON TABLES TO app_user;
+ALTER DEFAULT PRIVILEGES FOR ROLE app_owner GRANT USAGE, SELECT, UPDATE ON SEQUENCES TO app_user;
+GRANT SELECT, INSERT, UPDATE, DELETE, TRUNCATE ON ALL TABLES IN SCHEMA public TO app_user;
+GRANT USAGE, SELECT, UPDATE ON ALL SEQUENCES IN SCHEMA public TO app_user;
+SQL
+done
+`;
+
+export interface PreviewDatabaseOptions {
+  /** Memory the database may use. Default 256m. */
+  memory?: string;
+}
+
+type EngineRun = (
+  args: string[],
+  timeoutMs: number,
+  env?: Record<string, string>,
+) => Promise<ExecResult>;
+
+const READY_TIMEOUT_MS = 90_000;
+
+export class PreviewDatabases {
+  private readonly memory: string;
+  /** Projects whose container this process has joined to their database's network. */
+  private readonly linked = new Set<string>();
+
+  constructor(
+    private readonly engineRun: EngineRun,
+    private readonly workspaceDir: string,
+    private readonly sandboxArgs: () => Promise<string[]>,
+    options: PreviewDatabaseOptions = {},
+  ) {
+    this.memory = options.memory ?? "256m";
+  }
+
+  private credentialsFile(projectId: string): string {
+    // Beside the projects, never in one: a project's code must not read the
+    // superuser's password.
+    return path.join(this.workspaceDir, ".zelyq-databases", `${safe(projectId)}.json`);
+  }
+
+  private async credentials(projectId: string): Promise<DatabaseCredentials> {
+    const file = this.credentialsFile(projectId);
+    const saved = await fs.readFile(file, "utf8").catch(() => null);
+    if (saved) return JSON.parse(saved) as DatabaseCredentials;
+    const password = () => randomBytes(24).toString("base64url");
+    const created: DatabaseCredentials = {
+      major: PREVIEW_POSTGRES_MAJOR,
+      superuserPassword: password(),
+      ownerPassword: password(),
+      appPassword: password(),
+    };
+    await fs.mkdir(path.dirname(file), { recursive: true, mode: 0o700 });
+    await fs.writeFile(file, JSON.stringify(created), { mode: 0o600, flag: "wx" });
+    return created;
+  }
+
+  /** How the container is created: see the class doc for what each part is for. */
+  async runArgs(projectId: string, major: number): Promise<string[]> {
+    return [
+      "run",
+      "--detach",
+      "--name",
+      databaseContainerName(projectId),
+      "--network",
+      databaseNetworkName(projectId),
+      "--label",
+      `zelyq.preview-database=${projectId}`,
+      "--restart",
+      "no",
+      "--memory",
+      this.memory,
+      "--cpus",
+      "1",
+      "--pids-limit",
+      "256",
+      // What the image's entrypoint needs to hand its data folder to the
+      // postgres user and drop to it; nothing else.
+      "--cap-drop",
+      "ALL",
+      ...["CHOWN", "DAC_OVERRIDE", "FOWNER", "SETGID", "SETUID"].flatMap((cap) => [
+        "--cap-add",
+        cap,
+      ]),
+      "--security-opt",
+      "no-new-privileges",
+      "--volume",
+      `${databaseVolumeName(projectId)}:${postgresDataPath(major)}`,
+      // The value travels in the engine's environment, never in argv.
+      "--env",
+      "POSTGRES_PASSWORD",
+      ...(await this.sandboxArgs()),
+      postgresImage(major),
+    ];
+  }
+
+  /**
+   * Make sure the project's database runs and its container can reach it,
+   * and return the variables that point at it. Cheap when it already does.
+   */
+  async ensure(projectId: string, projectContainer: string): Promise<Record<string, string>> {
+    const name = databaseContainerName(projectId);
+    const running = await this.engineRun(
+      ["inspect", "--format", "{{.State.Running}}", name],
+      10_000,
+    );
+    if (running.stdout.trim() === "true" && this.linked.has(projectId)) {
+      return databaseEnv(name, await this.credentials(projectId));
+    }
+    return await withManagedLock(this.workspaceDir, `database-${safe(projectId)}`, async () => {
+      const credentials = await this.credentials(projectId);
+      await this.ensureNetwork(projectId);
+      await this.ensureRunning(projectId, credentials);
+      await this.waitUntilReady(name);
+      const setup = await this.engineRun(
+        [
+          "exec",
+          "--env",
+          "OWNER_PASSWORD",
+          "--env",
+          "APP_PASSWORD",
+          name,
+          "sh",
+          "-c",
+          SETUP_SCRIPT,
+        ],
+        60_000,
+        { OWNER_PASSWORD: credentials.ownerPassword, APP_PASSWORD: credentials.appPassword },
+      );
+      if (setup.exitCode !== 0) this.fail("its users could not be set up", setup);
+      const joined = await this.engineRun(
+        ["network", "connect", databaseNetworkName(projectId), projectContainer],
+        30_000,
+      );
+      if (joined.exitCode !== 0 && !/already exists|already attached/i.test(joined.stderr)) {
+        this.fail("the project could not be connected to it", joined);
+      }
+      this.linked.add(projectId);
+      return databaseEnv(name, credentials);
+    });
+  }
+
+  /** The project's container was recreated: it has to join the network again. */
+  forget(projectId: string): void {
+    this.linked.delete(projectId);
+  }
+
+  /** Stop it, keeping its data, until something needs it again. */
+  async stop(projectId: string): Promise<void> {
+    this.linked.delete(projectId);
+    await this.engineRun(["stop", "--time", "10", databaseContainerName(projectId)], 30_000).catch(
+      () => undefined,
+    );
+  }
+
+  /** The project is gone: so is its database, with its data. */
+  async remove(projectId: string): Promise<void> {
+    this.linked.delete(projectId);
+    await this.engineRun(["rm", "-f", databaseContainerName(projectId)], 60_000).catch(
+      () => undefined,
+    );
+    await this.engineRun(["volume", "rm", "-f", databaseVolumeName(projectId)], 60_000).catch(
+      () => undefined,
+    );
+    await this.engineRun(["network", "rm", databaseNetworkName(projectId)], 30_000).catch(
+      () => undefined,
+    );
+    await fs.rm(this.credentialsFile(projectId), { force: true });
+  }
+
+  private async ensureNetwork(projectId: string): Promise<void> {
+    const network = databaseNetworkName(projectId);
+    const found = await this.engineRun(["network", "inspect", network], 10_000);
+    if (found.exitCode === 0) return;
+    const created = await this.engineRun(
+      [
+        "network",
+        "create",
+        // No route out: only the database and the project's own container are on it.
+        "--internal",
+        "--label",
+        `zelyq.preview-database=${projectId}`,
+        network,
+      ],
+      30_000,
+    );
+    if (created.exitCode !== 0 && !/already exists/i.test(created.stderr)) {
+      this.fail("its network could not be created", created);
+    }
+  }
+
+  private async ensureRunning(projectId: string, credentials: DatabaseCredentials): Promise<void> {
+    const name = databaseContainerName(projectId);
+    const state = await this.engineRun(
+      ["inspect", "--format", "{{.State.Running}} {{.Config.Image}}", name],
+      10_000,
+    );
+    const [running, image] = state.stdout.trim().split(/\s+/);
+    if (state.exitCode === 0 && image === postgresImage(credentials.major)) {
+      if (running === "true") return;
+      const started = await this.engineRun(["start", name], 60_000);
+      if (started.exitCode === 0) return;
+    }
+    // Missing, or made from another image, or would not start: made again.
+    // The data is in the volume, so nothing is lost.
+    await this.engineRun(["rm", "-f", name], 30_000).catch(() => undefined);
+    const created = await this.engineRun(
+      await this.runArgs(projectId, credentials.major),
+      300_000,
+      { POSTGRES_PASSWORD: credentials.superuserPassword },
+    );
+    if (created.exitCode !== 0) this.fail("its container could not be created", created);
+  }
+
+  private async waitUntilReady(name: string): Promise<void> {
+    // Over TCP: on its first start the image runs a temporary server on a
+    // socket only, which must not be mistaken for the real one.
+    const deadline = Date.now() + READY_TIMEOUT_MS;
+    for (;;) {
+      const ready = await this.engineRun(
+        ["exec", name, "pg_isready", "-q", "-h", "127.0.0.1", "-U", "postgres"],
+        10_000,
+      );
+      if (ready.exitCode === 0) return;
+      if (Date.now() > deadline) this.fail("it did not start in 90 seconds", ready);
+      await new Promise((resolve) => setTimeout(resolve, 1000));
+    }
+  }
+
+  private fail(what: string, result: ExecResult): never {
+    const detail = (result.stderr || result.stdout).trim().split("\n")[0] ?? "";
+    throw new ZelyqError(
+      "runtime_unavailable",
+      `The project's database could not start: ${what}${detail ? ` (${detail})` : ""}.`,
+    );
+  }
+}
