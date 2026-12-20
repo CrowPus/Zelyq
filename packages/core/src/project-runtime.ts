@@ -69,6 +69,16 @@ export const projectRuntimeSchema = z
      * never migrated automatically, however this is declared.
      */
     migrate: command.optional(),
+    /**
+     * A PostgreSQL of the project's own while it is being built: a development
+     * database kept between restarts and a separate test database, each with
+     * a migration user that owns the tables and an app user that can only
+     * read and write rows. Only the container runtime provides it.
+     */
+    database: z
+      .object({ engine: z.literal("postgresql") })
+      .strict()
+      .optional(),
     checks: z
       .array(command.extend({ name: z.string().min(1).max(100) }))
       .min(1)

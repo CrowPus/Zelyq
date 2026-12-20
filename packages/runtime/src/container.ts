@@ -25,11 +25,13 @@ import {
   managedStatus,
   managedUnsupported,
   needsPython,
+  PREVIEW_POSTGRES_CAPABILITY,
   prepareManagedRuntime,
   RUNTIME_CONTRACT_CAPABILITY,
   readRuntimeManifest,
 } from "./managed.js";
 import { allocatePort, previewUrl, releasePort } from "./ports.js";
+import { PreviewDatabases, withDatabaseEnv } from "./preview-database.js";
 import { looksOutOfMemory, oomKillCount, outOfMemoryMessage } from "./preview-failure.js";
 import {
   ensureSandbox,
@@ -276,6 +278,8 @@ export interface ContainerOptions {
    * (`ZELYQ_PREVIEWS_SURVIVE_RESTART=true`).
    */
   keepPreviewsOnShutdown?: boolean;
+  /** Memory a project's own PostgreSQL may use (see preview-database.ts). Default 256m. */
+  databaseMemory?: string;
 }
 
 export class ContainerRuntimeDriver implements RuntimeDriver {
@@ -390,6 +394,8 @@ export class ContainerRuntimeDriver implements RuntimeDriver {
    * see `teardownEgressAllowlist` for why this exists at all.
    */
   private egressAllowlistTornDown: Promise<void> | undefined;
+  /** Each project's own PostgreSQL, for a stack that asks for one. */
+  private readonly databases: PreviewDatabases;
 
   constructor(config: RuntimeConfig, options: ContainerOptions = {}) {
     this.local = new LocalRuntimeDriver(config);
@@ -416,6 +422,27 @@ export class ContainerRuntimeDriver implements RuntimeDriver {
     this.egressAllowlist = (options.egressAllowlist ?? [])
       .map((hostname) => hostname.trim())
       .filter(Boolean);
+    this.databases = new PreviewDatabases(
+      (args, timeoutMs, env) => this.engineRun(args, timeoutMs, env),
+      this.workspaceDir,
+      () => sandboxRunArgs(this.sandbox),
+      options.databaseMemory ? { memory: options.databaseMemory } : {},
+    );
+  }
+
+  /**
+   * The project's manifest, if it has a valid one. A broken manifest must not
+   * stop commands from running: the agent fixes it with one.
+   */
+  private async manifestOrNull(projectId: string) {
+    return await readRuntimeManifest(this, projectId).catch(() => null);
+  }
+
+  /** The project's database variables, starting the database if it is not running. */
+  private async databaseFor(projectId: string): Promise<Record<string, string> | null> {
+    const manifest = await this.manifestOrNull(projectId);
+    if (!manifest?.database) return null;
+    return await this.databases.ensure(projectId, containerName(projectId));
   }
 
   /** The address a browser should load a running preview at. */
@@ -496,7 +523,11 @@ export class ContainerRuntimeDriver implements RuntimeDriver {
         (egressStatus ? ` · ${egressStatus}` : "") +
         (sandboxStatus ? ` · ${sandboxStatus}` : ""),
       version: process.version,
-      capabilities: [RUNTIME_CONTRACT_CAPABILITY, ...(await this.managedCapabilities())],
+      capabilities: [
+        RUNTIME_CONTRACT_CAPABILITY,
+        PREVIEW_POSTGRES_CAPABILITY,
+        ...(await this.managedCapabilities()),
+      ],
     };
   }
 
@@ -562,7 +593,11 @@ export class ContainerRuntimeDriver implements RuntimeDriver {
     // project would be silently created inside the container, which reads as
     // an empty directory rather than as the error it is.
     const cwd = containerCwd(options.cwd);
-    const env = agentCommandEnv(options.env);
+    // Tests and migrations the agent runs need the project's database too.
+    const database = await this.databaseFor(projectId);
+    const env = database
+      ? withDatabaseEnv(agentCommandEnv(options.env), database)
+      : agentCommandEnv(options.env);
 
     // Killing `docker exec` stops the client, not the command: it carried on
     // inside the container after a timeout or Stop, still installing or
@@ -597,9 +632,11 @@ export class ContainerRuntimeDriver implements RuntimeDriver {
       // says this before the command starts, so it never runs twice.
       if (result.exitCode !== 0 && containerGone(result.stderr)) {
         this.started.delete(projectId);
+        this.databases.forget(projectId);
         this.containerPort.delete(projectId);
         this.outdated.delete(projectId);
         await this.ensureContainer(projectId, root);
+        if (database) await this.databaseFor(projectId);
         return await run();
       }
       return result;
@@ -613,6 +650,7 @@ export class ContainerRuntimeDriver implements RuntimeDriver {
   async removeProject(projectId: string): Promise<void> {
     await this.stopPreview(projectId).catch(() => undefined);
     await this.withProjectLock(projectId, () => this.destroyContainer(projectId));
+    await this.databases.remove(projectId);
     this.lastFailure.delete(projectId);
     await this.local.removeProject(projectId);
   }
@@ -631,16 +669,19 @@ export class ContainerRuntimeDriver implements RuntimeDriver {
         await this.withProjectLock(projectId, () => this.destroyContainer(projectId)).catch(
           () => undefined,
         );
+        await this.databases.stop(projectId);
       }
       await this.local.dispose();
       return;
     }
     // Sequential on purpose: a machine with many projects should not be asked
     // to tear down fifty containers at once while it is already shutting down.
+    // A project's database stops with it; its data stays in its volume.
     for (const projectId of [...this.started]) {
       await this.withProjectLock(projectId, () => this.destroyContainer(projectId)).catch(
         () => undefined,
       );
+      await this.databases.stop(projectId);
     }
     await this.local.dispose();
   }
@@ -827,6 +868,21 @@ export class ContainerRuntimeDriver implements RuntimeDriver {
       // recreated. Safe: nothing lives in the container's own layer.
       await this.ensureContainer(projectId, root, port);
 
+      // Joined after the container that will run the preview exists: a
+      // recreate leaves the database's network behind.
+      let backendEnv = options.backendEnv ?? {};
+      if (manifest?.database) {
+        try {
+          backendEnv = withDatabaseEnv(
+            backendEnv,
+            await this.databases.ensure(projectId, containerName(projectId)),
+          );
+        } catch (error) {
+          releasePort(port);
+          return this.fail(projectId, (error as Error).message);
+        }
+      }
+
       // Inside the container the server always binds every interface; it is
       // `--publish` above, not this flag, that decides what the host can
       // reach. Binding `previewBindHost` here would tell the process to listen
@@ -839,7 +895,7 @@ export class ContainerRuntimeDriver implements RuntimeDriver {
         ...previewCommandEnv(agentCommandEnv(options.env)),
         PORT: String(port),
         HOST: "0.0.0.0",
-        ...(manifest ? { ZELYQ_BACKEND_ENV: JSON.stringify(options.backendEnv ?? {}) } : {}),
+        ...(manifest ? { ZELYQ_BACKEND_ENV: JSON.stringify(backendEnv) } : {}),
       };
 
       // The container's count of processes the kernel killed for memory, before this start:
@@ -966,6 +1022,15 @@ export class ContainerRuntimeDriver implements RuntimeDriver {
         releasePort(record.port);
       }
       await clearPreviewRecord(this.workspaceDir, projectId);
+      // A preview stops when someone stops it or it goes idle; its database
+      // stops too, keeping its data, and starts again with whatever needs it
+      // next. Not while one of this process's commands (a test run) uses it.
+      if (
+        !this.commandsRunning.has(projectId) &&
+        (await this.manifestOrNull(projectId))?.database
+      ) {
+        await this.databases.stop(projectId);
+      }
       // A container kept on an older image is not removed here: a command
       // may still be running in it. The next preview start replaces it, and
       // so does the next process, now that no preview runs in it.
@@ -1260,6 +1325,9 @@ export class ContainerRuntimeDriver implements RuntimeDriver {
     // harmlessly finding it already done, rather than recreating twice.
     await this.withProjectLock(projectId, async () => {
       if (this.hasWhatWeNeed(projectId, publishPort)) return;
+      // Whatever container comes out of this — made here, or adopted from the
+      // other half of Zelyq — has to join the database's network again.
+      this.databases.forget(projectId);
 
       // Before anything else that could create a container: `runArgs` reads
       // `resolvedImage`, which this is what sets.
@@ -1377,6 +1445,7 @@ export class ContainerRuntimeDriver implements RuntimeDriver {
     ) {
       this.outdated.delete(projectId);
       this.started.delete(projectId);
+      this.databases.forget(projectId);
       this.containerPort.delete(projectId);
       return;
     }
@@ -1983,6 +2052,7 @@ export class ContainerRuntimeDriver implements RuntimeDriver {
 
   private async destroyContainer(projectId: string): Promise<void> {
     this.started.delete(projectId);
+    this.databases.forget(projectId);
     this.outdated.delete(projectId);
     this.containerPort.delete(projectId);
     await this.engineRun(["rm", "-f", containerName(projectId)], 60_000);

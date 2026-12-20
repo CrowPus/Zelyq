@@ -303,6 +303,7 @@ Migrations run automatically when the server boots.
 | `ZELYQ_RUNTIME_TOKEN` | — | Bearer token for the runtime host. |
 | `ZELYQ_CONTAINER_IMAGE` | `zelyq/sandbox:node22-python311-2` (built on first use) | Image agent commands run in, for `container`. The default is `node:22-bookworm-slim` plus git, curl, ca-certificates and ssh — see `docker/sandbox.Dockerfile`. Any image you name here must contain git, or per-turn commits and pushes cannot work. |
 | `ZELYQ_CONTAINER_MEMORY` | `2g` | Memory ceiling per project container. |
+| `ZELYQ_PREVIEW_DATABASE_MEMORY` | `256m` | Memory ceiling for a project's own PostgreSQL, for a stack that has one. See [stacks](stacks.md). |
 | `ZELYQ_CONTAINER_CPUS` | `2` | CPU ceiling per project container. |
 | `ZELYQ_CONTAINER_ENGINE` | `docker` | The engine binary. `podman` works as a drop-in. |
 | `ZELYQ_PREVIEWS_SURVIVE_RESTART` | `false` | `true` leaves project containers and their previews running when Zelyq stops, and the next start picks them up, so a deploy or restart does not take everyone's preview down. Off, closing Zelyq stops them, which suits one person's machine. A preview on an older sandbox image keeps running and moves to the new image the next time it stops or restarts. |
