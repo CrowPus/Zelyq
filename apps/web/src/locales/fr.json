@@ -1935,6 +1935,8 @@
   "Quiet until": "Silence jusqu’à",
   "Re-extract": "Extraire à nouveau",
   "React + Python backend": "React + backend Python",
+  "NestJS API": "API NestJS",
+  "A NestJS API on its own PostgreSQL, with migrations, background jobs and tests ready.": "Une API NestJS avec sa propre base PostgreSQL, avec migrations, tâches en arrière-plan et tests prêts.",
   "React + Vite": "React + Vite",
   "React 19, TypeScript, Vite, and Tailwind CSS v4. The default starting point.": "React 19, TypeScript, Vite et Tailwind CSS v4. Le point de départ par défaut.",
   "React Native + TypeScript with Expo Router and NativeWind. The preview runs in your browser via Expo web — no Xcode or Android SDK needed. Device and store builds are a separate step.": "React Native + TypeScript avec Expo Router et NativeWind. L’aperçu tourne dans votre navigateur via Expo web — pas besoin de Xcode ni du SDK Android. Les builds pour appareils et stores sont une étape séparée.",

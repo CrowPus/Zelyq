@@ -1935,6 +1935,8 @@
   "Quiet until": "おやすみ終了",
   "Re-extract": "再抽出",
   "React + Python backend": "React + Python バックエンド",
+  "NestJS API": "NestJS API",
+  "A NestJS API on its own PostgreSQL, with migrations, background jobs and tests ready.": "専用の PostgreSQL を備えた NestJS API。マイグレーション、バックグラウンドジョブ、テストがすぐに使えます。",
   "React + Vite": "React + Vite",
   "React 19, TypeScript, Vite, and Tailwind CSS v4. The default starting point.": "React 19、TypeScript、Vite、Tailwind CSS v4。既定の出発点です。",
   "React Native + TypeScript with Expo Router and NativeWind. The preview runs in your browser via Expo web — no Xcode or Android SDK needed. Device and store builds are a separate step.": "Expo Router と NativeWind を使った React Native + TypeScript。プレビューは Expo web でブラウザー上で動くので、Xcode も Android SDK も不要です。端末やストア向けのビルドは別のステップです。",

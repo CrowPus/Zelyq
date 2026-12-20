@@ -10,16 +10,16 @@ A NestJS API with its own PostgreSQL, migrations, background jobs and tests.
 
 ## Commands
 
-| Command | What it does |
-| --- | --- |
-| `npm run dev` | The API and the job worker, reloading on change |
-| `npm run db:migrate` | Builds, then brings the database up to date |
-| `npm run db:new -- name` | A new SQL migration in `migrations/` |
-| `npm test` | The tests, on the test database |
-| `npm run typecheck`, `npm run lint`, `npm run format` | Types, lint, formatting |
-| `npm run build` | Compiles to `dist/` |
-| `npm start`, `npm run worker` | The built API, and the built worker on its own |
-| `npm run check` | Everything Zelyq checks |
+| Command                                               | What it does                                    |
+| ----------------------------------------------------- | ----------------------------------------------- |
+| `npm run dev`                                         | The API and the job worker, reloading on change |
+| `npm run db:migrate`                                  | Builds, then brings the database up to date     |
+| `npm run db:new -- name`                              | A new SQL migration in `migrations/`            |
+| `npm test`                                            | The tests, on the test database                 |
+| `npm run typecheck`, `npm run lint`, `npm run format` | Types, lint, formatting                         |
+| `npm run build`                                       | Compiles to `dist/`                             |
+| `npm start`, `npm run worker`                         | The built API, and the built worker on its own  |
+| `npm run check`                                       | Everything Zelyq checks                         |
 
 ## Settings
 
@@ -29,11 +29,11 @@ Zelyq they are set for you, and secrets come from Vault.
 
 ## Three database users
 
-| User | Variable | May |
-| --- | --- | --- |
+| User           | Variable               | May                                                    |
+| -------------- | ---------------------- | ------------------------------------------------------ |
 | Migration user | `DATABASE_MIGRATE_URL` | Own and change tables. Only `npm run migrate` uses it. |
-| App user | `DATABASE_URL` | Read and write rows, add jobs. Never change a table. |
-| Jobs user | `JOBS_DATABASE_URL` | Work the job queue. Cannot see the app's tables. |
+| App user       | `DATABASE_URL`         | Read and write rows, add jobs. Never change a table.   |
+| Jobs user      | `JOBS_DATABASE_URL`    | Work the job queue. Cannot see the app's tables.       |
 
 `migrate` creates and upgrades the app's tables and the queue's, and sets what
 each user may do. Nothing changes a table while the app runs.
