@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { postgresSetupScript } from "@zelyq/runtime";
 import {
   type AppDatabase,
   appDatabaseScript,
@@ -21,6 +22,7 @@ test("a database made before 18 is read back as PostgreSQL 16 with its one user"
   assert.deepEqual(appDatabaseUrls(legacy!), {
     url: `postgres://app:pw@${container}:5432/app`,
     migrateUrl: null,
+    jobsUrl: null,
   });
 });
 
@@ -56,7 +58,43 @@ test("the app connects as the user that cannot change tables; only the update ge
   assert.deepEqual(appDatabaseUrls(fresh), {
     url: `postgres://app_user:app-pw@${container}:5432/app`,
     migrateUrl: `postgres://app_owner:owner-pw@${container}:5432/app`,
+    jobsUrl: null,
   });
+});
+
+const withJobs: AppDatabase = { ...fresh, jobsPassword: "jobs-pw" };
+
+test("a database made now also has the jobs user, and it is kept with the others", () => {
+  const stored = storedAppDatabase(
+    container,
+    JSON.stringify({ kind: "postgres", ...withJobs, container: undefined }),
+  );
+  assert.deepEqual(stored, withJobs);
+  assert.equal(
+    appDatabaseUrls(withJobs).jobsUrl,
+    `postgres://app_jobs:jobs-pw@${container}:5432/app`,
+  );
+  const script = appDatabaseScript(withJobs, "production/shop");
+  assert.match(script, /CREATE ROLE app_jobs/);
+  assert.match(script, /GRANT CONNECT ON DATABASE %I TO app_jobs/);
+  assert.match(script, /docker exec -e OWNER_PASSWORD -e APP_PASSWORD -e JOBS_PASSWORD "\$c"/);
+});
+
+test("an 18 database made before the jobs user is set up exactly as it was", () => {
+  const before = appDatabaseScript(fresh, "production/shop");
+  assert.doesNotMatch(before, /app_jobs|JOBS_PASSWORD/);
+  // The jobs user changes only its password line and the setup it runs.
+  const quoted = (value: string) => `'${value.replaceAll("'", "'\\''")}'`;
+  const now = appDatabaseScript(withJobs, "production/shop");
+  assert.equal(
+    now
+      .replace("export JOBS_PASSWORD='jobs-pw'\n", "")
+      .replace(
+        `-e JOBS_PASSWORD "$c" sh -c ${quoted(postgresSetupScript(["app"], { jobs: true }))}`,
+        `"$c" sh -c ${quoted(postgresSetupScript(["app"]))}`,
+      ),
+    before,
+  );
 });
 
 test("an 18 database: its own data folder, its version on its label, its users set up", () => {
