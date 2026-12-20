@@ -47,17 +47,27 @@ export function postgresDataPath(major: number): string {
   return major >= 18 ? "/var/lib/postgresql" : "/var/lib/postgresql/data";
 }
 
-function safe(projectId: string): string {
-  return projectId.replace(/[^a-zA-Z0-9_.-]/g, "-");
+/**
+ * A project id as it may appear in a container, network or volume name and a
+ * file name: letters, digits, `_` and `-` only (Zelyq's are `prj_` and hex).
+ * Anything else is refused rather than rewritten, so no id can make a name
+ * that means something else to the engine, the shell or the file system.
+ */
+const PROJECT_ID = /^[A-Za-z0-9_-]{1,128}$/;
+export function checkedProjectId(projectId: string): string {
+  if (!PROJECT_ID.test(projectId)) {
+    throw new ZelyqError("bad_request", "A project id has only letters, digits, _ and -.");
+  }
+  return projectId;
 }
 export function databaseContainerName(projectId: string): string {
-  return `zelyq-db-${safe(projectId)}`;
+  return `zelyq-db-${checkedProjectId(projectId)}`;
 }
 export function databaseNetworkName(projectId: string): string {
-  return `zelyq-db-${safe(projectId)}-net`;
+  return `zelyq-db-${checkedProjectId(projectId)}-net`;
 }
 export function databaseVolumeName(projectId: string): string {
-  return `zelyq-db-${safe(projectId)}-data`;
+  return `zelyq-db-${checkedProjectId(projectId)}-data`;
 }
 
 export interface DatabaseCredentials {
@@ -164,7 +174,13 @@ export class PreviewDatabases {
   private credentialsFile(projectId: string): string {
     // Beside the projects, never in one: a project's code must not read the
     // superuser's password.
-    return path.join(this.workspaceDir, ".zelyq-databases", `${safe(projectId)}.json`);
+    const folder = path.resolve(this.workspaceDir, ".zelyq-databases");
+    const file = path.resolve(folder, `${checkedProjectId(projectId)}.json`);
+    // Directly in that folder, whatever the id: never above it or elsewhere.
+    if (path.dirname(file) !== folder) {
+      throw new ZelyqError("bad_request", "A project id has only letters, digits, _ and -.");
+    }
+    return file;
   }
 
   private async credentials(projectId: string): Promise<DatabaseCredentials> {
@@ -235,37 +251,41 @@ export class PreviewDatabases {
     if (running.stdout.trim() === "true" && this.linked.has(projectId)) {
       return databaseEnv(name, await this.credentials(projectId));
     }
-    return await withManagedLock(this.workspaceDir, `database-${safe(projectId)}`, async () => {
-      const credentials = await this.credentials(projectId);
-      await this.ensureNetwork(projectId);
-      await this.ensureRunning(projectId, credentials);
-      await this.waitUntilReady(name);
-      const setup = await this.engineRun(
-        [
-          "exec",
-          "--env",
-          "OWNER_PASSWORD",
-          "--env",
-          "APP_PASSWORD",
-          name,
-          "sh",
-          "-c",
-          SETUP_SCRIPT,
-        ],
-        60_000,
-        { OWNER_PASSWORD: credentials.ownerPassword, APP_PASSWORD: credentials.appPassword },
-      );
-      if (setup.exitCode !== 0) this.fail("its users could not be set up", setup);
-      const joined = await this.engineRun(
-        ["network", "connect", databaseNetworkName(projectId), projectContainer],
-        30_000,
-      );
-      if (joined.exitCode !== 0 && !/already exists|already attached/i.test(joined.stderr)) {
-        this.fail("the project could not be connected to it", joined);
-      }
-      this.linked.add(projectId);
-      return databaseEnv(name, credentials);
-    });
+    return await withManagedLock(
+      this.workspaceDir,
+      `database-${checkedProjectId(projectId)}`,
+      async () => {
+        const credentials = await this.credentials(projectId);
+        await this.ensureNetwork(projectId);
+        await this.ensureRunning(projectId, credentials);
+        await this.waitUntilReady(name);
+        const setup = await this.engineRun(
+          [
+            "exec",
+            "--env",
+            "OWNER_PASSWORD",
+            "--env",
+            "APP_PASSWORD",
+            name,
+            "sh",
+            "-c",
+            SETUP_SCRIPT,
+          ],
+          60_000,
+          { OWNER_PASSWORD: credentials.ownerPassword, APP_PASSWORD: credentials.appPassword },
+        );
+        if (setup.exitCode !== 0) this.fail("its users could not be set up", setup);
+        const joined = await this.engineRun(
+          ["network", "connect", databaseNetworkName(projectId), projectContainer],
+          30_000,
+        );
+        if (joined.exitCode !== 0 && !/already exists|already attached/i.test(joined.stderr)) {
+          this.fail("the project could not be connected to it", joined);
+        }
+        this.linked.add(projectId);
+        return databaseEnv(name, credentials);
+      },
+    );
   }
 
   /** The project's container was recreated: it has to join the network again. */

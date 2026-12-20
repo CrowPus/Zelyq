@@ -10,6 +10,7 @@ import { ContainerRuntimeDriver, containerName } from "../src/container.js";
 import { LocalRuntimeDriver } from "../src/local.js";
 import { PREVIEW_POSTGRES_CAPABILITY, requiredCapabilities } from "../src/managed.js";
 import {
+  checkedProjectId,
   databaseContainerName,
   databaseEnv,
   databaseNetworkName,
@@ -239,6 +240,37 @@ test("the passwords are kept beside the projects, readable only by Zelyq", async
   const saved = JSON.parse(await fs.readFile(file, "utf8"));
   assert.equal(saved.major, PREVIEW_POSTGRES_MAJOR);
   if (process.platform !== "win32") assert.equal((await fs.stat(file)).mode & 0o777, 0o600);
+  await fs.rm(dir, { recursive: true, force: true });
+});
+
+test("a project id that could mean something else is refused, never rewritten or used", async () => {
+  const dir = await workspace();
+  const engine = fakeEngine(() => ok());
+  const databases = new PreviewDatabases(engine.run, dir, async () => []);
+  for (const id of [
+    "../prj_1",
+    "prj_1/..",
+    "..",
+    "prj.1",
+    "prj 1",
+    "prj_1;rm -rf /",
+    "$(id)",
+    "",
+    "p".repeat(129),
+  ]) {
+    assert.throws(() => checkedProjectId(id), /only letters, digits, _ and -/, JSON.stringify(id));
+    assert.throws(() => databaseContainerName(id), /only letters/);
+    await assert.rejects(() => databases.ensure(id, "c"), /only letters/, JSON.stringify(id));
+    await assert.rejects(() => databases.remove(id), /only letters/);
+  }
+  // Nothing reached the engine, and no file was written or removed anywhere.
+  assert.deepEqual(engine.calls, []);
+  assert.deepEqual(await fs.readdir(dir), []);
+  // Zelyq's own ids are fine.
+  assert.equal(
+    checkedProjectId("prj_3f0f845ddb7043b48633cd586b095fa5"),
+    "prj_3f0f845ddb7043b48633cd586b095fa5",
+  );
   await fs.rm(dir, { recursive: true, force: true });
 });
 
