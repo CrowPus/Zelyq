@@ -21,6 +21,29 @@ import {
 } from "./git.js";
 import { loadTemplate, templateManifest } from "./templates.js";
 
+/** What a runtime without `capability` lacks, and what usually causes it. */
+const CAPABILITY_HELP: Record<string, string> = {
+  "react-fastapi-v1":
+    "Zelyq sets up the Python toolchain itself where it can, so this usually means it could not " +
+    "reach the download, or the configured container image or remote runtime host has no uv.",
+  "managed-runtime-v2":
+    "The runtime host is older than this stack: upgrade the runtime host to the version of Zelyq " +
+    "the server runs.",
+  "preview-postgres-v1":
+    "The stack needs a PostgreSQL of its own while it is built, which only the container runtime " +
+    "gives (ZELYQ_RUNTIME=container, with Docker or Podman). A remote runtime host must be " +
+    "upgraded to the version of Zelyq the server runs.",
+};
+
+/** The refusal when the runtime cannot run a template: what is missing, and why. */
+export function missingCapabilityMessage(title: string, capability: string): string {
+  return (
+    `The "${title}" stack needs a runtime that supports ${capability}, and this one does not. ` +
+    `${CAPABILITY_HELP[capability] ?? "Upgrade the runtime to the version of Zelyq the server runs."} ` +
+    "The runtime health detail says which."
+  );
+}
+
 /**
  * Project lifecycle. Creation is the one flow that has to keep two systems in
  * step — a database row and a directory of files — so it owns the failure
@@ -108,11 +131,7 @@ export class ProjectService {
           }
           if (!health.capabilities?.includes(manifest.requiresCapability)) {
             throw ZelyqError.badRequest(
-              `The "${manifest.title}" stack needs a runtime that supports ` +
-                `${manifest.requiresCapability}, and this one does not. Zelyq sets up the Python ` +
-                "toolchain itself where it can, so this usually means it could not reach the " +
-                "download, or the configured container image or remote runtime host has no uv. " +
-                "The runtime health detail says which.",
+              missingCapabilityMessage(manifest.title, manifest.requiresCapability),
             );
           }
         }

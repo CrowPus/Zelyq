@@ -56,6 +56,7 @@ export function BackendPanel({
     mutationFn: () => api.disconnectBackend(projectId, environment),
     onSuccess: () => cache.invalidateQueries({ queryKey: ["backend", projectId] }),
   });
+  const ownDatabase = query.data?.configuration.ownDatabase;
   const inputClass =
     "w-full rounded-md border border-border-control bg-surface px-2.5 h-8 text-sm text-fg";
   return (
@@ -108,10 +109,21 @@ export function BackendPanel({
               <option value="none">{t("No database")}</option>
               <option value="postgresql">{t("My PostgreSQL database")}</option>
               <option value="mysql">{t("My MySQL database")}</option>
-              <option value="sqlite">{t("SQLite — persistent local file")}</option>
+              <option value="sqlite">
+                {ownDatabase
+                  ? t("Its own PostgreSQL — made by Zelyq")
+                  : t("SQLite — persistent local file")}
+              </option>
               <option value="supabase">{t("Linked Supabase resource")}</option>
             </NativeSelect>
           </label>
+          {ownDatabase && environment === "development" && (
+            <p role="status" className="text-xs text-fg-muted">
+              {t(
+                "This app has its own PostgreSQL, made by Zelyq, with a separate database for tests. It is brought up to date before each preview. Connect a database here only to use yours instead.",
+              )}
+            </p>
+          )}
           {["postgresql", "mysql"].includes(form.engine) && (
             <label>
               {t("Connection URL")}

@@ -1,0 +1,9 @@
+{
+  "title": "NestJS API",
+  "description": "A NestJS API on its own PostgreSQL, with migrations, background jobs and tests ready.",
+  "icon": "nestjs.svg",
+  "stack": "NestJS on Node 24 + TypeScript; PostgreSQL 18 through Kysely; node-pg-migrate migrations; pg-boss jobs and worker; Vitest. API only, with docs at /docs.",
+  "agentSkill": "nestjs",
+  "requiresCapability": "preview-postgres-v1",
+  "previewAccess": "team"
+}

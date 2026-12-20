@@ -21,6 +21,7 @@ import {
   postgresImage,
   postgresSetupScript,
   SETUP_SCRIPT,
+  SETUP_SCRIPT_WITH_JOBS,
   withDatabaseEnv,
 } from "../src/preview-database.js";
 import type { ExecResult } from "../src/types.js";
@@ -124,6 +125,52 @@ test("the app connects as the user that cannot change tables; migrations as the 
     !Object.values(env).some((value) => value.includes(":s@")),
     "the superuser is never handed out",
   );
+  assert.equal(env.JOBS_DATABASE_URL, undefined, "a database made without the jobs user");
+  assert.equal(env.TEST_JOBS_DATABASE_URL, undefined);
+});
+
+test("a job queue connects as the jobs user, to each database", () => {
+  const env = databaseEnv("zelyq-db-p1", {
+    major: 18,
+    superuserPassword: "s",
+    ownerPassword: "o",
+    appPassword: "a",
+    jobsPassword: "j",
+  });
+  assert.equal(env.JOBS_DATABASE_URL, "postgresql://app_jobs:j@zelyq-db-p1:5432/app");
+  assert.equal(env.TEST_JOBS_DATABASE_URL, "postgresql://app_jobs:j@zelyq-db-p1:5432/app_test");
+
+  // A project on a database of its own sets its own queue's; its tests still get ours.
+  const own = withDatabaseEnv({ DATABASE_URL: "postgresql://them/prod" }, env);
+  assert.equal(own.JOBS_DATABASE_URL, undefined);
+  assert.equal(own.TEST_JOBS_DATABASE_URL, env.TEST_JOBS_DATABASE_URL);
+});
+
+test("the jobs user may connect and nothing more; without it the setup is unchanged", () => {
+  assert.equal(postgresSetupScript(["app"], {}), postgresSetupScript(["app"]));
+  for (const script of [SETUP_SCRIPT, postgresSetupScript(["app"])]) {
+    assert.doesNotMatch(script, /app_jobs|JOBS_PASSWORD/, "deploy and older previews: as before");
+  }
+  const jobs = SETUP_SCRIPT_WITH_JOBS;
+  assert.doesNotMatch(jobs, /PASSWORD '[^']/);
+  assert.match(jobs, /-v jobs_pw="\$JOBS_PASSWORD"/);
+  assert.match(
+    jobs,
+    /ALTER ROLE app_jobs WITH LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS/,
+  );
+  const granted = jobs.split("\n").filter((line) => /TO app_jobs/.test(line));
+  assert.deepEqual(granted, [
+    "SELECT format('GRANT CONNECT ON DATABASE %I TO app_jobs', current_database())\\gexec",
+  ]);
+  // Everything else is the same script.
+  assert.equal(
+    jobs
+      .split("\n")
+      .filter((line) => !/app_jobs/.test(line))
+      .join("\n")
+      .replace(' -v jobs_pw="$JOBS_PASSWORD"', ""),
+    SETUP_SCRIPT,
+  );
 });
 
 test("a project connected to a database of its own keeps it; tests still get the test database", () => {
@@ -138,10 +185,23 @@ test("a project connected to a database of its own keeps it; tests still get the
   assert.equal(own.DATABASE_MIGRATE_URL, undefined);
   assert.equal(own.TEST_DATABASE_URL, ours.TEST_DATABASE_URL);
   assert.equal(own.X, "1");
+  assert.equal(own.ZELYQ_DB_AUTOMIGRATE, undefined, "theirs is never migrated on its own");
 
   const fresh = withDatabaseEnv({ DATABASE_ENGINE: "sqlite" }, ours);
   assert.equal(fresh.DATABASE_ENGINE, "postgresql");
   assert.equal(fresh.DATABASE_URL, ours.DATABASE_URL);
+});
+
+test("the project's own database is migrated before the backend starts, whatever the panel says", () => {
+  const ours = databaseEnv("db", {
+    major: 18,
+    superuserPassword: "s",
+    ownerPassword: "o",
+    appPassword: "a",
+  });
+  // Someone picked "No database" in the Backend panel: no automigrate from there.
+  const env = withDatabaseEnv({ DATABASE_ENGINE: "none", DATABASE_OWNERSHIP: "external" }, ours);
+  assert.equal(env.ZELYQ_DB_AUTOMIGRATE, "1");
 });
 
 test("the setup never names a password, and leaves the app user unable to create anything", () => {
@@ -215,9 +275,12 @@ test("starting it makes the network internal, passes passwords by environment, a
   assert.ok(run?.env?.POSTGRES_PASSWORD, "the superuser password goes in the environment");
   assert.ok(!run.args.some((arg) => arg.includes(run.env!.POSTGRES_PASSWORD!)), "never in argv");
 
-  const setup = engine.calls.find((call) => call.args.includes(SETUP_SCRIPT));
-  assert.ok(setup?.env?.OWNER_PASSWORD && setup.env.APP_PASSWORD);
-  assert.ok(!setup.args.some((arg) => arg.includes(setup.env!.APP_PASSWORD!)));
+  const setup = engine.calls.find((call) => call.args.includes(SETUP_SCRIPT_WITH_JOBS));
+  assert.ok(setup?.env?.OWNER_PASSWORD && setup.env.APP_PASSWORD && setup.env.JOBS_PASSWORD);
+  for (const password of [setup.env.APP_PASSWORD, setup.env.JOBS_PASSWORD]) {
+    assert.ok(!setup.args.some((arg) => arg.includes(password)));
+  }
+  assert.ok(env.JOBS_DATABASE_URL?.startsWith("postgresql://app_jobs:"));
 
   const joined = engine.calls.find(
     (call) => call.args[0] === "network" && call.args[1] === "connect",
@@ -301,10 +364,15 @@ test("a database keeps the major it was made with: a newer server never opens ol
     if (args[0] === "run") made = true;
     return ok();
   });
-  await new PreviewDatabases(engine.run, dir, async () => []).ensure("prj_old", "c");
+  const env = await new PreviewDatabases(engine.run, dir, async () => []).ensure("prj_old", "c");
   const run = engine.calls.find((call) => call.args[0] === "run")!;
   assert.equal(run.args.at(-1), "postgres:16-alpine");
   assert.ok(run.args.includes(`${databaseVolumeName("prj_old")}:/var/lib/postgresql/data`));
+  // Made before the jobs user: its setup is exactly what it always was.
+  const setup = engine.calls.find((call) => call.args.includes("sh"))!;
+  assert.equal(setup.args.at(-1), SETUP_SCRIPT);
+  assert.equal(setup.env?.JOBS_PASSWORD, undefined);
+  assert.equal(env.JOBS_DATABASE_URL, undefined);
   await fs.rm(dir, { recursive: true, force: true });
 });
 
@@ -365,11 +433,20 @@ after(async () => {
 });
 
 /** Runs SQL in the project's database as `user`, over TCP with that user's password. */
-function sql(projectId: string, user: "app_user" | "app_owner", database: string, query: string) {
+function sql(
+  projectId: string,
+  user: "app_user" | "app_owner" | "app_jobs",
+  database: string,
+  query: string,
+) {
   const saved = JSON.parse(
     readFileSync(path.join(scratch, ".zelyq-databases", `${projectId}.json`), "utf8"),
   );
-  const password = user === "app_user" ? saved.appPassword : saved.ownerPassword;
+  const password = {
+    app_user: saved.appPassword,
+    app_owner: saved.ownerPassword,
+    app_jobs: saved.jobsPassword,
+  }[user];
   try {
     return {
       ok: true,
@@ -419,6 +496,23 @@ test("a project's database: rights, separation, persistence and isolation", {
       const tried = sql("prj_db_owner", "app_user", "app", statement);
       assert.equal(tried.ok, false, `the app user could run: ${statement}`);
       assert.match(tried.out, /permission denied|must be owner/, tried.out);
+    }
+
+    // The jobs user connects to both databases, and can neither read the app's
+    // tables nor make any of its own until a migration gives it a schema.
+    for (const database of ["app", "app_test"]) {
+      assert.equal(sql("prj_db_owner", "app_jobs", database, "SELECT 1").out, "1");
+    }
+    // Named with their schema: without USAGE on public, the jobs user does not
+    // even see it, and an unqualified name would only say "does not exist".
+    for (const statement of [
+      "SELECT * FROM public.notes",
+      "CREATE TABLE public.mine (x int)",
+      "CREATE SCHEMA q",
+    ]) {
+      const tried = sql("prj_db_owner", "app_jobs", "app", statement);
+      assert.equal(tried.ok, false, `the jobs user could run: ${statement}`);
+      assert.match(tried.out, /permission denied/, tried.out);
     }
 
     // Tests get a database of their own: nothing built by hand is in it.

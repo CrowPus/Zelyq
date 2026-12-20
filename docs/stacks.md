@@ -73,9 +73,15 @@ Commands and the preview get:
 | `DATABASE_MIGRATE_URL` | `app_owner` | `app` |
 | `TEST_DATABASE_URL` | `app_user` | `app_test` |
 | `TEST_DATABASE_MIGRATE_URL` | `app_owner` | `app_test` |
+| `JOBS_DATABASE_URL` | `app_jobs` | `app` |
+| `TEST_JOBS_DATABASE_URL` | `app_jobs` | `app_test` |
 
-A project connected to a database of its own keeps its `DATABASE_URL`; only the two test
-variables are added. The passwords are made for each project and kept beside the projects, never
+`app_jobs` is for a job queue kept in the database, such as pg-boss. It may connect and nothing
+more: the project's migrations give it the queue's schema, and it never sees the app's tables.
+Databases made before it was added are left as they were, without it.
+
+A project connected to a database of its own keeps its `DATABASE_URL`; only the test variables
+are added. The passwords are made for each project and kept beside the projects, never
 in one; the superuser's is never handed out.
 
 ## Capabilities

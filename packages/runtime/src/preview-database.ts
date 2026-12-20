@@ -18,7 +18,9 @@ import type { ExecResult } from "./types.js";
  * run can empty its tables without touching what someone built by hand. Each
  * has two users: `app_owner` owns the tables and is what migrations use;
  * `app_user` is what the app connects as, and can read and write rows but
- * never create, change or drop a table.
+ * never create, change or drop a table. A third, `app_jobs`, is for a job
+ * queue that lives in the database: it may connect, and the project's own
+ * migrations give it the queue's schema and nothing else.
  *
  * The data lives in a volume, so it survives the container stopping (when the
  * preview goes idle), Zelyq restarting, and the container being recreated.
@@ -76,6 +78,14 @@ export interface DatabaseCredentials {
   superuserPassword: string;
   ownerPassword: string;
   appPassword: string;
+  /**
+   * The jobs user's, `app_jobs`: for a job queue that works in the database
+   * (pg-boss). It may connect and nothing more; the project's own migrations
+   * give it the queue's schema, and it never sees the app's tables. Only
+   * databases made since it was added have one: an older database is left
+   * exactly as it was made.
+   */
+  jobsPassword?: string;
 }
 
 /** The variables a project's commands and preview get. */
@@ -91,13 +101,20 @@ export function databaseEnv(
     DATABASE_MIGRATE_URL: url("app_owner", credentials.ownerPassword, "app"),
     TEST_DATABASE_URL: url("app_user", credentials.appPassword, "app_test"),
     TEST_DATABASE_MIGRATE_URL: url("app_owner", credentials.ownerPassword, "app_test"),
+    ...(credentials.jobsPassword
+      ? {
+          JOBS_DATABASE_URL: url("app_jobs", credentials.jobsPassword, "app"),
+          TEST_JOBS_DATABASE_URL: url("app_jobs", credentials.jobsPassword, "app_test"),
+        }
+      : {}),
   };
 }
 
 /**
  * The preview database's variables on top of `env`. A project someone has
  * connected to a database of their own (its `DATABASE_URL` is already set)
- * keeps it: only the test database is added, so tests still never touch it.
+ * keeps it: only the test database is added, so tests still never touch it,
+ * and theirs is never migrated without them asking.
  */
 export function withDatabaseEnv(
   env: Record<string, string>,
@@ -108,9 +125,15 @@ export function withDatabaseEnv(
       ...env,
       TEST_DATABASE_URL: database.TEST_DATABASE_URL!,
       TEST_DATABASE_MIGRATE_URL: database.TEST_DATABASE_MIGRATE_URL!,
+      ...(database.TEST_JOBS_DATABASE_URL
+        ? { TEST_JOBS_DATABASE_URL: database.TEST_JOBS_DATABASE_URL }
+        : {}),
     };
   }
-  return { ...env, ...database };
+  // Zelyq made this database and only this project's data is in it, so it is
+  // brought up to date before the backend starts, like the SQLite file is,
+  // whatever the Backend panel last said about some other database.
+  return { ...env, ...database, ZELYQ_DB_AUTOMIGRATE: "1" };
 }
 
 /**
@@ -119,7 +142,17 @@ export function withDatabaseEnv(
  * and the grants say the same thing again. Passwords arrive in the
  * environment, never in the script or on a command line.
  */
-export function postgresSetupScript(databases: readonly string[]): string {
+export function postgresSetupScript(
+  databases: readonly string[],
+  options: {
+    /**
+     * Also the jobs user, `app_jobs`, with its password in `JOBS_PASSWORD`:
+     * it may connect to each database and nothing more. Off, the script is
+     * exactly what it was before the jobs user existed.
+     */
+    jobs?: boolean;
+  } = {},
+): string {
   for (const name of databases) {
     if (!/^[a-z_][a-z0-9_]*$/.test(name)) throw new Error(`Not a database name: ${name}`);
   }
@@ -129,19 +162,29 @@ export function postgresSetupScript(databases: readonly string[]): string {
         `SELECT 'CREATE DATABASE ${name} OWNER app_owner' WHERE NOT EXISTS (SELECT FROM pg_database WHERE datname = '${name}')\\gexec`,
     )
     .join("\n");
+  const jobsVariable = options.jobs ? ' -v jobs_pw="$JOBS_PASSWORD"' : "";
+  const jobsRole = options.jobs
+    ? `
+SELECT 'CREATE ROLE app_jobs' WHERE NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'app_jobs')\\gexec
+SELECT format('ALTER ROLE app_jobs WITH LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS PASSWORD %L', :'jobs_pw')\\gexec`
+    : "";
+  const jobsConnect = options.jobs
+    ? `
+SELECT format('GRANT CONNECT ON DATABASE %I TO app_jobs', current_database())\\gexec`
+    : "";
   return `set -eu
-psql -v ON_ERROR_STOP=1 -X -q -U postgres -d postgres -v owner_pw="$OWNER_PASSWORD" -v app_pw="$APP_PASSWORD" <<'SQL'
+psql -v ON_ERROR_STOP=1 -X -q -U postgres -d postgres -v owner_pw="$OWNER_PASSWORD" -v app_pw="$APP_PASSWORD"${jobsVariable} <<'SQL'
 SELECT 'CREATE ROLE app_owner' WHERE NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'app_owner')\\gexec
 SELECT 'CREATE ROLE app_user' WHERE NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'app_user')\\gexec
 SELECT format('ALTER ROLE app_owner WITH LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS PASSWORD %L', :'owner_pw')\\gexec
-SELECT format('ALTER ROLE app_user WITH LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS PASSWORD %L', :'app_pw')\\gexec
+SELECT format('ALTER ROLE app_user WITH LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS PASSWORD %L', :'app_pw')\\gexec${jobsRole}
 ${create}
 SQL
 for db in ${databases.join(" ")}; do
 psql -v ON_ERROR_STOP=1 -X -q -U postgres -d "$db" <<'SQL'
 SELECT format('ALTER DATABASE %I OWNER TO app_owner', current_database())\\gexec
 SELECT format('REVOKE ALL ON DATABASE %I FROM PUBLIC', current_database())\\gexec
-SELECT format('GRANT CONNECT, TEMPORARY ON DATABASE %I TO app_user', current_database())\\gexec
+SELECT format('GRANT CONNECT, TEMPORARY ON DATABASE %I TO app_user', current_database())\\gexec${jobsConnect}
 ALTER SCHEMA public OWNER TO app_owner;
 REVOKE ALL ON SCHEMA public FROM PUBLIC;
 GRANT USAGE ON SCHEMA public TO app_user;
@@ -157,6 +200,8 @@ done
 
 /** A preview database: development and tests. */
 export const SETUP_SCRIPT = postgresSetupScript(["app", "app_test"]);
+/** The same, with the jobs user: for a database made since it was added. */
+export const SETUP_SCRIPT_WITH_JOBS = postgresSetupScript(["app", "app_test"], { jobs: true });
 
 export interface PreviewDatabaseOptions {
   /** Memory the database may use. Default 256m. */
@@ -205,6 +250,7 @@ export class PreviewDatabases {
       superuserPassword: password(),
       ownerPassword: password(),
       appPassword: password(),
+      jobsPassword: password(),
     };
     await fs.mkdir(path.dirname(file), { recursive: true, mode: 0o700 });
     await fs.writeFile(file, JSON.stringify(created), { mode: 0o600, flag: "wx" });
@@ -271,6 +317,8 @@ export class PreviewDatabases {
         await this.ensureNetwork(projectId);
         await this.ensureRunning(projectId, credentials);
         await this.waitUntilReady(name);
+        // A database made before the jobs user existed is set up exactly as it was made.
+        const jobs = credentials.jobsPassword;
         const setup = await this.engineRun(
           [
             "exec",
@@ -278,13 +326,18 @@ export class PreviewDatabases {
             "OWNER_PASSWORD",
             "--env",
             "APP_PASSWORD",
+            ...(jobs ? ["--env", "JOBS_PASSWORD"] : []),
             name,
             "sh",
             "-c",
-            SETUP_SCRIPT,
+            jobs ? SETUP_SCRIPT_WITH_JOBS : SETUP_SCRIPT,
           ],
           60_000,
-          { OWNER_PASSWORD: credentials.ownerPassword, APP_PASSWORD: credentials.appPassword },
+          {
+            OWNER_PASSWORD: credentials.ownerPassword,
+            APP_PASSWORD: credentials.appPassword,
+            ...(jobs ? { JOBS_PASSWORD: jobs } : {}),
+          },
         );
         if (setup.exitCode !== 0) this.fail("its users could not be set up", setup);
         const joined = await this.engineRun(
