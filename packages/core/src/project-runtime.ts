@@ -192,6 +192,12 @@ export type BackendConfiguration = Omit<
 > & {
   configured: boolean;
   revision: string;
+  /**
+   * The project has a database of its own that Zelyq makes for it (its
+   * manifest asks for one): what Zelyq's own development database is, in place
+   * of the SQLite file. A database connected here is used instead.
+   */
+  ownDatabase?: "postgresql";
 };
 
 /**

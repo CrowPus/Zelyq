@@ -2124,6 +2124,8 @@
   "Runtime and preview": "ランタイムとプレビュー",
   "SCENE 0": "SCENE 0",
   "SQLite — persistent local file": "SQLite — 永続的なローカルファイル",
+  "Its own PostgreSQL — made by Zelyq": "専用の PostgreSQL — Zelyq が作成",
+  "This app has its own PostgreSQL, made by Zelyq, with a separate database for tests. It is brought up to date before each preview. Connect a database here only to use yours instead.": "このアプリには Zelyq が作成した専用の PostgreSQL があり、テスト用のデータベースも別にあります。プレビューのたびに最新の状態に更新されます。代わりに自分のデータベースを使う場合にのみ、ここで接続してください。",
   "STARTTLS (587)": "STARTTLS（587）",
   "STARTTLS (port 587)": "STARTTLS（ポート 587）",
   "STRIPE_*, DB_PASSWORD — empty means every secret": "STRIPE_*, DB_PASSWORD — 空欄はすべてのシークレット",

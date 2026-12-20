@@ -2124,6 +2124,8 @@
   "Runtime and preview": "Runtime e anteprima",
   "SCENE 0": "SCENA 0",
   "SQLite — persistent local file": "SQLite — file locale persistente",
+  "Its own PostgreSQL — made by Zelyq": "Il suo PostgreSQL — creato da Zelyq",
+  "This app has its own PostgreSQL, made by Zelyq, with a separate database for tests. It is brought up to date before each preview. Connect a database here only to use yours instead.": "Questa app ha il suo PostgreSQL, creato da Zelyq, con un database separato per i test. Viene aggiornato prima di ogni anteprima. Collega un database qui solo per usare il tuo al suo posto.",
   "STARTTLS (587)": "STARTTLS (587)",
   "STARTTLS (port 587)": "STARTTLS (porta 587)",
   "STRIPE_*, DB_PASSWORD — empty means every secret": "STRIPE_*, DB_PASSWORD — vuoto significa ogni segreto",
