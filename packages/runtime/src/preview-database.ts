@@ -177,10 +177,8 @@ export class PreviewDatabases {
     const folder = path.resolve(this.workspaceDir, ".zelyq-databases");
     const file = path.resolve(folder, `${checkedProjectId(projectId)}.json`);
     // Directly in that folder, whatever the id: never above it or elsewhere.
-    if (path.dirname(file) !== folder) {
-      throw new ZelyqError("bad_request", "A project id has only letters, digits, _ and -.");
-    }
-    return file;
+    if (file.startsWith(folder + path.sep) && path.dirname(file) === folder) return file;
+    throw new ZelyqError("bad_request", "A project id has only letters, digits, _ and -.");
   }
 
   private async credentials(projectId: string): Promise<DatabaseCredentials> {
