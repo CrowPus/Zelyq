@@ -7,8 +7,8 @@ import { missingCapabilityMessage } from "../src/services/projects.js";
 import { listTemplates, loadTemplate, templateManifest } from "../src/services/templates.js";
 
 /**
- * The NestJS starter as Zelyq offers and scaffolds it. Its own checks (types,
- * lint, tests on a real PostgreSQL, build, the image) run in CI's "NestJS
+ * The NestJS starter as Zelyq offers and scaffolds it: a stack like the others.
+ * Its own checks (types, lint, tests, build, the image) run in CI's "NestJS
  * starter" job; this is what Zelyq itself relies on.
  */
 
@@ -21,24 +21,25 @@ const TEMPLATES = path.resolve(
 );
 const VARS = { projectName: "Demo App", projectSlug: "demo-app", projectId: "prj_demo" };
 
-test("it is offered only where a project can have its own PostgreSQL, with a private preview", async () => {
+test("it is offered by any runtime that runs an API-only stack, with an ordinary preview", async () => {
   const offered = (capabilities: string[]) =>
     listTemplates(TEMPLATES, capabilities).then((all) => all.find((t) => t.name === "nestjs"));
-  assert.equal(await offered(["managed-runtime-v2"]), undefined);
-  const listed = await offered(["managed-runtime-v2", "preview-postgres-v1"]);
+  assert.equal(await offered([]), undefined, "an older runtime host cannot run it");
+  const listed = await offered(["managed-runtime-v2"]);
   assert.equal(listed?.agentSkill, "nestjs");
   assert.equal(listed?.icon, "nestjs.svg");
   const manifest = await templateManifest(TEMPLATES, "nestjs");
-  assert.equal(manifest?.previewAccess, "team", "an API's preview is its data");
+  assert.equal(manifest?.previewAccess, undefined, "previews work as for every other stack");
 });
 
-test("its manifest asks for a database, migrates, and checks what Zelyq checks", async () => {
+test("its manifest asks Zelyq for nothing but running it", async () => {
   const files = await loadTemplate(TEMPLATES, "nestjs", VARS);
   const file = (name: string) => files.find((f) => f.path === name);
-  const runtime = projectRuntimeSchema.parse(JSON.parse(file("zelyq.runtime.json")!.content));
+  const raw = JSON.parse(file("zelyq.runtime.json")!.content);
+  assert.equal("database" in raw, false, "no database made by Zelyq");
+  const runtime = projectRuntimeSchema.parse(raw);
   assert.equal(runtime.stack, "nestjs");
-  assert.deepEqual(runtime.database, { engine: "postgresql" });
-  assert.equal(runtime.migrate?.command, "npm run db:migrate");
+  assert.equal(runtime.migrate, undefined, "the person's database is migrated only by them");
   assert.deepEqual(
     runtime.services.map((s) => [s.id, s.healthPath]),
     [["backend", "/health"]],
@@ -54,20 +55,22 @@ test("its manifest asks for a database, migrates, and checks what Zelyq checks",
   assert.equal(pkg.engines.node, `>=${NODE_MAJOR} <${NODE_MAJOR + 1}`);
   assert.match(file("Dockerfile")!.content, new RegExp(`^FROM node:${NODE_MAJOR}-`, "m"));
   assert.equal(pkg.name, "demo-app", "names are filled in");
+  assert.equal(pkg.dependencies["pg-boss"], undefined);
 
-  // Lock file, .gitignore, settings list; no secrets in the settings list.
+  // Lock file, .gitignore, settings list: one database URL, and no values in it.
   assert.ok(file("package-lock.json"));
   assert.ok(file(".gitignore"), "_gitignore becomes .gitignore");
   const example = file(".env.example")!.content;
-  for (const name of ["PORT", "DATABASE_URL", "DATABASE_MIGRATE_URL", "JOBS_DATABASE_URL"]) {
+  for (const name of ["PORT", "HOST", "DATABASE_URL", "TEST_DATABASE_URL"]) {
     assert.match(example, new RegExp(`^${name}=`, "m"));
   }
-  assert.doesNotMatch(example, /:\/\/[^:\s]+:(?!CHANGE_ME@)[^@\s]+@/, "placeholders only");
+  assert.doesNotMatch(example, /^(JOBS_DATABASE_URL|DATABASE_MIGRATE_URL)=/m);
+  assert.doesNotMatch(example, /^DATABASE_URL=\S/m, "no database is assumed");
 });
 
 test("a runtime that cannot run a stack is told what it lacks, not about Python", () => {
-  const postgres = missingCapabilityMessage("NestJS API", "preview-postgres-v1");
-  assert.match(postgres, /ZELYQ_RUNTIME=container/);
-  assert.doesNotMatch(postgres, /Python|uv/);
+  const older = missingCapabilityMessage("NestJS API", "managed-runtime-v2");
+  assert.match(older, /upgrade the runtime host/);
+  assert.doesNotMatch(older, /Python|uv/);
   assert.match(missingCapabilityMessage("React + Python backend", "react-fastapi-v1"), /uv/);
 });

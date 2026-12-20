@@ -9,8 +9,6 @@ export interface NotesTable {
   id: Generated<string>;
   body: string;
   created_at: ColumnType<Date, never, never>;
-  /** Set by the worker once the note.created job has run. */
-  processed_at: ColumnType<Date | null, never, Date | null>;
 }
 
 export interface Database {

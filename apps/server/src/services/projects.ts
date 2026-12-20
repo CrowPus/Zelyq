@@ -29,10 +29,6 @@ const CAPABILITY_HELP: Record<string, string> = {
   "managed-runtime-v2":
     "The runtime host is older than this stack: upgrade the runtime host to the version of Zelyq " +
     "the server runs.",
-  "preview-postgres-v1":
-    "The stack needs a PostgreSQL of its own while it is built, which only the container runtime " +
-    "gives (ZELYQ_RUNTIME=container, with Docker or Podman). A remote runtime host must be " +
-    "upgraded to the version of Zelyq the server runs.",
 };
 
 /** The refusal when the runtime cannot run a template: what is missing, and why. */

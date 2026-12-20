@@ -119,30 +119,6 @@ test("a new project already has a database it can write to", async () => {
   assert.equal(configuration.configured, true);
 });
 
-test("a project with a PostgreSQL of its own is told so, not shown a SQLite file", async () => {
-  const runtime = {
-    kind: "local",
-    async readFile(_id: string, file: string) {
-      if (file !== "zelyq.runtime.json") throw new Error("not found");
-      return {
-        path: file,
-        encoding: "utf8",
-        content: JSON.stringify({
-          version: 1,
-          stack: "nestjs",
-          install: [{ command: "npm ci" }],
-          services: [{ id: "backend", argv: ["npm", "run", "dev"], healthPath: "/health" }],
-          checks: [{ name: "Tests", command: "npm test" }],
-          database: { engine: "postgresql" },
-        }),
-      };
-    },
-  } as unknown as RuntimeDriver;
-  assert.equal((await service(runtime).get("p1")).ownDatabase, "postgresql");
-  assert.equal((await service(runtime).get("p1", "production")).ownDatabase, undefined);
-  assert.equal((await service().get("p1")).ownDatabase, undefined, "the Python starter: SQLite");
-});
-
 test("the local database is handed to the API, and may migrate itself", async () => {
   const options = await service().previewOptions("p1");
   assert.equal(options.backendEnv?.DATABASE_ENGINE, "sqlite");

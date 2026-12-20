@@ -1,12 +1,12 @@
 # The API, built and run on Node 24, as a user that is not root.
 #
 #   docker build -t my-api .
-#   docker run --rm -e DATABASE_MIGRATE_URL=... -e DATABASE_URL=... -e JOBS_DATABASE_URL=... my-api node dist/migrate.js
-#   docker run -d -p 3000:3000 -e DATABASE_URL=... -e JOBS_DATABASE_URL=... my-api
-#   docker run -d -e DATABASE_URL=... -e JOBS_DATABASE_URL=... my-api node dist/worker.js
+#   docker run --rm -e DATABASE_URL=... my-api node dist/migrate.js
+#   docker run -d -p 3000:3000 -e DATABASE_URL=... my-api
 #
-# Run migrate before the new version takes traffic. The API alone does not
-# need JOBS_DATABASE_URL; the worker does.
+# Run migrate before a new version takes traffic. Without DATABASE_URL the API
+# still starts, and /health says no database is connected. The API docs at
+# /docs are off here (NODE_ENV=production); -e API_DOCS=on turns them on.
 FROM node:24-bookworm-slim AS build
 WORKDIR /app
 COPY package.json package-lock.json ./

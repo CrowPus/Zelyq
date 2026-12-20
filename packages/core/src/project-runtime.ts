@@ -21,8 +21,8 @@ const command = z
   .strict();
 
 /**
- * The PostgreSQL major version every new database Zelyq makes gets: a
- * project's preview database and a deployed app's. The one place it is named.
+ * The PostgreSQL major version a new database beside a deployed app gets
+ * (`database: postgres` in a deploy step). The one place it is named.
  * A database keeps the major it was made with, which is recorded with it: a
  * newer server cannot open an older one's data folder, so moving one on is a
  * deliberate upgrade, never a side effect of a deploy.
@@ -86,16 +86,6 @@ export const projectRuntimeSchema = z
      * never migrated automatically, however this is declared.
      */
     migrate: command.optional(),
-    /**
-     * A PostgreSQL of the project's own while it is being built: a development
-     * database kept between restarts and a separate test database, each with
-     * a migration user that owns the tables and an app user that can only
-     * read and write rows. Only the container runtime provides it.
-     */
-    database: z
-      .object({ engine: z.literal("postgresql") })
-      .strict()
-      .optional(),
     checks: z
       .array(command.extend({ name: z.string().min(1).max(100) }))
       .min(1)
@@ -192,12 +182,6 @@ export type BackendConfiguration = Omit<
 > & {
   configured: boolean;
   revision: string;
-  /**
-   * The project has a database of its own that Zelyq makes for it (its
-   * manifest asks for one): what Zelyq's own development database is, in place
-   * of the SQLite file. A database connected here is used instead.
-   */
-  ownDatabase?: "postgresql";
 };
 
 /**

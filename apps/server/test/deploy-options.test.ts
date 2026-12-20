@@ -98,19 +98,14 @@ http.createServer((q, s) => {
     version: "${version}", count,
     migrated: fs.existsSync(file("migrated")) ? fs.readFileSync(file("migrated"), "utf8") : null,
     worker: Date.now() - beat < 5000, database,
-    user: url.username, migrateUser: process.env.DATABASE_MIGRATE_URL ? "given" : null,
-    jobsUser: process.env.JOBS_DATABASE_URL ? "given" : null,
-    migrateJobs: fs.existsSync(file("migrate-jobs")) ? fs.readFileSync(file("migrate-jobs"), "utf8") : null,
-    workerJobs: fs.existsSync(file("worker-jobs")) ? fs.readFileSync(file("worker-jobs"), "utf8") : null })); };
+    user: url.username, migrateUser: process.env.DATABASE_MIGRATE_URL ? "given" : null })); };
   socket.once("connect", () => done(true)); socket.once("error", () => done(false));
 }).listen(3000);
 `,
     // Records which user the update was given, so the test can tell it apart from the app's.
-    "migrate.js": `require("fs").writeFileSync("/app/data/migrated", "${version}" + (process.env.DATABASE_MIGRATE_URL ? " as " + new URL(process.env.DATABASE_MIGRATE_URL).username : ""));
-require("fs").writeFileSync("/app/data/migrate-jobs", process.env.JOBS_DATABASE_URL ? new URL(process.env.JOBS_DATABASE_URL).username : "none");\n`,
-    // Records which jobs user it was given: the queue is worked as that user.
-    "worker.js": `require("fs").writeFileSync("/app/data/worker-jobs", process.env.JOBS_DATABASE_URL ? new URL(process.env.JOBS_DATABASE_URL).username : "none");
-setInterval(() => require("fs").writeFileSync("/app/data/beat", String(Date.now())), 1000);\n`,
+    "migrate.js": `require("fs").writeFileSync("/app/data/migrated", "${version}" + (process.env.DATABASE_MIGRATE_URL ? " as " + new URL(process.env.DATABASE_MIGRATE_URL).username : ""));\n`,
+    "worker.js":
+      'setInterval(() => require("fs").writeFileSync("/app/data/beat", String(Date.now())), 1000);\n',
   };
   for (const [name, text] of Object.entries(files)) {
     await server.runtime.writeFile(projectId, name, text);
@@ -168,9 +163,6 @@ type Answer = {
   database: boolean;
   user: string;
   migrateUser: string | null;
-  jobsUser: string | null;
-  migrateJobs: string | null;
-  workerJobs: string | null;
 };
 async function served(): Promise<Answer | null> {
   return fetch(`http://127.0.0.1:${hostPort}/`, { signal: AbortSignal.timeout(5000) })
@@ -289,10 +281,6 @@ test("kept folders, a worker, a database update and a database beside the app", 
   assert.equal(one?.migrateUser, null, "the app was given the user that changes tables");
   assert.equal(one?.database, true, "the app reaches its database");
   assert.equal(one?.worker, true, "the worker is running");
-  // The jobs user: the update (which sets up the queue) and the worker get it; the web app does not.
-  assert.equal(one?.migrateJobs, "app_jobs");
-  assert.equal(one?.workerJobs, "app_jobs");
-  assert.equal(one?.jobsUser, null, "the web app was given the jobs user");
   const before = one?.count ?? 0;
 
   // Limits on every container.
@@ -326,10 +314,6 @@ test("kept folders, a worker, a database update and a database beside the app", 
   assert.equal(psql("app_user", "INSERT INTO notes VALUES ('kept')"), "ok");
   assert.match(psql("app_user", "CREATE TABLE mine (x int)"), /permission denied/);
   assert.match(psql("app_user", "DROP TABLE notes"), /must be owner/);
-  // The jobs user connects, and cannot see the app's tables or make any of its own.
-  assert.equal(psql("app_jobs", "SELECT 1"), "ok");
-  assert.match(psql("app_jobs", "SELECT * FROM public.notes"), /permission denied/);
-  assert.match(psql("app_jobs", "CREATE TABLE public.mine (x int)"), /permission denied/);
 
   // A new version keeps the data.
   await writeApp("2");

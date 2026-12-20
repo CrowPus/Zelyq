@@ -2,7 +2,7 @@
   "\"{0}\" is not a valid function slug (lower-case letters, digits, - and _).",
   "587 with STARTTLS is usual; 465 with TLS from the start.",
   "A Gemini API key from Google AI Studio. Used only for image generation; stored encrypted.",
-  "A NestJS API on its own PostgreSQL, with migrations, background jobs and tests ready.",
+  "A NestJS API in TypeScript, with an example feature, tests and API docs. Connect your own PostgreSQL when you need one.",
   "A folder (a mounted drive)",
   "A generated image or video nobody has opened for this many days moves to the storage above and leaves this disk. It comes back by itself the next time it is opened. 0: never.",
   "A key that may read, write and delete in this bucket only. Google Cloud Storage: an HMAC key of a service account.",

@@ -877,7 +877,6 @@ export class DeployService {
     let database: AppDatabase | null = null;
     // Only the database update gets the user that may change tables.
     let migrateUrl: string | null = null;
-    let jobsUrl: string | null = null;
     if (options.database) {
       if (variables.values.DATABASE_URL) {
         request.onLine(
@@ -889,26 +888,16 @@ export class DeployService {
         const urls = appDatabaseUrls(database);
         variables.values.DATABASE_URL = urls.url;
         migrateUrl = urls.migrateUrl;
-        // A JOBS_DATABASE_URL in the environment's variables wins, like DATABASE_URL.
-        if (urls.jobsUrl && !variables.values.JOBS_DATABASE_URL) jobsUrl = urls.jobsUrl;
       }
     }
-    // The jobs user is for the database update (which sets up the queue) and the
-    // app's other processes (its worker); the web version never gets it.
-    const jobsEnv: Record<string, string> = jobsUrl ? { JOBS_DATABASE_URL: jobsUrl } : {};
-    const processValues = { ...variables.values, ...jobsEnv };
     const masker = new Masker([
       ...Object.values(variables.values),
       ...(database
-        ? [
-            database.password,
-            database.ownerPassword,
-            database.appPassword,
-            database.jobsPassword,
-          ].filter((value): value is string => Boolean(value))
+        ? [database.password, database.ownerPassword, database.appPassword].filter(
+            (value): value is string => Boolean(value),
+          )
         : []),
       ...(migrateUrl ? [migrateUrl] : []),
-      ...(jobsUrl ? [jobsUrl] : []),
     ]);
     const out = masker.fork();
     const err = masker.fork();
@@ -1072,7 +1061,6 @@ export class DeployService {
         const env = Object.entries({
           ...variables.values,
           ...(migrateUrl ? { DATABASE_MIGRATE_URL: migrateUrl } : {}),
-          ...jobsEnv,
         });
         const migrated = await sh(
           [
@@ -1110,7 +1098,6 @@ export class DeployService {
           extras,
           options,
           networks.join,
-          processValues,
         );
       }
 
@@ -1182,7 +1169,7 @@ export class DeployService {
         image,
         options,
         extras,
-        processValues,
+        variables.values,
         sh,
         networks.join,
       );
@@ -1226,8 +1213,6 @@ export class DeployService {
     options: DeployOptions,
     /** A network it joins once running (its environment's), or null. */
     join: string | null,
-    /** What the app's other processes get: `values`, and the jobs user's address if any. */
-    processValues: Record<string, string> = values,
   ): Promise<{ ok: boolean; deployment: DeploymentRow }> {
     const { environment, app } = request;
     const settings = proxiedOf(environment);
@@ -1331,15 +1316,7 @@ export class DeployService {
     );
     await this.store.deploy.deployments.replaceOthers(environment.id, app, deployment.id);
     await this.pruneImages(environment.id, app, sh);
-    const stopped = await this.startProcesses(
-      request,
-      image,
-      options,
-      extras,
-      processValues,
-      sh,
-      join,
-    );
+    const stopped = await this.startProcesses(request, image, options, extras, values, sh, join);
 
     if (host === null) {
       request.onLine(
@@ -1453,7 +1430,6 @@ export class DeployService {
       password: password(),
       ownerPassword: password(),
       appPassword: password(),
-      jobsPassword: password(),
     };
     if (!own) {
       await this.store.deploy.apps.save({
@@ -1477,7 +1453,6 @@ export class DeployService {
           password: database.password,
           ownerPassword: database.ownerPassword,
           appPassword: database.appPassword,
-          jobsPassword: database.jobsPassword,
         }),
       ),
     );
@@ -2724,13 +2699,6 @@ export interface AppDatabase {
   password: string;
   ownerPassword?: string;
   appPassword?: string;
-  /**
-   * The jobs user's, `app_jobs`, for a job queue kept in the database: it may
-   * connect and nothing more, and the app's own migrations give it the queue's
-   * schema. Only databases made since it was added have one; one made before
-   * is set up exactly as it was.
-   */
-  jobsPassword?: string;
 }
 
 /** What is stored for an app's database, read back; null when there is none. */
@@ -2752,30 +2720,18 @@ export function storedAppDatabase(container: string, json: string | null): AppDa
     password: value.password,
     ownerPassword: value.ownerPassword,
     appPassword: value.appPassword,
-    ...(typeof value.jobsPassword === "string" && value.jobsPassword
-      ? { jobsPassword: value.jobsPassword }
-      : {}),
   };
 }
 
-/**
- * The address the app connects to, the one only its database update gets, and
- * the jobs user's, which only the database update and the app's other
- * processes (its worker) get.
- */
-export function appDatabaseUrls(database: AppDatabase): {
-  url: string;
-  migrateUrl: string | null;
-  jobsUrl: string | null;
-} {
+/** The address the app connects to, and the one only its database update gets. */
+export function appDatabaseUrls(database: AppDatabase): { url: string; migrateUrl: string | null } {
   const at = `${database.container}:5432/app`;
   if (!database.ownerPassword || !database.appPassword) {
-    return { url: `postgres://app:${database.password}@${at}`, migrateUrl: null, jobsUrl: null };
+    return { url: `postgres://app:${database.password}@${at}`, migrateUrl: null };
   }
   return {
     url: `postgres://app_user:${database.appPassword}@${at}`,
     migrateUrl: `postgres://app_owner:${database.ownerPassword}@${at}`,
-    jobsUrl: database.jobsPassword ? `postgres://app_jobs:${database.jobsPassword}@${at}` : null,
   };
 }
 
@@ -2813,7 +2769,6 @@ function twoUserDatabaseScript(database: AppDatabase, owner: string, network: st
     `export POSTGRES_PASSWORD=${sq(database.password)}`,
     `export OWNER_PASSWORD=${sq(database.ownerPassword ?? "")}`,
     `export APP_PASSWORD=${sq(database.appPassword ?? "")}`,
-    ...(database.jobsPassword ? [`export JOBS_PASSWORD=${sq(database.jobsPassword)}`] : []),
     'if docker container inspect "$c" >/dev/null 2>&1; then',
     `  have=$(docker container inspect -f '{{.Config.Image}}' "$c")`,
     '  if [ "$have" != "$img" ]; then',
@@ -2850,10 +2805,7 @@ function twoUserDatabaseScript(database: AppDatabase, owner: string, network: st
     '  [ "$i" -ge 90 ] && { echo "The database did not start in 90 seconds." >&2; exit 1; }',
     "  sleep 1",
     "done",
-    // A database made before the jobs user existed is set up exactly as it was made.
-    database.jobsPassword
-      ? `docker exec -e OWNER_PASSWORD -e APP_PASSWORD -e JOBS_PASSWORD "$c" sh -c ${sq(postgresSetupScript(["app"], { jobs: true }))}`
-      : `docker exec -e OWNER_PASSWORD -e APP_PASSWORD "$c" sh -c ${sq(postgresSetupScript(["app"]))}`,
+    `docker exec -e OWNER_PASSWORD -e APP_PASSWORD "$c" sh -c ${sq(postgresSetupScript(["app"]))}`,
     "",
   ].join("\n");
 }

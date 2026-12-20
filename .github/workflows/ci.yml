@@ -448,8 +448,8 @@ jobs:
       - name: Build
         run: npm run build
 
-  # The NestJS starter, on the PostgreSQL and the users Zelyq gives it: the setup below is
-  # Zelyq's own script, not a copy, so the starter's rights are proven against what it gets.
+  # The NestJS starter, as a project made from it gets it: first with no database at all, then
+  # with a PostgreSQL user of its own that is not a superuser, as a person would connect.
   nestjs-starter:
     name: NestJS starter
     runs-on: ubuntu-latest
@@ -464,33 +464,8 @@ jobs:
         options: >-
           --health-cmd "pg_isready -U postgres" --health-interval 2s --health-timeout 5s
           --health-retries 30
-    env:
-      PGHOST: localhost
-      PGPASSWORD: postgres
     steps:
       - uses: actions/checkout@v7
-
-      - uses: pnpm/action-setup@v6
-
-      - uses: actions/setup-node@v7
-        with:
-          node-version: ${{ env.NODE_VERSION }}
-          cache: pnpm
-
-      - name: Build Zelyq's runtime package
-        run: |
-          pnpm install --frozen-lockfile --filter "@zelyq/runtime..."
-          pnpm --filter "@zelyq/runtime..." run build
-
-      - name: Set up the databases and users as a preview database is
-        working-directory: packages/runtime
-        env:
-          OWNER_PASSWORD: owner
-          APP_PASSWORD: app
-          JOBS_PASSWORD: jobs
-        run: |
-          node --input-type=module -e "import('./dist/index.js').then((m) => process.stdout.write(m.SETUP_SCRIPT_WITH_JOBS))" > "$RUNNER_TEMP/setup.sh"
-          sh "$RUNNER_TEMP/setup.sh"
 
       # The template names its own Node: the starter runs on what a project made from it gets.
       - uses: actions/setup-node@v7
@@ -507,12 +482,8 @@ jobs:
         working-directory: templates/nestjs
         run: npm ci --no-audit --no-fund --include=dev
 
-      - name: Checks, as Zelyq runs them
+      - name: Checks, as Zelyq runs them, with no database
         working-directory: templates/nestjs
-        env:
-          TEST_DATABASE_URL: postgresql://app_user:app@localhost:5432/app_test
-          TEST_DATABASE_MIGRATE_URL: postgresql://app_owner:owner@localhost:5432/app_test
-          TEST_JOBS_DATABASE_URL: postgresql://app_jobs:jobs@localhost:5432/app_test
         run: |
           node --version | grep -q '^v24\.'
           npm run typecheck
@@ -520,37 +491,58 @@ jobs:
           npm test
           npm run build
 
-      # No manual steps: migrate, start, and a note is saved and worked by the worker.
-      - name: Migrates and starts on its own
+      - name: Starts with no database, and says how to connect one
         working-directory: templates/nestjs
         env:
-          DATABASE_URL: postgresql://app_user:app@localhost:5432/app
-          DATABASE_MIGRATE_URL: postgresql://app_owner:owner@localhost:5432/app
-          JOBS_DATABASE_URL: postgresql://app_jobs:jobs@localhost:5432/app
+          PORT: "3000"
+        run: |
+          node dist/main.js > "$RUNNER_TEMP/bare.log" 2>&1 &
+          for i in $(seq 30); do curl -fsS localhost:3000/health && break; sleep 1; done
+          curl -fsS localhost:3000/health | grep -q '"database":"not connected"'
+          [ "$(curl -s -o /dev/null -w '%{http_code}' localhost:3000/notes)" = 503 ]
+          grep -q 'No database is connected' "$RUNNER_TEMP/bare.log"
+          kill %1
+
+      - name: A database user of its own, not a superuser
+        env:
+          PGHOST: localhost
+          PGUSER: postgres
+          PGPASSWORD: postgres
+        run: |
+          psql -v ON_ERROR_STOP=1 -c "CREATE ROLE app LOGIN PASSWORD 'app'" \
+            -c "CREATE DATABASE app OWNER app" -c "CREATE DATABASE app_test OWNER app"
+
+      - name: The tests on a test database
+        working-directory: templates/nestjs
+        env:
+          TEST_DATABASE_URL: postgresql://app:app@localhost:5432/app_test
+        run: |
+          npm test 2>&1 | tee "$RUNNER_TEMP/tests.log"
+          ! grep -q 'skipped' "$RUNNER_TEMP/tests.log"
+
+      - name: Migrates when asked, then saves a note
+        working-directory: templates/nestjs
+        env:
+          DATABASE_URL: postgresql://app:app@localhost:5432/app
           PORT: "3000"
         run: |
           npm run migrate
           npm run migrate
-          node dist/main.js --with-worker > "$RUNNER_TEMP/app.log" 2>&1 &
+          node dist/main.js > "$RUNNER_TEMP/app.log" 2>&1 &
           for i in $(seq 30); do curl -fsS localhost:3000/health && break; sleep 1; done
+          curl -fsS localhost:3000/health | grep -q '"database":"connected"'
           id=$(curl -fsS -X POST localhost:3000/notes -H 'content-type: application/json' -d '{"body":"ci"}' | node -pe 'JSON.parse(require("fs").readFileSync(0)).note.id')
-          for i in $(seq 20); do
-            curl -fsS "localhost:3000/notes/$id" | grep -q '"processed_at":"' && exit 0
-            sleep 1
-          done
-          cat "$RUNNER_TEMP/app.log"
-          exit 1
+          curl -fsS "localhost:3000/notes/$id" | grep -q '"body":"ci"' || { cat "$RUNNER_TEMP/app.log"; exit 1; }
+          kill %1
 
       # The image runs outside Zelyq: migrate, then the API, as a user that is not root.
       - name: The image runs on its own
         working-directory: templates/nestjs
         run: |
           docker build -t nestjs-starter .
-          db() { echo "postgresql://$1@localhost:5432/app"; }
-          docker run --rm --network host -e DATABASE_MIGRATE_URL="$(db app_owner:owner)" \
-            -e DATABASE_URL="$(db app_user:app)" -e JOBS_DATABASE_URL="$(db app_jobs:jobs)" \
-            nestjs-starter node dist/migrate.js
-          docker run -d --name api --network host -e PORT=3100 -e DATABASE_URL="$(db app_user:app)" nestjs-starter
+          url=postgresql://app:app@localhost:5432/app
+          docker run --rm --network host -e DATABASE_URL="$url" nestjs-starter node dist/migrate.js
+          docker run -d --name api --network host -e PORT=3100 -e DATABASE_URL="$url" nestjs-starter
           for i in $(seq 40); do
             [ "$(docker inspect -f '{{.State.Health.Status}}' api)" = healthy ] && break
             sleep 1
@@ -558,9 +550,11 @@ jobs:
           docker inspect -f '{{.State.Health.Status}}' api | grep -qx healthy || { docker logs api; exit 1; }
           curl -fsS localhost:3100/health
           [ "$(docker exec api id -u)" != 0 ]
-          # A missing setting stops it, naming the setting.
-          ! docker run --rm nestjs-starter > "$RUNNER_TEMP/refused.log" 2>&1
-          grep -q 'DATABASE_URL is not set' "$RUNNER_TEMP/refused.log"
+          # No API docs in production unless asked for.
+          [ "$(curl -s -o /dev/null -w '%{http_code}' localhost:3100/docs)" = 404 ]
+          # A wrong setting stops it, naming the setting.
+          ! docker run --rm -e DATABASE_URL=mysql://x@y/z nestjs-starter > "$RUNNER_TEMP/refused.log" 2>&1
+          grep -q 'DATABASE_URL is not valid' "$RUNNER_TEMP/refused.log"
 
   docker:
     name: Docker image builds

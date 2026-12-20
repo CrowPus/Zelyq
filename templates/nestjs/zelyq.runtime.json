@@ -7,10 +7,6 @@
       "timeoutMs": 600000
     }
   ],
-  "migrate": {
-    "command": "npm run db:migrate",
-    "timeoutMs": 180000
-  },
   "services": [
     {
       "id": "backend",
@@ -18,13 +14,22 @@
       "healthPath": "/health"
     }
   ],
-  "database": {
-    "engine": "postgresql"
-  },
   "checks": [
-    { "name": "Types", "command": "npm run typecheck" },
-    { "name": "Lint", "command": "npm run lint" },
-    { "name": "Tests", "command": "npm test" },
-    { "name": "Build", "command": "npm run build" }
+    {
+      "name": "Types",
+      "command": "npm run typecheck"
+    },
+    {
+      "name": "Lint",
+      "command": "npm run lint"
+    },
+    {
+      "name": "Tests",
+      "command": "npm test"
+    },
+    {
+      "name": "Build",
+      "command": "npm run build"
+    }
   ]
 }
