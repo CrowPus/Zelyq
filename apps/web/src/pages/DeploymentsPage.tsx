@@ -420,6 +420,11 @@ function LiveApp({
           {deployment.url} <ExternalLink size={11} />
         </a>
       )}
+      {!deployment.url && deployment.private && (
+        <span className="mt-0.5 inline-flex items-center gap-1 text-xs text-fg-muted">
+          <Lock size={11} /> {t("Private: no public address")}
+        </span>
+      )}
       {deployment.error && deployment.status === "live" && (
         <ReachWarning team={team} deployment={deployment} />
       )}

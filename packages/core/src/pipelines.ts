@@ -642,6 +642,11 @@ export interface DeployOptions {
   memory: string | null;
   /** A database beside the app, its data kept, DATABASE_URL given to the app. */
   database: "postgres" | null;
+  /**
+   * No address of its own: no name on the proxy, no port on the machine. Other
+   * apps on the machine's private network reach it at <app>.<environment>.
+   */
+  private: boolean;
 }
 
 export const NO_DEPLOY_OPTIONS: DeployOptions = {
@@ -650,6 +655,7 @@ export const NO_DEPLOY_OPTIONS: DeployOptions = {
   migrate: null,
   memory: null,
   database: null,
+  private: false,
 };
 
 /** A stored deployment's options, whatever an older row holds. */
@@ -662,6 +668,8 @@ export function deployOptionsOf(json: string | null | undefined): DeployOptions 
       migrate: typeof value.migrate === "string" ? value.migrate : null,
       memory: typeof value.memory === "string" ? value.memory : null,
       database: value.database === "postgres" ? "postgres" : null,
+      // Rows from before private apps have none: they keep the address they had.
+      private: value.private === true,
     };
   } catch {
     return { ...NO_DEPLOY_OPTIONS };
@@ -740,9 +748,22 @@ const deploySchema = z
       .optional(),
     /** A database beside the app: DATABASE_URL is given to it, its data kept. */
     database: z.enum(["postgres"]).optional(),
+    /** No public address: reached only by other apps on the machine's private network. */
+    private: z.boolean().optional(),
   })
   .strict()
   .superRefine((spec, ctx) => {
+    if (spec.private) {
+      for (const key of ["domain", "url", "host-port"] as const) {
+        if (spec[key] !== undefined) {
+          ctx.addIssue({
+            code: "custom",
+            path: [key],
+            message: `A private app has no address: remove ${key}:, or private: true.`,
+          });
+        }
+      }
+    }
     const names = new Set<string>();
     for (const [index, volume] of (spec.volumes ?? []).entries()) {
       if (names.has(volume.name)) {
@@ -763,6 +784,7 @@ export function deployOptionsFrom(spec: {
   migrate?: string | undefined;
   memory?: string | undefined;
   database?: "postgres" | undefined;
+  private?: boolean | undefined;
 }): DeployOptions {
   return {
     volumes: spec.volumes ?? [],
@@ -770,6 +792,7 @@ export function deployOptionsFrom(spec: {
     migrate: spec.migrate ?? null,
     memory: spec.memory ?? null,
     database: spec.database ?? null,
+    private: spec.private ?? false,
   };
 }
 
@@ -3028,6 +3051,8 @@ export interface DeploymentSummary {
   status: DeploymentStatus;
   kind: "deploy" | "rollback" | "promote";
   url: string | null;
+  /** No public address: other apps on the machine's private network reach it, nothing else does. */
+  private: boolean;
   /** The pipeline run it came from, if any. */
   run: { id: string; pipelineId: string; number: number; ref: string | null } | null;
   /** For a roll back: the deploy it went back to. */

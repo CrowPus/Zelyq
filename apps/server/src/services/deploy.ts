@@ -515,7 +515,9 @@ export class DeployService {
     let hostPort = 0;
     let url: string | null = null;
     let domain: string | null = null;
-    if (environment.domain) {
+    if (deployOptionsOf(source.options).private) {
+      // Private there too: it needs no address and no port.
+    } else if (environment.domain) {
       domain = last && last.hostPort === 0 && last.url ? new URL(last.url).hostname : null;
     } else {
       hostPort = last && last.hostPort !== 0 ? last.hostPort : source.hostPort;
@@ -750,11 +752,23 @@ export class DeployService {
     // domain:, the one it had (a roll back), or <app>.<the environment's domain>.
     // None of them: at the machine's address and a port.
     const own = await this.store.deploy.apps.find(environment.id, app);
-    const host =
-      own?.domain ??
-      request.domain ??
-      (reused && reused.hostPort === 0 && reused.url ? new URL(reused.url).hostname : null) ??
-      (environment.domain ? `${app}.${environment.domain}` : null);
+    const chosen =
+      request.options ??
+      (reused
+        ? deployOptionsOf(reused.options)
+        : request.promote
+          ? deployOptionsOf(request.promote.from.options)
+          : NO_DEPLOY_OPTIONS);
+    // A private app has no address at all, whatever its page or the
+    // environment would give it: no name on the proxy, no port on the machine.
+    // Its row keeps no address either, so nothing that reapplies addresses
+    // later can give it one.
+    const host = chosen.private
+      ? null
+      : (own?.domain ??
+        request.domain ??
+        (reused && reused.hostPort === 0 && reused.url ? new URL(reused.url).hostname : null) ??
+        (environment.domain ? `${app}.${environment.domain}` : null));
     const proxied = host !== null;
     const deployment = await this.store.deploy.deployments.create({
       id: newId("deployment"),
@@ -768,22 +782,17 @@ export class DeployService {
       promotedFrom: request.promote?.from.id ?? null,
       runId: request.runId,
       triggeredBy: request.triggeredBy,
-      url: host
-        ? appAddress(proxiedOf(environment), host)
-        : (request.url ??
-          (environment.address ? `http://${environment.address}:${request.hostPort}` : null)),
+      url: chosen.private
+        ? null
+        : host
+          ? appAddress(proxiedOf(environment), host)
+          : (request.url ??
+            (environment.address ? `http://${environment.address}:${request.hostPort}` : null)),
       port: request.port,
-      // 0: not published on the machine; reached through the proxy.
-      hostPort: proxied ? 0 : request.hostPort,
+      // 0: not published on the machine; reached through the proxy, or, private, not at all.
+      hostPort: proxied || chosen.private ? 0 : request.hostPort,
       healthPath: request.healthPath,
-      options: JSON.stringify(
-        request.options ??
-          (reused
-            ? deployOptionsOf(reused.options)
-            : request.promote
-              ? deployOptionsOf(request.promote.from.options)
-              : NO_DEPLOY_OPTIONS),
-      ),
+      options: JSON.stringify(chosen),
       changedDatabase: false,
       error: null,
       log: "",
@@ -919,6 +928,16 @@ export class DeployService {
       );
       if (docker.code !== 0) return fail(`Docker is not usable on ${runner.name}.`);
 
+      // The environment's own network: every app here joins it; a private app is on nothing else.
+      const networks = appNetworks(environment.id, {
+        private: options.private,
+        proxied: Boolean(host),
+        database: Boolean(database),
+      });
+      const own = await sh(networkScript(environmentNetwork(environment.id)));
+      if (own.code !== 0) {
+        return fail(`${environment.name}'s private network could not be made on ${runner.name}.`);
+      }
       // The proxy first: a port taken by another web server is found before a long build.
       if (host) {
         const problem = await this.startProxy(environment, runner, sh);
@@ -929,7 +948,14 @@ export class DeployService {
           "system",
           `Starting ${app}'s database on ${runner.name} (its data is kept).`,
         );
-        const ready = await sh(appDatabaseScript(database, `${environment.name}/${app}`));
+        const ready = await sh(
+          appDatabaseScript(
+            database,
+            `${environment.name}/${app}`,
+            // A private app's database is reached on the app's only network.
+            options.private ? networks.start : undefined,
+          ),
+        );
         if (ready.code !== 0) return fail(`${app}'s database did not start on ${runner.name}.`);
       }
 
@@ -1003,13 +1029,13 @@ export class DeployService {
       }
 
       // What every container of the app gets: log and memory limits, its kept folders,
-      // and the app's network when a database is beside it.
+      // and the network it starts on.
       const extras = containerExtras(
         environment.name,
         app,
         options,
         runner.memoryMb,
-        Boolean(database) && !host,
+        networks.start,
       );
       if (options.volumes.length > 0) {
         request.onLine(
@@ -1043,8 +1069,6 @@ export class DeployService {
               "docker run --rm",
               `--name ${sq(`${name}-migrate-${deployment.number}`)}`,
               ...extras,
-              // Behind the proxy the app lives on its network; without, extras already joined it for the database.
-              ...(host ? [`--network ${NETWORK}`] : []),
               ...env.map(([k]) => `-e ${k}`),
               sq(image),
               "sh -c",
@@ -1061,7 +1085,7 @@ export class DeployService {
         request.onLine("system", "The database is updated.");
       }
 
-      if (host) {
+      if (host || options.private) {
         return await this.switchOver(
           request,
           deployment,
@@ -1073,6 +1097,7 @@ export class DeployService {
           fail,
           extras,
           options,
+          networks.join,
         );
       }
 
@@ -1100,6 +1125,8 @@ export class DeployService {
           '  case "$out" in *"port is already allocated"*|*"address already in use"*) exit 5;; esac',
           "  exit 1",
           "fi",
+          // Beside its database on the shared network: joined to its environment's as well.
+          ...(networks.join ? [`docker network connect ${sq(networks.join)} "$n"`] : []),
         ].join("\n"),
       );
       const healthy =
@@ -1137,7 +1164,6 @@ export class DeployService {
       }
 
       await sh(`docker rm -f ${sq(`${name}-previous`)} >/dev/null 2>&1 || true`);
-      // extras already joined the app's network when a database is beside it.
       const stopped = await this.startProcesses(
         request,
         image,
@@ -1145,7 +1171,7 @@ export class DeployService {
         extras,
         variables.values,
         sh,
-        false,
+        networks.join,
       );
       request.onLine(
         "system",
@@ -1177,13 +1203,16 @@ export class DeployService {
     request: DeployRequest,
     deployment: DeploymentRow,
     image: string,
-    host: string,
+    /** The app's name on the proxy; null for a private app, which has none. */
+    host: string | null,
     www: boolean,
     sh: (script: string) => Promise<{ code: number | null }>,
     values: Record<string, string>,
     fail: (error: string) => Promise<{ ok: boolean; deployment: DeploymentRow }>,
     extras: string[],
     options: DeployOptions,
+    /** A network it joins once running (its environment's), or null. */
+    join: string | null,
   ): Promise<{ ok: boolean; deployment: DeploymentRow }> {
     const { environment, app } = request;
     const settings = proxiedOf(environment);
@@ -1194,6 +1223,7 @@ export class DeployService {
 
     const container = `zelyq-${app}-${environment.name}-${deployment.number}`;
     const site = `${environment.name}--${app}.caddy`;
+    const inside = privateName(app, environment.name);
     const env = Object.entries(values);
     request.onLine("system", `Starting ${container} beside the running version.`);
     const started = await sh(
@@ -1204,7 +1234,8 @@ export class DeployService {
         ...env.map(([k, v]) => `export ${k}=${sq(v)}`),
         [
           'docker run -d --name "$c" --restart unless-stopped',
-          `--network ${NETWORK}`,
+          // The name the other apps of its environment reach it by.
+          ...(host === null ? [`--network-alias ${sq(inside)}`] : []),
           ...extras,
           ...env.map(([k]) => `-e ${k}`),
           `--label zelyq.app=${sq(app)}`,
@@ -1213,13 +1244,20 @@ export class DeployService {
           sq(image),
           ">/dev/null",
         ].join(" "),
+        ...(join ? [`docker network connect ${sq(join)} "$c"`] : []),
       ].join("\n"),
     );
     const healthy =
       started.code === 0 &&
       (
         await sh(
-          proxiedHealthScript(container, request.port, request.healthPath, request.healthTimeoutS),
+          proxiedHealthScript(
+            container,
+            request.port,
+            request.healthPath,
+            request.healthTimeoutS,
+            host === null ? environmentNetwork(environment.id) : null,
+          ),
         )
       ).code === 0;
     const removeNew = () => sh(`docker rm -f ${sq(container)} >/dev/null 2>&1 || true`);
@@ -1235,26 +1273,34 @@ export class DeployService {
       );
     }
 
-    // People go to the new version: the proxy reloads without dropping a connection.
-    request.onLine("system", `Sending ${host} to the new version.`);
-    const switched = await sh(
-      siteScript(
-        site,
-        { host, www, url: appAddress(settings, host) },
-        settings.https,
-        container,
-        request.port,
-      ),
-    );
-    if (switched.code === 7) {
-      await removeNew();
-      return fail(
-        `${host} is already used by another app on ${runnerName}. Give this one another address on its page.`,
+    if (host === null) {
+      // Private: no name on the proxy. One it had while it was public goes,
+      // so its old address stops answering rather than reaching it.
+      await sh(removeSiteScript(app, environment.name));
+    } else {
+      // People go to the new version: the proxy reloads without dropping a connection.
+      request.onLine("system", `Sending ${host} to the new version.`);
+      const switched = await sh(
+        siteScript(
+          site,
+          { host, www, url: appAddress(settings, host) },
+          settings.https,
+          container,
+          request.port,
+        ),
       );
-    }
-    if (switched.code !== 0) {
-      await removeNew();
-      return fail("The proxy did not accept the new address. The running version was not touched.");
+      if (switched.code === 7) {
+        await removeNew();
+        return fail(
+          `${host} is already used by another app on ${runnerName}. Give this one another address on its page.`,
+        );
+      }
+      if (switched.code !== 0) {
+        await removeNew();
+        return fail(
+          "The proxy did not accept the new address. The running version was not touched.",
+        );
+      }
     }
 
     // The versions before it, after a moment for requests still on their way.
@@ -1270,7 +1316,22 @@ export class DeployService {
     );
     await this.store.deploy.deployments.replaceOthers(environment.id, app, deployment.id);
     await this.pruneImages(environment.id, app, sh);
-    const stopped = await this.startProcesses(request, image, options, extras, values, sh, true);
+    const stopped = await this.startProcesses(request, image, options, extras, values, sh, join);
+
+    if (host === null) {
+      request.onLine(
+        "system",
+        `${app} #${deployment.number} is live on ${environment.name}, privately: it has no public address and no port on ${runnerName}. ` +
+          `The other apps of ${environment.name} reach it at http://${inside}:${request.port}; nothing else can.`,
+      );
+      await request.flushLog?.();
+      const row = (await this.store.deploy.deployments.update(deployment.id, {
+        status: "live",
+        error: stopped,
+        finishedAt: new Date().toISOString(),
+      })) as DeploymentRow;
+      return { ok: stopped === null, deployment: row };
+    }
 
     // Running is not the same as reachable: open the address the way a visitor
     // would, and say plainly what stops it (DNS, a firewall, the certificate).
@@ -1307,7 +1368,8 @@ export class DeployService {
     extras: string[],
     values: Record<string, string>,
     sh: (script: string) => Promise<{ code: number | null }>,
-    onNetwork: boolean,
+    /** A network each process joins once running (its environment's), or null. */
+    join: string | null,
   ): Promise<string | null> {
     const { environment, app } = request;
     const names = Object.keys(options.processes);
@@ -1325,7 +1387,6 @@ export class DeployService {
           [
             'docker run -d --name "$c" --restart unless-stopped',
             ...extras,
-            ...(onNetwork ? [`--network ${NETWORK}`] : []),
             ...env.map(([k]) => `-e ${k}`),
             `--label zelyq.app=${sq(app)}`,
             `--label zelyq.environment=${sq(environment.name)}`,
@@ -1335,6 +1396,7 @@ export class DeployService {
             sq(options.processes[name] as string),
             ">/dev/null",
           ].join(" "),
+          ...(join ? [`docker network connect ${sq(join)} "$c"`] : []),
           // Still running a few seconds later, and not restarting over and over.
           "sleep 5",
           '[ "$(docker inspect -f \'{{.State.Running}} {{.RestartCount}}\' "$c")" = "true 0" ]',
@@ -1536,8 +1598,9 @@ export class DeployService {
     if ((await this.store.deploy.apps.listFor([environment.id])).some((row) => row.domain)) {
       return true;
     }
+    // A private app (no address at all) has no name on the proxy either.
     return (await this.store.deploy.deployments.live([environment.id])).some(
-      (row) => row.hostPort === 0,
+      (row) => row.hostPort === 0 && row.url !== null,
     );
   }
 
@@ -1597,7 +1660,8 @@ export class DeployService {
     );
     // Without an address of its own: <app>.<domain>, if the environment has one.
     const host = domain ?? (environment.domain ? `${app}.${environment.domain}` : null);
-    if (!live || live.hostPort !== 0 || !host) {
+    // A private app takes no address until it is deployed without private: true.
+    if (!live || live.hostPort !== 0 || !host || deployOptionsOf(live.options).private) {
       return { applied: false, deployment: live ? await this.summary(live) : null };
     }
     const runner = await this.machineOf(environment);
@@ -1991,6 +2055,7 @@ export class DeployService {
       status: row.status as DeploymentStatus,
       kind: row.kind === "rollback" || row.kind === "promote" ? row.kind : "deploy",
       url: row.url,
+      private: deployOptionsOf(row.options).private,
       run: row.runId ? (runs.get(row.runId) ?? null) : null,
       rolledBackTo: row.rolledBackTo,
       promotedFrom: row.promotedFrom ? (promotedFrom.get(row.promotedFrom) ?? null) : null,
@@ -2145,17 +2210,49 @@ export function readStatus(
   return result;
 }
 
-/** Removes an app's containers, its file on the proxy, and its images from the machine. */
-export function removeAppScript(app: string, environment: string): string {
+/**
+ * The name a private app is reached by on its environment's network. The
+ * environment is part of it so the name says where it points.
+ */
+export function privateName(app: string, environment: string): string {
+  return `${app}.${environment}`;
+}
+
+/**
+ * An environment's own network on its machine. Every app of the environment
+ * joins it, and a private app is on nothing else, so staging cannot reach
+ * production's private apps, and one team cannot reach another's, even when
+ * they share a machine. Made from the environment's id, not its name: two
+ * teams can each have a "production".
+ */
+export function environmentNetwork(environmentId: string): string {
+  return `zelyq-env-${environmentId.toLowerCase().replace(/[^a-z0-9_.-]/g, "-")}`;
+}
+
+/** Makes a network on the machine unless it is there already. */
+export function networkScript(network: string): string {
+  return `docker network inspect ${sq(network)} >/dev/null 2>&1 || docker network create ${sq(network)} >/dev/null`;
+}
+
+/** Takes an app's name off the proxy, if it has one there. */
+export function removeSiteScript(app: string, environment: string): string {
   const site = `/etc/caddy/sites/${environment}--${app}.caddy`;
   return [
-    `for id in $(docker ps -aq --filter label=zelyq.app=${sq(app)} --filter label=zelyq.environment=${sq(environment)}); do docker rm -f "$id" >/dev/null; done`,
-    // Started before the proxy, by name, on a port of its own.
-    `docker rm -f ${sq(`zelyq-${app}-${environment}`)} ${sq(`zelyq-${app}-${environment}-previous`)} >/dev/null 2>&1 || true`,
     `if docker container inspect ${PROXY} >/dev/null 2>&1 && docker exec ${PROXY} test -f ${sq(site)}; then`,
     `  docker exec ${PROXY} rm -f ${sq(site)}`,
     `  docker exec ${PROXY} caddy reload --config /etc/caddy/Caddyfile --adapter caddyfile >/dev/null 2>&1 || true`,
     "fi",
+    "",
+  ].join("\n");
+}
+
+/** Removes an app's containers, its file on the proxy, and its images from the machine. */
+export function removeAppScript(app: string, environment: string): string {
+  return [
+    `for id in $(docker ps -aq --filter label=zelyq.app=${sq(app)} --filter label=zelyq.environment=${sq(environment)}); do docker rm -f "$id" >/dev/null; done`,
+    // Started before the proxy, by name, on a port of its own.
+    `docker rm -f ${sq(`zelyq-${app}-${environment}`)} ${sq(`zelyq-${app}-${environment}-previous`)} >/dev/null 2>&1 || true`,
+    removeSiteScript(app, environment).trimEnd(),
     `images=$(docker images -q ${sq(`zelyq-${app}-${environment}`)} | sort -u)`,
     '[ -z "$images" ] || docker rmi -f $images >/dev/null 2>&1 || true',
     "",
@@ -2362,19 +2459,28 @@ export function siteScript(
 }
 
 /** Waits until the app answers from inside the proxy (2xx or 3xx) and keeps running. */
-function proxiedHealthScript(
+export function proxiedHealthScript(
   container: string,
   port: number,
   path: string,
   timeoutS: number,
+  /**
+   * A private app's network: it is asked from a throwaway container there
+   * rather than from the proxy, which is not on that network (and a private
+   * app needs no proxy, so there may be none). Null: from the proxy.
+   */
+  network: string | null = null,
 ): string {
   const url = `http://${container}:${port}${path}`;
+  const wget = network
+    ? `docker run --rm --network ${sq(network)} --entrypoint wget ${PROXY_IMAGE}`
+    : `docker exec ${PROXY} wget`;
   return [
     `c=${sq(container)}`,
     `end=$(( $(date +%s) + ${timeoutS} ))`,
     'while [ "$(date +%s)" -lt "$end" ]; do',
     '  [ "$(docker inspect -f "{{.State.Running}}" "$c" 2>/dev/null)" = true ] || { echo "The container stopped." >&2; exit 2; }',
-    `  code=$(docker exec ${PROXY} wget -q -O /dev/null -S --timeout=5 ${sq(url)} 2>&1 | awk '/HTTP\\//{c=$2} END{print c}')`,
+    `  code=$(${wget} -q -O /dev/null -S --timeout=5 ${sq(url)} 2>&1 | awk '/HTTP\\//{c=$2} END{print c}')`,
     `  case "$code" in 2*|3*) echo "Healthy: ${path} answered $code."; exit 0;; esac`,
     "  sleep 2",
     "done",
@@ -2527,14 +2633,14 @@ async function behindProblem(
 /**
  * What every container of an app gets: logs that cannot fill the disk, a
  * memory limit (the step's, or three quarters of the machine), its kept
- * folders, and the app's network when a database is beside it.
+ * folders, and the network it starts on (see `appNetworks`).
  */
 export function containerExtras(
   environment: string,
   app: string,
   options: DeployOptions,
   machineMemoryMb: number | null,
-  network: boolean,
+  network: string,
 ): string[] {
   const memory =
     options.memory ??
@@ -2546,8 +2652,31 @@ export function containerExtras(
     ...options.volumes.map(
       (volume) => `-v ${sq(`${keptFolder(environment, app, volume.name)}:${volume.path}`)}`,
     ),
-    ...(network ? [`--network ${NETWORK}`] : []),
+    `--network ${sq(network)}`,
   ];
+}
+
+/**
+ * The networks an app's containers are on.
+ *
+ * `start` is the one a container is started on; `join` is one it is joined
+ * to once running, or null.
+ *
+ * - A private app: its environment's network only. Nothing else on the
+ *   machine is on it, so nothing else can reach it.
+ * - Behind the proxy, or with a database: the machine's shared network, where
+ *   the proxy and the databases are, exactly as before; joined to its
+ *   environment's network as well, to reach the private apps there.
+ * - On its own port without a database: its environment's network.
+ */
+export function appNetworks(
+  environmentId: string,
+  shape: { private: boolean; proxied: boolean; database: boolean },
+): { start: string; join: string | null } {
+  const own = environmentNetwork(environmentId);
+  if (shape.private) return { start: own, join: null };
+  if (shape.proxied || shape.database) return { start: NETWORK, join: own };
+  return { start: own, join: null };
 }
 
 /** The machine's name for an app's kept folder: the same on every version. */
@@ -2607,11 +2736,16 @@ export function appDatabaseUrls(database: AppDatabase): { url: string; migrateUr
 }
 
 /** How the app's database is started: as it always was for 16, with two users from 18. */
-export function appDatabaseScript(database: AppDatabase, owner: string): string {
+export function appDatabaseScript(
+  database: AppDatabase,
+  owner: string,
+  /** The network it is started on, or joined to if it runs already: a private app's database is on its environment's. */
+  network = NETWORK,
+): string {
   if (!database.ownerPassword || !database.appPassword) {
-    return databaseScript(database.container, database.password, owner);
+    return databaseScript(database.container, database.password, owner, network);
   }
-  return twoUserDatabaseScript(database, owner);
+  return twoUserDatabaseScript(database, owner, network);
 }
 
 /**
@@ -2624,11 +2758,11 @@ export function appDatabaseScript(database: AppDatabase, owner: string): string 
  * what was found, and nothing is changed: an upgrade is something a person
  * starts, with a backup, never a side effect of shipping code.
  */
-function twoUserDatabaseScript(database: AppDatabase, owner: string): string {
+function twoUserDatabaseScript(database: AppDatabase, owner: string, network: string): string {
   const image = postgresImage(database.major);
   return [
     "set -e",
-    `docker network inspect ${NETWORK} >/dev/null 2>&1 || docker network create ${NETWORK} >/dev/null`,
+    `docker network inspect ${network} >/dev/null 2>&1 || docker network create ${network} >/dev/null`,
     `c=${sq(database.container)}`,
     `img=${sq(image)}`,
     `want=${sq(String(database.major))}`,
@@ -2642,7 +2776,7 @@ function twoUserDatabaseScript(database: AppDatabase, owner: string): string {
     "    exit 1",
     "  fi",
     '  docker start "$c" >/dev/null 2>&1 || true',
-    `  docker network connect ${NETWORK} "$c" >/dev/null 2>&1 || true`,
+    `  docker network connect ${network} "$c" >/dev/null 2>&1 || true`,
     "else",
     // A data folder another version made is never opened by this one.
     '  if docker volume inspect "$c-data" >/dev/null 2>&1; then',
@@ -2656,7 +2790,7 @@ function twoUserDatabaseScript(database: AppDatabase, owner: string): string {
     "  fi",
     [
       '  docker run -d --name "$c" --restart unless-stopped',
-      `--network ${NETWORK}`,
+      `--network ${network}`,
       "-e POSTGRES_PASSWORD -e POSTGRES_DB=app",
       `-v "$c-data:${postgresDataPath(database.major)}"`,
       "--log-opt max-size=10m --log-opt max-file=3",
@@ -2684,16 +2818,21 @@ function twoUserDatabaseScript(database: AppDatabase, owner: string): string {
  *
  * The PostgreSQL 16 databases made before 18 still start this way, unchanged.
  */
-export function databaseScript(container: string, password: string, owner: string): string {
+export function databaseScript(
+  container: string,
+  password: string,
+  owner: string,
+  network = NETWORK,
+): string {
   return [
     "set -e",
-    `docker network inspect ${NETWORK} >/dev/null 2>&1 || docker network create ${NETWORK} >/dev/null`,
+    `docker network inspect ${network} >/dev/null 2>&1 || docker network create ${network} >/dev/null`,
     `c=${sq(container)}`,
     'if ! docker container inspect "$c" >/dev/null 2>&1; then',
     `  export POSTGRES_PASSWORD=${sq(password)}`,
     [
       '  docker run -d --name "$c" --restart unless-stopped',
-      `--network ${NETWORK}`,
+      `--network ${network}`,
       "-e POSTGRES_USER=app -e POSTGRES_PASSWORD -e POSTGRES_DB=app",
       '-v "$c-data:/var/lib/postgresql/data"',
       "--log-opt max-size=10m --log-opt max-file=3",
@@ -2702,7 +2841,7 @@ export function databaseScript(container: string, password: string, owner: strin
     ].join(" "),
     "else",
     '  docker start "$c" >/dev/null 2>&1 || true',
-    `  docker network connect ${NETWORK} "$c" >/dev/null 2>&1 || true`,
+    `  docker network connect ${network} "$c" >/dev/null 2>&1 || true`,
     "fi",
     "i=0",
     'until docker exec "$c" pg_isready -h 127.0.0.1 -U app -d app >/dev/null 2>&1; do',

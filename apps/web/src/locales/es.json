@@ -3932,5 +3932,6 @@
   "Only a team admin can make it public again.": "Solo un administrador del equipo puede volver a hacerla pública.",
   "Off: anyone with the address can open it.": "Desactivado: cualquiera con la dirección puede abrirla.",
   "The preview is private": "La vista previa es privada",
-  "The preview is public": "La vista previa es pública"
+  "The preview is public": "La vista previa es pública",
+  "Private: no public address": "Privada: sin dirección pública"
 }

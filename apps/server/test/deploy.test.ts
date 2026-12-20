@@ -8,7 +8,7 @@ import { after, before, test } from "node:test";
 import { runMigrations } from "@zelyq/db";
 import { buildServer, type ZelyqServer } from "../src/app.js";
 import type { ServerConfig } from "../src/config.js";
-import { reachProblem } from "../src/services/deploy.js";
+import { environmentNetwork, reachProblem } from "../src/services/deploy.js";
 import { type DockerSsh, dockerHostAvailable, startDockerSsh } from "./helpers/docker-ssh.js";
 
 /**
@@ -621,6 +621,197 @@ test("a domain: apps behind the proxy, HTTPS, new versions without downtime", {
   assert.equal(stolen.run.status, "failed");
   assert.match(stolen.log, /is already used by another app/);
   assert.equal((await viaProxySoon(host, httpsPort))?.version, "10");
+});
+
+/** What a running container gets from a URL, or null when it cannot reach it. */
+function fetchFrom(container: string, url: string): string | null {
+  try {
+    return execFileSync(
+      "docker",
+      [
+        "exec",
+        container,
+        "node",
+        "-e",
+        `fetch(${JSON.stringify(url)}, { signal: AbortSignal.timeout(3000) }).then((r) => r.text()).then((t) => process.stdout.write(t), () => process.exit(1))`,
+      ],
+      { stdio: ["ignore", "pipe", "ignore"] },
+    ).toString();
+  } catch {
+    return null;
+  }
+}
+
+function networksOf(container: string): string[] {
+  return Object.keys(
+    JSON.parse(
+      execFileSync("docker", [
+        "inspect",
+        "-f",
+        "{{json .NetworkSettings.Networks}}",
+        container,
+      ]).toString(),
+    ),
+  ).sort();
+}
+
+test("a private app: no address, no port, no site on the proxy; only its own environment reaches it", {
+  skip: !available && "no Docker",
+}, async (t) => {
+  if (ready()) return t.skip(String(ready()));
+  // In the environment with a domain: even there, a private app gets no name.
+  const api = `${app}p`;
+  // And one in staging, on the same machine.
+  const jobs = `${app}q`;
+  t.after(() => {
+    for (const name of [api, jobs]) {
+      try {
+        for (const id of execFileSync("docker", [
+          "ps",
+          "-aq",
+          "--filter",
+          `label=zelyq.app=${name}`,
+        ])
+          .toString()
+          .split(/\s+/)
+          .filter(Boolean)) {
+          execFileSync("docker", ["rm", "-f", id], { stdio: "ignore" });
+        }
+      } catch {
+        // nothing kept
+      }
+    }
+  });
+  await writeApp("20");
+  const created = await call(cookies.owner, "POST", team("/pipelines"), {
+    source: `name: Ship the API\nruns-on: local\nsource:\n  app: Shop\nstages:\n  - name: Ship\n    steps:\n      - checkout: true\n      - deploy: {to: web, app: ${api}, port: 3000, private: true, health-timeout: 60s}\n`,
+  });
+  assert.equal(created.statusCode, 201, created.body);
+  const { run, log } = await runToEnd(created.json().pipeline.id);
+  assert.equal(run.status, "passed", log);
+  assert.match(log, /privately: it has no public address and no port/);
+  assert.match(log, new RegExp(`reach it at http://${api}\\.web:3000`));
+
+  const live = (await environments())
+    .find((e) => e.name === "web")
+    ?.live.find((row) => row.app === api) as unknown as { url: string | null; private: boolean };
+  assert.equal(live.url, null);
+  assert.equal(live.private, true);
+
+  // No port published on the machine, and no site on the proxy for it.
+  const container = `zelyq-${api}-web-1`;
+  assert.equal(execFileSync("docker", ["port", container]).toString().trim(), "");
+  const sites = execFileSync("docker", ["exec", "zelyq-proxy", "ls", "/etc/caddy/sites"])
+    .toString()
+    .split(/\s+/);
+  assert.ok(!sites.includes(`web--${api}.caddy`), sites.join(" "));
+
+  // Another private app, in staging on the same machine.
+  await writeApp("21");
+  const second = await call(cookies.owner, "POST", team("/pipelines"), {
+    source: `name: Ship the jobs\nruns-on: local\nsource:\n  app: Shop\nstages:\n  - name: Ship\n    steps:\n      - checkout: true\n      - deploy: {to: staging, app: ${jobs}, port: 3000, private: true, health-timeout: 60s}\n`,
+  });
+  assert.equal(second.statusCode, 201, second.body);
+  const shipped = await runToEnd(second.json().pipeline.id);
+  assert.equal(shipped.run.status, "passed", shipped.log);
+
+  const all = await environments();
+  const web = all.find((e) => e.name === "web");
+  const staging = all.find((e) => e.name === "staging");
+  assert.ok(web && staging);
+  const webNetwork = environmentNetwork(web.id);
+  const stagingNetwork = environmentNetwork(staging.id);
+  const jobsContainer = `zelyq-${jobs}-staging-1`;
+
+  // Each private app is on its environment's network and nothing else: not the
+  // proxy's, not the machine's default bridge.
+  assert.deepEqual(networksOf(container), [webNetwork]);
+  assert.deepEqual(networksOf(jobsContainer), [stagingNetwork]);
+  assert.equal(execFileSync("docker", ["port", jobsContainer]).toString().trim(), "");
+
+  // The other apps of its environment reach it by name: one behind the proxy...
+  const webApp = execFileSync("docker", [
+    "ps",
+    "-q",
+    "--filter",
+    `label=zelyq.app=${app}`,
+    "--filter",
+    "label=zelyq.environment=web",
+  ])
+    .toString()
+    .trim()
+    .split("\n")[0] as string;
+  assert.ok(webApp, "the public app in web is running");
+  assert.equal(JSON.parse(fetchFrom(webApp, `http://${api}.web:3000/`) ?? "{}").version, "20");
+  // ...and one on its own port without a database.
+  const stagingApp = `zelyq-${app}-staging`;
+  assert.ok(networksOf(stagingApp).includes(stagingNetwork), networksOf(stagingApp).join(" "));
+  assert.equal(
+    JSON.parse(fetchFrom(stagingApp, `http://${jobs}.staging:3000/`) ?? "{}").version,
+    "21",
+  );
+
+  // An app of another environment on the same machine cannot: not by name, not by address.
+  const addressOf = (name: string, network: string) =>
+    execFileSync("docker", [
+      "inspect",
+      "-f",
+      `{{(index .NetworkSettings.Networks "${network}").IPAddress}}`,
+      name,
+    ])
+      .toString()
+      .trim();
+  const apiAddress = addressOf(container, webNetwork);
+  const jobsAddress = addressOf(jobsContainer, stagingNetwork);
+  assert.equal(fetchFrom(stagingApp, `http://${api}.web:3000/`), null);
+  assert.equal(fetchFrom(stagingApp, `http://${apiAddress}:3000/`), null);
+  assert.equal(fetchFrom(webApp, `http://${jobs}.staging:3000/`), null);
+  assert.equal(fetchFrom(webApp, `http://${jobsAddress}:3000/`), null);
+  // Not the proxy either, though it is on the machine's shared network.
+  assert.throws(() =>
+    execFileSync(
+      "docker",
+      ["exec", "zelyq-proxy", "wget", "-qO-", "-T", "3", `http://${apiAddress}:3000/`],
+      { stdio: "ignore" },
+    ),
+  );
+  // Nor a container on no network of Zelyq's.
+  assert.throws(() =>
+    execFileSync(
+      "docker",
+      [
+        "run",
+        "--rm",
+        "--entrypoint",
+        "wget",
+        "caddy:2.8.4-alpine",
+        "-qO-",
+        "-T",
+        "3",
+        `http://${apiAddress}:3000/`,
+      ],
+      { stdio: "ignore" },
+    ),
+  );
+  // Nothing outside the machine: no port is published on any of its addresses.
+  for (const name of [container, jobsContainer]) {
+    const [bindings, ports] = execFileSync("docker", [
+      "inspect",
+      "-f",
+      "{{json .HostConfig.PortBindings}}\n{{json .NetworkSettings.Ports}}",
+      name,
+    ])
+      .toString()
+      .trim()
+      .split("\n")
+      .map((line) => (JSON.parse(line) ?? {}) as Record<string, unknown>);
+    assert.deepEqual(bindings, {}, name);
+    // A port the image exposes is listed, but bound to nothing on the machine.
+    assert.ok(
+      Object.values(ports ?? {}).every((bound) => bound === null),
+      JSON.stringify(ports),
+    );
+  }
 });
 
 test("no Dockerfile: Zelyq writes one for the kind of app, shows it, and deploys", {
