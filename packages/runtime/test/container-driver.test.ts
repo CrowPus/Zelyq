@@ -6,6 +6,7 @@ import net from "node:net";
 import os from "node:os";
 import path from "node:path";
 import { after, before, test } from "node:test";
+import { NODE_MAJOR } from "@zelyq/core";
 import { ContainerRuntimeDriver, containerCwd, containerName } from "../src/container.js";
 import { LocalRuntimeDriver } from "../src/local.js";
 
@@ -878,6 +879,8 @@ function inspect(name: string, format: string): string {
   }
 }
 
+/** The sandbox the runtime builds by default; the tests start from it. */
+const SANDBOX_IMAGE = `zelyq/sandbox:node${NODE_MAJOR}-python311-2`;
 /** Two images with different contents, both able to run a project (bash, node, git). */
 const OLD_IMAGE = "zelyq-test/sandbox-old:1";
 const NEW_IMAGE = "zelyq-test/sandbox-new:1";
@@ -886,11 +889,11 @@ const NEW_IMAGE_RENAMED = "zelyq-test/sandbox-new:2";
 
 function makeTestImages(): boolean {
   try {
-    execFileSync("docker", ["image", "inspect", "zelyq/sandbox:node22-python311-2"], {
+    execFileSync("docker", ["image", "inspect", SANDBOX_IMAGE], {
       stdio: "pipe",
     });
-    execFileSync("docker", ["tag", "zelyq/sandbox:node22-python311-2", NEW_IMAGE]);
-    execFileSync("docker", ["tag", "zelyq/sandbox:node22-python311-2", NEW_IMAGE_RENAMED]);
+    execFileSync("docker", ["tag", SANDBOX_IMAGE, NEW_IMAGE]);
+    execFileSync("docker", ["tag", SANDBOX_IMAGE, NEW_IMAGE_RENAMED]);
     // Different contents: one more layer on top.
     execFileSync("docker", ["build", "-q", "-t", OLD_IMAGE, "-"], {
       input: `FROM ${NEW_IMAGE}\nRUN echo old > /etc/zelyq-test-old\n`,
