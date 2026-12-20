@@ -45,6 +45,12 @@ export interface TemplateManifest {
    * anything else is dropped and the card falls back to its initial.
    */
   icon?: string;
+  /**
+   * `team`: apps made from this template start with a private preview, which
+   * only signed-in members of their team can open. An API's preview is its
+   * data; nobody should reach it by guessing a name. Anything else: public.
+   */
+  previewAccess?: string;
 }
 
 /** A plain image filename. No directories, no scheme, no traversal. */

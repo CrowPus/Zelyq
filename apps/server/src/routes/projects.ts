@@ -354,6 +354,11 @@ export function registerProjectRoutes(
     const user = access.requireUser(request);
     const { project: before } = await access.requireProject(user, request.params.id, "editor");
     const changes = updateProjectSchema.parse(request.body);
+    // Opening a private preview to anyone with its address is a team admin's call; making
+    // one private is anyone's who can change the app.
+    if (changes.previewAccess === "public" && before.previewAccess === "team") {
+      await access.requireProject(user, request.params.id, "admin");
+    }
     const project = await deps.projects.update(request.params.id, changes);
     await access.recordChange(user, {
       teamId: before.teamId,

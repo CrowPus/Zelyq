@@ -3,6 +3,12 @@ import type { Duplex } from "node:stream";
 import replyFrom from "@fastify/reply-from";
 import type { FastifyInstance } from "fastify";
 import { type RawData, WebSocket, WebSocketServer } from "ws";
+import {
+  PREVIEW_ACCESS_PATH,
+  type PreviewAccess,
+  safePath,
+  withoutPass,
+} from "../services/preview-access.js";
 import type { PreviewIdle } from "../services/preview-idle.js";
 import type { PreviewRouter } from "../services/preview-router.js";
 
@@ -35,6 +41,11 @@ export async function registerPreviewProxy(
     router: PreviewRouter;
     /** Unused previews stop and wake on a visit (preview-idle.ts); absent: neither. */
     idle?: Pick<PreviewIdle, "seen" | "wake" | "wakeInProgress">;
+    /**
+     * Who may open a private preview (preview-access.ts). Without it, a
+     * private preview is refused to everyone: never served on a guess.
+     */
+    access?: Pick<PreviewAccess, "admits" | "redeem" | "signInAddress">;
   },
 ): Promise<void> {
   // Registered even with no preview domain yet: it can be set later from the
@@ -50,7 +61,57 @@ export async function registerPreviewProxy(
       return;
     }
 
+    // Back from Zelyq with a ticket: traded for a pass on this name, then on to the page.
+    if (request.url.split("?")[0] === PREVIEW_ACCESS_PATH) {
+      const query = new URL(request.url, "http://preview").searchParams;
+      const project = await deps.router.projectFor(request.hostname);
+      const granted =
+        project && deps.access ? deps.access.redeem(query.get("ticket") ?? "", project.id) : null;
+      if (!granted) {
+        return reply
+          .status(403)
+          .header("cache-control", "no-store")
+          .type("text/html")
+          .send(privatePage("This link has expired. Open the preview again from Zelyq."));
+      }
+      return reply
+        .status(302)
+        .header("cache-control", "no-store")
+        .header("set-cookie", granted.cookie(deps.router.https))
+        .header("location", safePath(query.get("to") ?? "/"))
+        .send();
+    }
+
     const target = await deps.router.resolve(request.hostname);
+
+    // A private preview: only a visitor with a pass, whose person is still in the
+    // team, gets anything, a running preview or a woken one. Checked before both.
+    const page = isPageVisit(request.headers);
+    const project =
+      target?.project ?? (page ? await deps.router.projectFor(request.hostname) : null);
+    if (
+      project?.previewAccess === "team" &&
+      !(deps.access && (await deps.access.admits(request.headers.cookie, project.id)))
+    ) {
+      const signIn = page ? await deps.access?.signInAddress(project.id, request.url) : null;
+      if (signIn) {
+        return reply
+          .status(302)
+          .header("cache-control", "no-store")
+          .header("location", signIn)
+          .send();
+      }
+      return reply
+        .status(page ? 403 : 401)
+        .header("cache-control", "no-store")
+        .type(page ? "text/html" : "text/plain")
+        .send(
+          page
+            ? privatePage("This preview is private: only its team can open it, signed in to Zelyq.")
+            : "This preview is private: open it from Zelyq, signed in.",
+        );
+    }
+
     if (!target) {
       // A preview stopped for being unused starts again when someone opens
       // it — a page load, never a dev server's own reconnect ping.
@@ -91,19 +152,24 @@ export async function registerPreviewProxy(
     // time on top of the dev server's answer, and the error that raises stopped the whole
     // server on production. Taken over, the request ends here, whatever happens to it next.
     await reply.from(`http://127.0.0.1:${target.port}${request.url}`, {
-      rewriteRequestHeaders: (original, headers) => ({
-        ...headers,
-        host: `127.0.0.1:${target.port}`,
-        // The page's own requests say they come from the preview's address, which the dev
-        // server, told it is at 127.0.0.1, takes for another site: Expo refused them
-        // ("Unauthorized request from https://shop-a1b2c3…"), the app's sign-in among them.
-        // From the preview's own page, the origin is the one the dev server is told it has.
-        ...(sameSite(headers.origin, original.headers.host)
-          ? { origin: `http://127.0.0.1:${target.port}` }
-          : {}),
-        "x-forwarded-host": original.headers.host ?? "",
-        "x-forwarded-proto": original.protocol,
-      }),
+      rewriteRequestHeaders: (original, { cookie, ...headers }) => {
+        // The pass is Zelyq's, not the app's: its own code never sees it.
+        const kept = withoutPass(cookie as string | undefined);
+        return {
+          ...headers,
+          ...(kept === undefined ? {} : { cookie: kept }),
+          host: `127.0.0.1:${target.port}`,
+          // The page's own requests say they come from the preview's address, which the dev
+          // server, told it is at 127.0.0.1, takes for another site: Expo refused them
+          // ("Unauthorized request from https://shop-a1b2c3…"), the app's sign-in among them.
+          // From the preview's own page, the origin is the one the dev server is told it has.
+          ...(sameSite(headers.origin, original.headers.host)
+            ? { origin: `http://127.0.0.1:${target.port}` }
+            : {}),
+          "x-forwarded-host": original.headers.host ?? "",
+          "x-forwarded-proto": original.protocol,
+        };
+      },
       // A dev server compiling on demand can take a while on the first
       // request of a cold project.
       retriesCount: 0,
@@ -180,6 +246,14 @@ export async function registerPreviewProxy(
         const target = hostname ? await deps.router.resolve(hostname) : null;
         if (!target) {
           socket.destroy();
+          return;
+        }
+        // A private preview's live-reload socket needs the same pass as its pages.
+        if (
+          target.project.previewAccess === "team" &&
+          !(deps.access && (await deps.access.admits(request.headers.cookie, target.project.id)))
+        ) {
+          socket.end("HTTP/1.1 401 Unauthorized\r\nConnection: close\r\nContent-Length: 0\r\n\r\n");
           return;
         }
         deps.idle?.seen(target.project.id);
@@ -303,6 +377,31 @@ function wakingPage(): string {
       <h1>Starting this app…</h1>
       <p>It was stopped because nobody used it for a while. This page reloads by itself
          in a few seconds.</p>
+    </div>
+  </body>
+</html>`;
+}
+
+/** Shown to a visitor a private preview is not for. Says nothing about the app. */
+function privatePage(message: string): string {
+  return `<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Private preview</title>
+    <style>
+      body { font: 16px/1.6 system-ui, sans-serif; margin: 0; display: grid;
+             place-items: center; min-height: 100vh; background: #0b0b0c; color: #e7e7ea; }
+      div { max-width: 28rem; padding: 2rem; }
+      h1 { font-size: 1.1rem; margin: 0 0 .5rem; }
+      p { margin: 0; color: #a1a1aa; }
+    </style>
+  </head>
+  <body>
+    <div>
+      <h1>Private preview</h1>
+      <p>${message}</p>
     </div>
   </body>
 </html>`;
