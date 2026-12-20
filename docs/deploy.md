@@ -92,7 +92,11 @@ step:
   Its data is kept in a volume of its own, and its passwords are made once and kept encrypted.
   It has two users: `app_owner` owns the tables, and only `migrate:` gets it, as
   `DATABASE_MIGRATE_URL`; the app gets `DATABASE_URL` for `app_user`, which reads and writes rows
-  but cannot create, change or drop a table. Both are masked in every log like the other variables.
+  but cannot create, change or drop a table. A third, `app_jobs`, is for a job queue kept in the
+  database (such as pg-boss): `migrate:` and `processes:` get it as `JOBS_DATABASE_URL`, the web
+  app does not. It may connect and nothing more until the app's own migrations give it the queue's
+  schema; a `JOBS_DATABASE_URL` in the environment's variables wins. Databases made before it was
+  added keep their two users, exactly as they were. All are masked in every log like the other variables.
   A database keeps the version it was made with: one made before 18 stays a PostgreSQL 16 with its
   one user, exactly as it was. A deploy never changes a database's version; if it finds a
   container from another image or data from another version, it stops and changes nothing. Each environment has
