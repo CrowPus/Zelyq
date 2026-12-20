@@ -503,9 +503,11 @@ test("a project's database: rights, separation, persistence and isolation", {
     for (const database of ["app", "app_test"]) {
       assert.equal(sql("prj_db_owner", "app_jobs", database, "SELECT 1").out, "1");
     }
+    // Named with their schema: without USAGE on public, the jobs user does not
+    // even see it, and an unqualified name would only say "does not exist".
     for (const statement of [
-      "SELECT * FROM notes",
-      "CREATE TABLE mine (x int)",
+      "SELECT * FROM public.notes",
+      "CREATE TABLE public.mine (x int)",
       "CREATE SCHEMA q",
     ]) {
       const tried = sql("prj_db_owner", "app_jobs", "app", statement);
