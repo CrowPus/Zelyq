@@ -3,42 +3,63 @@ import pg from "pg";
 import request from "supertest";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { createApp } from "../src/app.js";
-import { testDatabase } from "./helpers.js";
+import { migrate } from "../src/migrate.js";
 
-const { urls } = testDatabase();
-let app: INestApplication;
+/**
+ * The notes feature against a real PostgreSQL: a database for tests only,
+ * because these tests empty the notes table. Set TEST_DATABASE_URL to run
+ * them; without it they are skipped.
+ */
+const url = process.env.TEST_DATABASE_URL || undefined;
 
-beforeAll(async () => {
-  app = await createApp(urls.app, { logger: false });
-  await app.init();
-});
+function sameDatabase(a: string, b: string): boolean {
+  const x = new URL(a);
+  const y = new URL(b);
+  return x.host === y.host && x.pathname === y.pathname;
+}
 
-afterAll(async () => {
-  await app.close();
-});
+describe.skipIf(!url)("notes, in PostgreSQL", () => {
+  let app: INestApplication;
 
-beforeEach(async () => {
-  const client = new pg.Client({ connectionString: urls.migrate });
-  await client.connect();
-  await client.query("TRUNCATE notes; DELETE FROM pgboss.job;");
-  await client.end();
-});
+  async function query(sql: string) {
+    const client = new pg.Client({ connectionString: url });
+    await client.connect();
+    try {
+      return await client.query(sql);
+    } finally {
+      await client.end();
+    }
+  }
 
-describe("GET /health", () => {
-  it("answers once the app and its database do", async () => {
-    const response = await request(app.getHttpServer()).get("/health").expect(200);
-    expect(response.body).toEqual({ status: "ok", database: "ok" });
+  beforeAll(async () => {
+    const own = process.env.DATABASE_URL;
+    if (url && own && sameDatabase(url, own)) {
+      throw new Error("TEST_DATABASE_URL is the same database as DATABASE_URL: refusing to run.");
+    }
+    await migrate({ databaseUrl: url as string, log: () => undefined });
+    app = await createApp({ databaseUrl: url as string, apiDocs: false }, { logger: false });
+    await app.init();
   });
-});
 
-describe("notes", () => {
-  it("a note is saved, listed and found", async () => {
+  afterAll(async () => {
+    await app?.close();
+  });
+
+  beforeEach(async () => {
+    await query("TRUNCATE notes");
+  });
+
+  it("is healthy with its database", async () => {
+    const response = await request(app.getHttpServer()).get("/health").expect(200);
+    expect(response.body).toEqual({ status: "ok", database: "connected" });
+  });
+
+  it("saves, lists and finds a note", async () => {
     const created = await request(app.getHttpServer())
       .post("/notes")
       .send({ body: "  Buy milk  " })
       .expect(201);
     expect(created.body.note.body).toBe("Buy milk");
-    expect(created.body.note.processed_at).toBeNull();
 
     const list = await request(app.getHttpServer()).get("/notes").expect(200);
     expect(list.body.notes.map((note: { id: string }) => note.id)).toEqual([created.body.note.id]);
@@ -49,25 +70,12 @@ describe("notes", () => {
     expect(found.body.note.body).toBe("Buy milk");
   });
 
-  it("saving a note queues its job in the same transaction", async () => {
-    const created = await request(app.getHttpServer())
-      .post("/notes")
-      .send({ body: "x" })
-      .expect(201);
-    const client = new pg.Client({ connectionString: urls.migrate });
-    await client.connect();
-    const jobs = await client.query("SELECT data FROM pgboss.job WHERE name = 'note.created'");
-    await client.end();
-    expect(jobs.rows).toEqual([{ data: { noteId: created.body.note.id } }]);
-  });
-
   it("says what is wrong with a request, and saves nothing", async () => {
     for (const body of [{}, { body: "" }, { body: "x".repeat(2001) }, { body: "x", extra: 1 }]) {
       const response = await request(app.getHttpServer()).post("/notes").send(body).expect(400);
       expect(response.body.issues.length).toBeGreaterThan(0);
     }
-    const list = await request(app.getHttpServer()).get("/notes").expect(200);
-    expect(list.body.notes).toEqual([]);
+    expect((await query("SELECT count(*) FROM notes")).rows[0].count).toBe("0");
   });
 
   it("an unknown or malformed id is a 404 or a 400", async () => {
@@ -75,5 +83,10 @@ describe("notes", () => {
       .get("/notes/00000000-0000-4000-8000-000000000000")
       .expect(404);
     await request(app.getHttpServer()).get("/notes/not-an-id").expect(400);
+  });
+
+  it("running the migrations again changes nothing", async () => {
+    await migrate({ databaseUrl: url as string, log: () => undefined });
+    await request(app.getHttpServer()).get("/notes").expect(200);
   });
 });

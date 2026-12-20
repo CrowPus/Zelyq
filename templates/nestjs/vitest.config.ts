@@ -6,9 +6,6 @@ export default defineConfig({
   plugins: [swc.vite({ module: { type: "es6" } })],
   test: {
     include: ["test/**/*.test.ts"],
-    globalSetup: ["test/global-setup.ts"],
-    // One database: test files take turns rather than empty each other's tables.
-    fileParallelism: false,
     testTimeout: 20_000,
     hookTimeout: 60_000,
   },

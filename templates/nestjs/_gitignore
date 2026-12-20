@@ -6,4 +6,5 @@ coverage
 !.env.example
 *.local
 .zelyq
+.runtime-data
 *.tsbuildinfo

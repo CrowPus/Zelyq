@@ -23,7 +23,7 @@ export {
   toPosix,
 } from "./paths.js";
 export { allocatePort, releasePort, waitForPort } from "./ports.js";
-export * from "./preview-database.js";
+export * from "./postgres.js";
 export * from "./preview-failure.js";
 export { RemoteRuntimeDriver } from "./remote.js";
 export * from "./types.js";

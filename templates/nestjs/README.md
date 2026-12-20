@@ -1,60 +1,43 @@
 # {{projectName}}
 
-A NestJS API with its own PostgreSQL, migrations, background jobs and tests.
+A NestJS API in TypeScript, with an example feature, tests and API docs. It uses
+your own PostgreSQL when you connect one.
 
-- `GET /health`: 200 when the API and its database answer.
-- `GET /docs`: the API's documentation.
-- `POST /notes`, `GET /notes`, `GET /notes/:id`: the example feature. Saving a
-  note queues a `note.created` job in the same transaction; the worker marks the
-  note processed.
+- `GET /health`: 200 while the API answers. It also says whether a database is
+  connected, and answers 503 if a connected one does not answer.
+- `GET /docs`: the API's documentation (off in production unless `API_DOCS=on`).
+- `POST /notes`, `GET /notes`, `GET /notes/:id`: the example feature, kept in
+  PostgreSQL. Without a database it answers 503 and says how to connect one.
 
 ## Commands
 
-| Command                                               | What it does                                    |
-| ----------------------------------------------------- | ----------------------------------------------- |
-| `npm run dev`                                         | The API and the job worker, reloading on change |
-| `npm run db:migrate`                                  | Builds, then brings the database up to date     |
-| `npm run db:new -- name`                              | A new SQL migration in `migrations/`            |
-| `npm test`                                            | The tests, on the test database                 |
-| `npm run typecheck`, `npm run lint`, `npm run format` | Types, lint, formatting                         |
-| `npm run build`                                       | Compiles to `dist/`                             |
-| `npm start`, `npm run worker`                         | The built API, and the built worker on its own  |
-| `npm run check`                                       | Everything Zelyq checks                         |
+| Command                                               | What it does                                        |
+| ----------------------------------------------------- | --------------------------------------------------- |
+| `npm run dev`                                         | The API, reloading on change                        |
+| `npm run migrate`                                     | Builds, then brings `DATABASE_URL` up to date       |
+| `npm run migrate:new -- name`                         | A new SQL migration in `migrations/`                |
+| `npm test`                                            | The tests (database tests need `TEST_DATABASE_URL`) |
+| `npm run typecheck`, `npm run lint`, `npm run format` | Types, lint, formatting                             |
+| `npm run build`, `npm start`                          | Compiles to `dist/`, and runs the built API         |
+| `npm run check`                                       | Everything above that checks the code               |
 
-## Settings
+## Connect a database
+
+1. Have a PostgreSQL and a user that may create tables in its database.
+2. Set `DATABASE_URL` to it, for example
+   `postgresql://user:password@db.example.com:5432/app?sslmode=require`.
+   In Zelyq: the Backend panel, "My PostgreSQL database".
+3. Run `npm run migrate`.
 
 Every setting is in [.env.example](.env.example). The app reads them from the
-environment only, and refuses to start, naming each one that is missing. In
-Zelyq they are set for you, and secrets come from Vault.
+environment only; one that is set but wrong stops it at start, naming it.
 
-## Three database users
-
-| User           | Variable               | May                                                    |
-| -------------- | ---------------------- | ------------------------------------------------------ |
-| Migration user | `DATABASE_MIGRATE_URL` | Own and change tables. Only `npm run migrate` uses it. |
-| App user       | `DATABASE_URL`         | Read and write rows, add jobs. Never change a table.   |
-| Jobs user      | `JOBS_DATABASE_URL`    | Work the job queue. Cannot see the app's tables.       |
-
-`migrate` creates and upgrades the app's tables and the queue's, and sets what
-each user may do. Nothing changes a table while the app runs.
-
-## Outside Zelyq
-
-On Node 24 with a PostgreSQL 18:
-
-1. Create the three users and the databases `app` and `app_test`, owned by the
-   migration user. The other two users get `CONNECT` on both databases, and the
-   app user also gets `USAGE` on schema `public`.
-2. Set the variables in `.env.example` in your environment.
-3. `npm ci`, `npm run db:migrate`, then `npm run dev`.
-
-With Docker:
+## Docker
 
 ```sh
 docker build -t {{projectSlug}} .
-docker run --rm -e DATABASE_MIGRATE_URL -e DATABASE_URL -e JOBS_DATABASE_URL {{projectSlug}} node dist/migrate.js
+docker run --rm -e DATABASE_URL {{projectSlug}} node dist/migrate.js
 docker run -d -p 3000:3000 -e DATABASE_URL {{projectSlug}}
-docker run -d -e DATABASE_URL -e JOBS_DATABASE_URL {{projectSlug}} node dist/worker.js
 ```
 
 The image runs as a user that is not root and answers its own health check.

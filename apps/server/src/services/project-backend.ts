@@ -251,15 +251,10 @@ export class ProjectBackendService {
     } = config as typeof config & {
       secrets?: unknown;
     };
-    const manifest =
-      environment === "development"
-        ? await readRuntimeManifest(this.runtime, id).catch(() => null)
-        : null;
     return {
       ...publicConfig,
       configured: Boolean(databaseUrl) || config.engine === "sqlite",
       revision,
-      ...(manifest?.database ? { ownDatabase: manifest.database.engine } : {}),
     };
   }
   async save(

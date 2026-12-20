@@ -2,29 +2,44 @@ import { describe, expect, it } from "vitest";
 import { ConfigError, readConfig } from "../src/config.js";
 
 describe("settings", () => {
-  it("refuses to start, naming every setting that is missing", () => {
-    expect(() => readConfig(["DATABASE_URL", "JOBS_DATABASE_URL"], {})).toThrow(ConfigError);
-    expect(() => readConfig(["DATABASE_URL", "JOBS_DATABASE_URL"], {})).toThrow(
-      /DATABASE_URL is not set; JOBS_DATABASE_URL is not set/,
-    );
-    // Empty is the same as missing.
-    expect(() => readConfig(["DATABASE_URL"], { DATABASE_URL: "" })).toThrow(/is not set/);
+  it("starts with nothing set: no database, docs on", () => {
+    expect(readConfig({})).toEqual({
+      port: 3000,
+      host: "0.0.0.0",
+      databaseUrl: null,
+      apiDocs: true,
+    });
+    // Empty is the same as not set.
+    expect(readConfig({ DATABASE_URL: "" }).databaseUrl).toBeNull();
   });
 
-  it("says which one is wrong, without showing its value", () => {
+  it("reads PORT, HOST and DATABASE_URL", () => {
+    const config = readConfig({
+      PORT: "8080",
+      HOST: "127.0.0.1",
+      DATABASE_URL: "postgresql://me:pw@db.example.com:5432/app",
+    });
+    expect(config.port).toBe(8080);
+    expect(config.host).toBe("127.0.0.1");
+    expect(config.databaseUrl).toBe("postgresql://me:pw@db.example.com:5432/app");
+  });
+
+  it("refuses a wrong setting, naming it without showing its value", () => {
+    expect(() => readConfig({ PORT: "eighty" })).toThrow(ConfigError);
     let message = "";
     try {
-      readConfig(["DATABASE_URL"], { DATABASE_URL: "mysql://user:secret@db/app" });
+      readConfig({ DATABASE_URL: "mysql://user:secret@db/app", PORT: "eighty" });
     } catch (error) {
       message = (error as Error).message;
     }
-    expect(message).toMatch(/DATABASE_URL is not valid/);
+    expect(message).toMatch(/DATABASE_URL is not valid \(a postgres:\/\/ or postgresql:\/\/ URL\)/);
+    expect(message).toMatch(/PORT is not valid/);
     expect(message).not.toContain("secret");
   });
 
-  it("reads PORT and HOST, with defaults", () => {
-    expect(readConfig(["PORT", "HOST"], {})).toEqual({ PORT: 3000, HOST: "0.0.0.0" });
-    expect(readConfig(["PORT"], { PORT: "8080" })).toEqual({ PORT: 8080 });
-    expect(() => readConfig(["PORT"], { PORT: "eighty" })).toThrow(/PORT is not valid/);
+  it("keeps the API docs off in production unless asked for", () => {
+    expect(readConfig({ NODE_ENV: "production" }).apiDocs).toBe(false);
+    expect(readConfig({ NODE_ENV: "production", API_DOCS: "on" }).apiDocs).toBe(true);
+    expect(readConfig({ API_DOCS: "off" }).apiDocs).toBe(false);
   });
 });

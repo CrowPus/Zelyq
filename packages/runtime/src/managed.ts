@@ -27,8 +27,6 @@ export const MANAGED_CAPABILITY = "react-fastapi-v1";
  * older than this only knows the two-service React + FastAPI manifest.
  */
 export const RUNTIME_CONTRACT_CAPABILITY = "managed-runtime-v2";
-/** The host gives a project that asks for one its own PostgreSQL — see preview-database.ts. */
-export const PREVIEW_POSTGRES_CAPABILITY = "preview-postgres-v1";
 
 export function needsPython(manifest: ProjectRuntimeManifest): boolean {
   return RUNTIME_STACKS[manifest.stack].toolchain === "python";
@@ -36,12 +34,10 @@ export function needsPython(manifest: ProjectRuntimeManifest): boolean {
 
 /** What a host must advertise before it is handed this manifest. */
 export function requiredCapabilities(manifest: ProjectRuntimeManifest): string[] {
-  const classic =
-    manifest.stack === "react-fastapi" && manifest.services.length === 2 && !manifest.database;
+  const classic = manifest.stack === "react-fastapi" && manifest.services.length === 2;
   return [
     ...(needsPython(manifest) ? [MANAGED_CAPABILITY] : []),
     ...(classic ? [] : [RUNTIME_CONTRACT_CAPABILITY]),
-    ...(manifest.database ? [PREVIEW_POSTGRES_CAPABILITY] : []),
   ];
 }
 
@@ -132,8 +128,23 @@ export async function readRuntimeManifest(
       return null;
     throw error;
   }
+  let raw: unknown;
   try {
-    return projectRuntimeSchema.parse(JSON.parse(file.content));
+    raw = JSON.parse(file.content);
+  } catch {
+    raw = undefined;
+  }
+  if (raw && typeof raw === "object" && "database" in raw) {
+    // Written by an early NestJS starter. Zelyq does not make a project a
+    // database: the project connects its own, like every other stack.
+    throw ZelyqError.badRequest(
+      'zelyq.runtime.json asks Zelyq for a database ("database"), which Zelyq does not make. ' +
+        'Remove "database" from zelyq.runtime.json, and connect your own PostgreSQL in the ' +
+        "Backend panel: the app gets it as DATABASE_URL.",
+    );
+  }
+  try {
+    return projectRuntimeSchema.parse(raw);
   } catch {
     throw ZelyqError.badRequest(
       "Invalid zelyq.runtime.json. Expected the version 1 React/FastAPI runtime contract.",
@@ -544,9 +555,6 @@ const sensitive = Object.values(backend).filter(v => typeof v === 'string' && v.
 // on a private port behind it. Without one (an API-only stack), the backend is
 // the preview itself and takes the preview's port and host.
 const hasFrontend = manifest.services.some(s => s.id === 'frontend');
-// The user that may change tables is for the database update alone, as in a
-// deploy: the running app gets the one that can only read and write rows.
-const appEnv = Object.fromEntries(Object.entries(backend).filter(([k]) => !k.endsWith('MIGRATE_URL')));
 const children = [];
 const state = { services: manifest.services.map(s => ({ id: s.id, status: 'starting', lastError: null })) };
 let ending = false;
@@ -628,7 +636,7 @@ for (const service of manifest.services) {
   // PORT and HOST are the service's own, so an app that reads PORT (as every
   // starter does) listens where it is checked, not on the frontend's port.
   const env = service.id === 'backend'
-    ? { ...base, ...appEnv, ZELYQ_DATA_DIR: path.join(root, '.runtime-data'), PORT: String(port), HOST: host }
+    ? { ...base, ...backend, ZELYQ_DATA_DIR: path.join(root, '.runtime-data'), PORT: String(port), HOST: host }
     : { ...base, ZELYQ_API_TARGET: 'http://127.0.0.1:' + backendPort, PORT: String(port), HOST: host };
   const child = spawn(argv[0], argv.slice(1), { cwd: path.resolve(root, service.cwd), env, detached: true, stdio: ['ignore', 'pipe', 'pipe'] });
   children.push(child);

@@ -539,14 +539,6 @@ export class LocalRuntimeDriver implements RuntimeDriver {
     if (manifest) {
       // Checked before installing: "uv: command not found" buried in an npm
       // install log reads like the project is broken, not the machine.
-      if (manifest.database) {
-        // A database per project is a container per project, kept apart from
-        // every other; processes on this machine cannot be kept apart that way.
-        throw ZelyqError.badRequest(
-          "This project needs its own PostgreSQL, which Zelyq runs only with the container " +
-            "runtime. Set ZELYQ_RUNTIME=container (Docker or Podman) and start it again.",
-        );
-      }
       if (
         needsPython(manifest) &&
         !(await this.managedCapabilities()).includes(MANAGED_CAPABILITY)

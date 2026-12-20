@@ -208,8 +208,7 @@ test("a backend with no frontend is the preview itself, on the preview's port", 
   await fs.writeFile(
     path.join(root, "server.mjs"),
     "import http from 'node:http';\n" +
-      "http.createServer((q, s) => { s.writeHead(q.url === '/health' ? 200 : 404);" +
-      " s.end(JSON.stringify({ url: process.env.DATABASE_URL ?? null, migrate: process.env.DATABASE_MIGRATE_URL ?? null })); })" +
+      "http.createServer((q, s) => { s.writeHead(q.url === '/health' ? 200 : 404); s.end('ok'); })" +
       ".listen(Number(process.env.PORT), process.env.HOST);\n",
   );
   const manifest: ProjectRuntimeManifest = {
@@ -230,15 +229,7 @@ test("a backend with no frontend is the preview itself, on the preview's port", 
   });
   const supervisor = spawn(process.execPath, [".zelyq/supervisor.mjs"], {
     cwd: root,
-    env: {
-      ...cleanProcessEnv(),
-      PORT: String(port),
-      HOST: "127.0.0.1",
-      ZELYQ_BACKEND_ENV: JSON.stringify({
-        DATABASE_URL: "postgresql://app_user@db/app",
-        DATABASE_MIGRATE_URL: "postgresql://app_owner@db/app",
-      }),
-    },
+    env: { ...cleanProcessEnv(), PORT: String(port), HOST: "127.0.0.1" },
     stdio: "ignore",
   });
   t.after(() => supervisor.kill("SIGTERM"));
@@ -255,11 +246,6 @@ test("a backend with no frontend is the preview itself, on the preview's port", 
   assert.deepEqual(state?.services, [{ id: "backend", status: "running", lastError: null }]);
   const answer = await fetch(`http://127.0.0.1:${port}/health`);
   assert.equal(answer.status, 200, "the browser-facing port reaches the backend");
-  assert.deepEqual(
-    await answer.json(),
-    { url: "postgresql://app_user@db/app", migrate: null },
-    "the running app never gets the user that may change tables",
-  );
 });
 
 test("a failed install step reports the directory and does not record success", async () => {
@@ -315,6 +301,17 @@ test("a missing manifest is not an error; an invalid one is", async () => {
   await assert.rejects(
     () => readRuntimeManifest(invalid as never, "p1"),
     /Invalid zelyq.runtime.json/,
+  );
+
+  // An early NestJS starter asked Zelyq for a database; Zelyq makes none, and says what to do.
+  const asksForDatabase = {
+    async readFile() {
+      return { content: JSON.stringify({ ...MANIFEST, database: { engine: "postgresql" } }) };
+    },
+  };
+  await assert.rejects(
+    () => readRuntimeManifest(asksForDatabase as never, "p1"),
+    /Remove "database" from zelyq.runtime.json.*Backend panel.*DATABASE_URL/,
   );
 });
 
