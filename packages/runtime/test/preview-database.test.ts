@@ -19,6 +19,7 @@ import {
   PreviewDatabases,
   postgresDataPath,
   postgresImage,
+  postgresSetupScript,
   SETUP_SCRIPT,
   withDatabaseEnv,
 } from "../src/preview-database.js";
@@ -148,6 +149,19 @@ test("the setup never names a password, and leaves the app user unable to create
   assert.match(SETUP_SCRIPT, /REVOKE ALL ON SCHEMA public FROM PUBLIC/);
   assert.match(SETUP_SCRIPT, /NOSUPERUSER NOCREATEDB NOCREATEROLE/);
   assert.doesNotMatch(SETUP_SCRIPT, /GRANT [^;]*CREATE[^;]* TO app_user/);
+});
+
+test("the migration user owns every database, even one the image made before the setup ran", () => {
+  // A deployed app's database is made by the image (POSTGRES_DB=app), owned by
+  // postgres: CREATE DATABASE ... OWNER app_owner is then skipped. Without the
+  // owner set again, connect is revoked from everyone but app_user, and every
+  // migration fails with "permission denied for database".
+  for (const script of [SETUP_SCRIPT, postgresSetupScript(["app"])]) {
+    const owner = script.indexOf("ALTER DATABASE %I OWNER TO app_owner");
+    const revoke = script.indexOf("REVOKE ALL ON DATABASE %I FROM PUBLIC");
+    assert.ok(owner > 0, "the owner is set on each database");
+    assert.ok(owner < revoke, "before connect is taken from everyone else");
+  }
 });
 
 // ---------------------------------------------------------------------------

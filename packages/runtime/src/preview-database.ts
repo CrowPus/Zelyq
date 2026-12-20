@@ -139,6 +139,7 @@ ${create}
 SQL
 for db in ${databases.join(" ")}; do
 psql -v ON_ERROR_STOP=1 -X -q -U postgres -d "$db" <<'SQL'
+SELECT format('ALTER DATABASE %I OWNER TO app_owner', current_database())\\gexec
 SELECT format('REVOKE ALL ON DATABASE %I FROM PUBLIC', current_database())\\gexec
 SELECT format('GRANT CONNECT, TEMPORARY ON DATABASE %I TO app_user', current_database())\\gexec
 ALTER SCHEMA public OWNER TO app_owner;
