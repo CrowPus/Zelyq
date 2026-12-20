@@ -88,9 +88,14 @@ step:
           memory: 1g                    # for each container; default three quarters of the machine
 ```
 
-- **`database: postgres`** starts a Postgres 16 beside the app, the first time, on the machine.
-  Its data is kept in a volume of its own, and its password is made once and kept encrypted.
-  The app gets `DATABASE_URL`, masked in every log like the other variables. Each environment has
+- **`database: postgres`** starts a PostgreSQL 18 beside the app, the first time, on the machine.
+  Its data is kept in a volume of its own, and its passwords are made once and kept encrypted.
+  It has two users: `app_owner` owns the tables, and only `migrate:` gets it, as
+  `DATABASE_MIGRATE_URL`; the app gets `DATABASE_URL` for `app_user`, which reads and writes rows
+  but cannot create, change or drop a table. Both are masked in every log like the other variables.
+  A database keeps the version it was made with: one made before 18 stays a PostgreSQL 16 with its
+  one user, exactly as it was. A deploy never changes a database's version; if it finds a
+  container from another image or data from another version, it stops and changes nothing. Each environment has
   its own: staging never shares production's data. If the environment's variables already set
   `DATABASE_URL`, that database is used and none is started.
 - **`migrate:`** runs in the new version, with its variables and kept folders, before it takes
